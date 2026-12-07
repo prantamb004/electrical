@@ -1,0 +1,17 @@
+flask==3.0.3
+flask-cors==4.0.1
+flask-sqlalchemy==3.1.1
+pymysql==1.2.4
+cryptography==46.0.7
+pyjwt==2.8.0
+openpyxl==3.1.5
+xlrd==1.2.0
+reportlab==4.2.5
+werkzeug==3.0.3
+python-dateutil==2.9.0.post0
+gunicorn==22.0.0
+pdfplumber==0.11.4
+pytesseract==0.3.13
+Pillow==10.4.0
+pdf2image==1.17.0
+pypdf==4.3.1
