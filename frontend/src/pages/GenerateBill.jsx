@@ -19,7 +19,7 @@ const DOCUMENTS = [
   {
     key: 'mb',
     title: 'MB Bill',
-    desc: 'WBSEDCL Running Account Bill - C with work items, GST and totals.',
+    desc: 'Fills the admin-uploaded original MB Bill form with this order’s data, keeping the exact layout.',
     path: (id) => `/orders/${id}/download-mb-bill`,
     run: downloadMbBillPdf,
   },

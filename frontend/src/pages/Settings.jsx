@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   Building2, Lock, Database, ShieldCheck, Save, History, AlertTriangle,
-  User as UserIcon, CheckCircle2, ImagePlus, X,
+  User as UserIcon, CheckCircle2, ImagePlus, X, FileText, Eye,
 } from 'lucide-react'
 import { api, fetchAuthedBlobUrl } from '../api'
 import { useAuth } from '../auth'
@@ -22,6 +22,8 @@ export default function SettingsPage() {
   const padInput = useRef(null)
   const padPreviewRef = useRef('')
   const [padPreview, setPadPreview] = useState('')
+  const templateInput = useRef(null)
+  const [templateBusy, setTemplateBusy] = useState(false)
   const [profile, setProfile] = useState({ full_name: user?.full_name || '', username: user?.username || '' })
   const [profileBusy, setProfileBusy] = useState(false)
   const [profileError, setProfileError] = useState('')
@@ -194,6 +196,61 @@ export default function SettingsPage() {
     }
   }
 
+  const pickTemplate = async (file) => {
+    if (!file) return
+    if (file.type && file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      toast.error('MB Bill template must be the original PDF')
+      return
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error('MB Bill template exceeds the 10 MB limit')
+      return
+    }
+    setTemplateBusy(true)
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      const row = await api.upload('/settings/mb-bill-template', fd)
+      apply(row)
+      setSettings(row)
+      const logsRow = await api.get('/audit-logs')
+      setLogs(logsRow)
+      toast.success('MB Bill template saved. Bills now use the original document.')
+    } catch (e) {
+      toast.error(e.message)
+    } finally {
+      setTemplateBusy(false)
+      if (templateInput.current) templateInput.current.value = ''
+    }
+  }
+
+  const removeTemplate = async () => {
+    setTemplateBusy(true)
+    try {
+      const row = await api.del('/settings/mb-bill-template')
+      apply(row)
+      setSettings(row)
+      const logsRow = await api.get('/audit-logs')
+      setLogs(logsRow)
+      toast.success('MB Bill template removed. Falling back to the bundled original.')
+    } catch (e) {
+      toast.error(e.message)
+    } finally {
+      setTemplateBusy(false)
+    }
+  }
+
+  const openTemplate = async (event) => {
+    event.preventDefault()
+    try {
+      const url = await fetchAuthedBlobUrl('/settings/mb-bill-template')
+      window.open(url, '_blank', 'noopener')
+      setTimeout(() => URL.revokeObjectURL(url), 60000)
+    } catch (e) {
+      toast.error(e.message)
+    }
+  }
+
   return (
     <>
       <div className="page-head">
@@ -235,6 +292,42 @@ export default function SettingsPage() {
                   </div>
                   <input ref={padInput} type="file" accept="image/png,image/jpeg,image/jpg,image/gif,image/webp"
                     style={{ display: 'none' }} onChange={(e) => pickPad(e.target.files?.[0])} />
+                </div>
+              </div>
+
+              <div className="photo-field pad-field" style={{ marginTop: 16 }}>
+                <div className="photo-preview pad-preview" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <FileText size={26} style={{ color: 'var(--primary-2)' }} />
+                </div>
+                <div className="photo-actions">
+                  <strong style={{ fontSize: 13 }}>MB Bill original template</strong>
+                  <span className="small muted">
+                    Upload the exact original MB Bill (PDF). Preview / Download fills this same file with each order's data, keeping its layout, tables and design unchanged.
+                    {settings.mb_bill_template_source === 'custom'
+                      ? ' Currently using your uploaded template.'
+                      : settings.mb_bill_template_url
+                        ? ' Currently using the bundled original template.'
+                        : ''}
+                  </span>
+                  <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                    <button type="button" className="btn btn-ghost btn-sm" disabled={templateBusy}
+                      onClick={() => templateInput.current?.click()}>
+                      {templateBusy ? <Spinner size={14} /> : <FileText size={14} />} {settings.mb_bill_template_source === 'custom' ? 'Replace template' : 'Upload template'}
+                    </button>
+                    {settings.mb_bill_template_source === 'custom' && (
+                      <button type="button" className="btn btn-ghost btn-sm" disabled={templateBusy} onClick={removeTemplate}>
+                        <X size={14} /> Remove
+                      </button>
+                    )}
+                    {settings.mb_bill_template_url && (
+                      <a className="btn btn-ghost btn-sm" href={settings.mb_bill_template_url}
+                        target="_blank" rel="noreferrer" onClick={(e) => openTemplate(e)}>
+                        <Eye size={14} /> View template
+                      </a>
+                    )}
+                  </div>
+                  <input ref={templateInput} type="file" accept="application/pdf,.pdf"
+                    style={{ display: 'none' }} onChange={(e) => pickTemplate(e.target.files?.[0])} />
                 </div>
               </div>
               <div className="form-grid">

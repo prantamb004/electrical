@@ -24,6 +24,9 @@ const FALLBACK = {
   backup_note: '',
   company_pad: '',
   company_pad_url: '',
+  mb_bill_template: '',
+  mb_bill_template_url: '',
+  mb_bill_template_source: '',
 }
 
 export function SettingsProvider({ children }) {

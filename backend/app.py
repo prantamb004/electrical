@@ -13,6 +13,7 @@ from flask_cors import CORS
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
+import pymupdf
 
 from models import (
     db, User, Division, Labourer, WorkOrder, Assignment, Material,
@@ -28,6 +29,7 @@ import sheet_import
 import extract as extract_mod
 import payroll as payroll_mod
 import attendance as attendance_mod
+import mb_template as mb_template_mod
 from reports import build_excel_report, build_pdf_report, build_assignment_workbook, build_payroll_workbook, build_labour_wise_salary_workbook, build_work_order_workbook, build_material_movement_workbook, build_mcs_pdf, build_mb_bill_pdf, build_smb_pdf, build_abstract_pdf, build_certificate_pdf, build_details_of_measurement_pdf, build_tax_invoice_pdf, amount_in_words_inr
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -508,8 +510,12 @@ SETTINGS_DEFAULTS = {
     "advance_recovery_policy": "none",
     "backup_note": "Back up the MySQL database electrical_contractor_portal and the uploads folder together. Keep backend/portal.db as a SQLite snapshot.",
     "company_pad": "",
+    "mb_bill_template": "",
 }
 SETTINGS_KEYS = list(SETTINGS_DEFAULTS.keys())
+
+TEMPLATE_DIR = BASE_DIR / "templates"
+DEFAULT_MB_TEMPLATE = TEMPLATE_DIR / "mb_bill_template.pdf"
 
 
 def company_pad_filename(value=""):
@@ -529,6 +535,34 @@ def company_pad_file(name=""):
     return None
 
 
+def mb_template_filename(value=""):
+    name = Path(str(value or "")).name
+    if not name or name in (".", ".."):
+        return ""
+    return name
+
+
+def mb_template_file(name=""):
+    stored = mb_template_filename(name)
+    if not stored:
+        return None
+    path = UPLOAD_DIR / stored
+    if path.exists() and path.is_file():
+        return path
+    return None
+
+
+def active_mb_template():
+    """Return the admin-uploaded MB template, else the bundled original."""
+    row = Setting.query.filter_by(key="mb_bill_template").first()
+    uploaded = mb_template_file(row.value if row else "")
+    if uploaded:
+        return uploaded
+    if DEFAULT_MB_TEMPLATE.exists():
+        return DEFAULT_MB_TEMPLATE
+    return None
+
+
 def load_settings():
     data = dict(SETTINGS_DEFAULTS)
     data.update({row.key: row.value for row in Setting.query.all() if row.key})
@@ -537,6 +571,10 @@ def load_settings():
     data["advance_recovery_policy"] = payroll_mod.recovery_policy_value(data.get("advance_recovery_policy"))
     data["company_pad"] = company_pad_filename(data.get("company_pad"))
     data["company_pad_url"] = "/api/settings/company-pad" if company_pad_file(data["company_pad"]) else ""
+    data["mb_bill_template"] = mb_template_filename(data.get("mb_bill_template"))
+    template_path = active_mb_template()
+    data["mb_bill_template_url"] = "/api/settings/mb-bill-template" if template_path else ""
+    data["mb_bill_template_source"] = "custom" if mb_template_file(data["mb_bill_template"]) else ("bundled" if template_path else "")
     return data
 
 
@@ -3945,7 +3983,15 @@ def mb_bill_payload(o):
 def download_mb_bill(oid):
     o = db.get_or_404(WorkOrder, oid)
     payload = mb_bill_payload(o)
-    buf = build_mb_bill_pdf(payload)
+    template_path = active_mb_template()
+    if template_path:
+        try:
+            buf = mb_template_mod.build_mb_bill_from_template(payload, template_path)
+        except Exception:  # noqa: BLE001 - fall back to the code-built bill
+            app.logger.exception("MB Bill template fill failed; using generated PDF")
+            buf = build_mb_bill_pdf(payload)
+    else:
+        buf = build_mb_bill_pdf(payload)
     return send_file(
         buf,
         as_attachment=True,
@@ -9352,6 +9398,74 @@ def delete_company_pad():
             old.unlink()
         _company_pad_setting("")
         audit("settings", 0, "company-pad-removed", current)
+        db.session.commit()
+    return jsonify(load_settings())
+
+
+def _mb_template_setting(value):
+    row = Setting.query.filter_by(key="mb_bill_template").first()
+    if not row:
+        row = Setting(key="mb_bill_template")
+        db.session.add(row)
+    row.value = value or ""
+    return row
+
+
+@app.post("/api/settings/mb-bill-template")
+@auth_required
+def upload_mb_bill_template():
+    if "file" not in request.files:
+        return jsonify({"error": "No file was provided"}), 400
+    f = request.files["file"]
+    if not f.filename:
+        return jsonify({"error": "No file selected"}), 400
+    ext = f.filename.rsplit(".", 1)[-1].lower() if "." in f.filename else ""
+    if ext != "pdf":
+        return jsonify({"error": "MB Bill template must be the original PDF"}), 400
+    data = f.read()
+    if len(data) > MAX_FILE_BYTES:
+        return jsonify({"error": "MB Bill template exceeds the 10 MB limit"}), 400
+    if not data.startswith(b"%PDF"):
+        return jsonify({"error": "The uploaded file is not a valid PDF"}), 400
+    try:
+        probe = pymupdf.open(stream=data, filetype="pdf")
+        if probe.page_count == 0:
+            raise ValueError("empty")
+        probe.close()
+    except Exception:  # noqa: BLE001
+        return jsonify({"error": "The uploaded PDF could not be read"}), 400
+    current = mb_template_filename(load_settings().get("mb_bill_template"))
+    stored = f"mb-bill-template-{uuid.uuid4().hex}.pdf"
+    (UPLOAD_DIR / stored).write_bytes(data)
+    _mb_template_setting(stored)
+    if current and current != stored:
+        old = UPLOAD_DIR / current
+        if old.exists() and old.is_file():
+            old.unlink()
+    audit("settings", 0, "mb-bill-template", f.filename)
+    db.session.commit()
+    return jsonify(load_settings()), 201
+
+
+@app.get("/api/settings/mb-bill-template")
+@auth_required
+def get_mb_bill_template():
+    path = active_mb_template()
+    if not path:
+        abort(404)
+    return send_file(path, max_age=86400, mimetype="application/pdf")
+
+
+@app.delete("/api/settings/mb-bill-template")
+@auth_required
+def delete_mb_bill_template():
+    current = mb_template_filename(load_settings().get("mb_bill_template"))
+    if current:
+        old = UPLOAD_DIR / current
+        if old.exists() and old.is_file():
+            old.unlink()
+        _mb_template_setting("")
+        audit("settings", 0, "mb-bill-template-removed", current)
         db.session.commit()
     return jsonify(load_settings())
 
