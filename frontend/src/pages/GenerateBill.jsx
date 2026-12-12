@@ -63,6 +63,9 @@ const DOCUMENTS = [
 export default function GenerateBill() {
   const toast = useToast()
   const [orders, setOrders] = useState([])
+  const [divisions, setDivisions] = useState([])
+  const [billDivisionId, setBillDivisionId] = useState('')
+  const [shipSupplyId, setShipSupplyId] = useState('')
   const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState('')
@@ -81,21 +84,56 @@ export default function GenerateBill() {
     loi_number: '',
     loi_date: '',
     memo_date: '',
+    bill_to_org: '',
     bill_to_address: '',
+    ship_to_org: '',
     ship_to_address: '',
     ship_to_email: '',
     ship_to_phone: '',
+    way_bill_no: '',
+    way_bill_date: '',
+    challan_no: '',
+    challan_date: '',
   })
   const [invoiceDraft, setInvoiceDraft] = useState(null)
 
   const setInv = (k, v) => setInvoiceForm((s) => ({ ...s, [k]: v }))
 
+  const billDivision = useMemo(
+    () => divisions.find((d) => String(d.id) === String(billDivisionId)) || null,
+    [divisions, billDivisionId],
+  )
+
+  const applyBillDivision = (id) => {
+    setBillDivisionId(id)
+    const div = divisions.find((d) => String(d.id) === String(id)) || null
+    setShipSupplyId('')
+    setInvoiceForm((s) => ({
+      ...s,
+      bill_to_org: div ? (div.name || '') : '',
+      bill_to_address: div ? (div.location || '') : '',
+      ship_to_org: '',
+      ship_to_address: '',
+    }))
+  }
+
+  const applyShipSupply = (id) => {
+    setShipSupplyId(id)
+    const supply = (billDivision?.supplies || []).find((s) => String(s.id) === String(id))
+    setInvoiceForm((s) => ({
+      ...s,
+      ship_to_org: supply ? (supply.name || '') : '',
+      ship_to_address: supply ? (supply.address || '') : '',
+    }))
+  }
+
   useEffect(() => {
     let cancelled = false
-    api.get('/orders')
-      .then(async (rows) => {
+    Promise.all([api.get('/orders'), api.get('/divisions')])
+      .then(async ([rows, divs]) => {
         if (cancelled) return
         setOrders(rows)
+        setDivisions(divs)
         if (rows.length === 1) {
           const row = await api.get(`/orders/${rows[0].id}`)
           if (cancelled) return
@@ -103,7 +141,7 @@ export default function GenerateBill() {
           setSelectedId(String(row.id))
           setMeasureDate(row.measurement_date || '')
           setMeasuredBy(row.measured_by || '')
-          fillInvoiceForm(row)
+          fillInvoiceForm(row, divs)
           const invRows = await api.get(`/orders/${row.id}/invoices`)
           if (!cancelled) setInvoices(invRows)
         }
@@ -129,23 +167,33 @@ export default function GenerateBill() {
     return rows
   }, [orders, query, selectedId])
 
-  const fillInvoiceForm = (row) => {
+  const fillInvoiceForm = (row, divs = divisions) => {
     const work = (row.description || row.project_name || '').trim()
     const subject = work && !/^(submission|supply)/i.test(work)
       ? `Submission of first and final bill for post facto formal order for ${work}`
       : work
     const divisionBits = [row.division_name, row.work_location].filter(Boolean).join(', ')
     const siteBits = [row.supply_name || row.substation_name, row.work_location, row.division_name].filter(Boolean).join(', ')
+    const div = (divs || []).find((d) => String(d.id) === String(row.division_id)) || null
+    const supply = div?.supplies?.find((s) => String(s.id) === String(row.supply_id)) || null
+    setBillDivisionId(row.division_id ? String(row.division_id) : '')
+    setShipSupplyId(row.supply_id ? String(row.supply_id) : '')
     setInvoiceForm({
       invoice_date: todayISO(),
       subject,
       loi_number: '',
       loi_date: '',
       memo_date: '',
-      bill_to_address: divisionBits,
-      ship_to_address: siteBits,
+      bill_to_org: div ? (div.name || '') : (row.division_name || ''),
+      bill_to_address: div ? (div.location || '') : divisionBits,
+      ship_to_org: supply ? (supply.name || '') : (row.supply_name || row.substation_name || ''),
+      ship_to_address: supply ? (supply.address || '') : siteBits,
       ship_to_email: '',
       ship_to_phone: '',
+      way_bill_no: '',
+      way_bill_date: '',
+      challan_no: '',
+      challan_date: '',
     })
   }
 
@@ -183,7 +231,7 @@ export default function GenerateBill() {
       setSelectedId(String(row.id))
       setMeasureDate(row.measurement_date || '')
       setMeasuredBy(row.measured_by || '')
-      fillInvoiceForm(row)
+      fillInvoiceForm(row, divisions)
       await loadInvoices(row.id)
     } catch (e) {
       clearOrder()
@@ -430,10 +478,31 @@ export default function GenerateBill() {
                 <Field label="Subject" className="span-2">
                   <textarea className="textarea" style={{ minHeight: 56 }} value={invoiceForm.subject} onChange={(e) => setInv('subject', e.target.value)} />
                 </Field>
-                <Field label="Bill to address" className="span-2">
+                <Field label="Bill to division" hint="Auto-fills Bill To address from the division's saved location">
+                  <select className="select" value={billDivisionId}
+                    onChange={(e) => applyBillDivision(e.target.value)}>
+                    <option value="">Select division</option>
+                    {divisions.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  </select>
+                </Field>
+                <Field label="Ship to supply" hint="Auto-fills Ship To address from the supply's saved address">
+                  <select className="select" value={shipSupplyId}
+                    disabled={!billDivision || !(billDivision.supplies || []).length}
+                    onChange={(e) => applyShipSupply(e.target.value)}>
+                    <option value="">{(billDivision?.supplies || []).length ? 'Select supply' : 'Select a division with supplies'}</option>
+                    {(billDivision?.supplies || []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
+                </Field>
+                <Field label="Bill to address" className="span-2" hint="Editable. Refreshes only when the division changes.">
+                  {invoiceForm.bill_to_org ? (
+                    <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink)' }}>{invoiceForm.bill_to_org}</div>
+                  ) : null}
                   <textarea className="textarea" style={{ minHeight: 56 }} value={invoiceForm.bill_to_address} onChange={(e) => setInv('bill_to_address', e.target.value)} />
                 </Field>
-                <Field label="Ship to address" className="span-2">
+                <Field label="Ship to address" className="span-2" hint="Editable. Refreshes only when the supply changes.">
+                  {invoiceForm.ship_to_org ? (
+                    <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink)' }}>{invoiceForm.ship_to_org}</div>
+                  ) : null}
                   <textarea className="textarea" style={{ minHeight: 56 }} value={invoiceForm.ship_to_address} onChange={(e) => setInv('ship_to_address', e.target.value)} />
                 </Field>
                 <Field label="Consignee email">
@@ -441,6 +510,18 @@ export default function GenerateBill() {
                 </Field>
                 <Field label="Consignee phone">
                   <input className="input" value={invoiceForm.ship_to_phone} onChange={(e) => setInv('ship_to_phone', e.target.value)} />
+                </Field>
+                <Field label="Way Bill No.">
+                  <input className="input" value={invoiceForm.way_bill_no} onChange={(e) => setInv('way_bill_no', e.target.value)} placeholder="Optional" />
+                </Field>
+                <Field label="Way Bill Date">
+                  <input type="date" className="input" value={invoiceForm.way_bill_date} onChange={(e) => setInv('way_bill_date', e.target.value)} />
+                </Field>
+                <Field label="Challan No.">
+                  <input className="input" value={invoiceForm.challan_no} onChange={(e) => setInv('challan_no', e.target.value)} placeholder="Optional" />
+                </Field>
+                <Field label="Challan Date">
+                  <input type="date" className="input" value={invoiceForm.challan_date} onChange={(e) => setInv('challan_date', e.target.value)} />
                 </Field>
               </div>
               <div className="bill-card-actions">

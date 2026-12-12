@@ -308,9 +308,9 @@ export const FILE_ACCEPT = '.pdf,.png,.jpg,.jpeg,.xlsx,.xls,application/pdf,imag
 export const DOC_ACCEPT = '.pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg'
 export const EXCEL_ACCEPT = '.xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel'
 
-export const SERVICE_SHEET_HEADERS = ['GL Code', 'Description', 'UoM', 'Rate', 'Qnty', 'Total Qnty', 'Amount']
+export const SERVICE_SHEET_HEADERS = ['HSN/SAC', 'Description', 'UoM', 'Rate', 'Qnty', 'Total Qnty', 'Amount']
 export const SERVICE_SHEET_KEYS = ['material_code', 'description', 'unit', 'unit_rate', 'quantity', 'total_quantity', 'total_amount']
-export const SERVICE_ORDER_HEADERS = ['GL Code', 'Description', 'UoM', 'Rate', 'Qnty', 'Amount']
+export const SERVICE_ORDER_HEADERS = ['HSN/SAC', 'Description', 'UoM', 'Rate', 'Qnty', 'Amount']
 export const SERVICE_ORDER_KEYS = ['material_code', 'description', 'unit', 'unit_rate', 'quantity', 'total_amount']
 export const DESC_SHEET_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Total Quantity', 'Amount']
 export const DESC_SHEET_KEYS = ['material_code', 'material_description', 'unit', 'unit_rate', 'quantity', 'total_quantity', 'total_amount']

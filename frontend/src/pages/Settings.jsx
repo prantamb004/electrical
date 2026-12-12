@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   Building2, Lock, Database, ShieldCheck, Save, History, AlertTriangle,
-  User as UserIcon, CheckCircle2, ImagePlus, X, FileText, Eye,
+  User as UserIcon, CheckCircle2, ImagePlus, X, FileText, Eye, Plus, Minus,
 } from 'lucide-react'
 import { api, fetchAuthedBlobUrl } from '../api'
 import { useAuth } from '../auth'
@@ -92,9 +92,8 @@ export default function SettingsPage() {
     if (settings.company_email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(settings.company_email.trim())) {
       setFormError('Enter a valid company email'); return
     }
-    if (settings.company_phone && !/^[+]?[\d\s-]{8,20}$/.test(settings.company_phone.trim())) {
-      setFormError('Enter a valid company phone'); return
-    }
+    const invalidPhone = phoneList.find((p) => p.trim() && !/^[+]?[\d\s-]{8,20}$/.test(p.trim()))
+    if (invalidPhone) { setFormError(`Enter a valid phone number: ${invalidPhone.trim()}`); return }
     if (settings.gst_number && !/^[0-9A-Za-z]{15}$/.test(settings.gst_number.trim())) {
       setFormError('GST number must be 15 characters'); return
     }
@@ -106,7 +105,8 @@ export default function SettingsPage() {
     }
     setBusy(true)
     try {
-      const row = await save(settings)
+      const cleanedPhones = phoneList.map((p) => p.trim()).filter(Boolean)
+      const row = await save({ ...settings, company_phones: cleanedPhones, company_phone: cleanedPhones.join(', ') })
       setSettings(row)
       const logsRow = await api.get('/audit-logs')
       setLogs(logsRow)
@@ -149,6 +149,27 @@ export default function SettingsPage() {
   if (loading || !settings) return <Loading label="Loading settings..." />
 
   const set = (k, v) => setSettings((s) => ({ ...s, [k]: v }))
+
+  const phoneList = (() => {
+    const raw = settings.company_phones
+    if (Array.isArray(raw)) return raw
+    if (typeof raw === 'string' && raw.trim().startsWith('[')) {
+      try {
+        const parsed = JSON.parse(raw)
+        if (Array.isArray(parsed)) return parsed.map((p) => String(p ?? ''))
+      } catch { /* ignore malformed JSON */ }
+    }
+    const source = typeof raw === 'string' ? raw : (settings.company_phone || '')
+    return source.split(',').map((p) => p.trim()).filter(Boolean)
+  })()
+
+  const setPhones = (next) => setSettings((s) => ({ ...s, company_phones: next, company_phone: next.filter(Boolean).join(', ') }))
+  const updatePhone = (index, value) => setPhones(phoneList.map((p, i) => (i === index ? value : p)))
+  const addPhone = () => setPhones([...phoneList, ''])
+  const removePhone = (index) => {
+    const next = phoneList.filter((_, i) => i !== index)
+    setPhones(next.length ? next : [''])
+  }
 
   const padSrc = padPreview
 
@@ -338,12 +359,28 @@ export default function SettingsPage() {
                   <textarea className="textarea" style={{ minHeight: 56 }} value={settings.company_address || ''}
                     onChange={(e) => set('company_address', e.target.value)} />
                 </Field>
-                <Field label="Phone">
-                  <input className="input" value={settings.company_phone || ''} onChange={(e) => set('company_phone', e.target.value)} />
-                </Field>
                 <Field label="Email">
                   <input className="input" value={settings.company_email || ''} onChange={(e) => set('company_email', e.target.value)} />
                 </Field>
+                <div className="field span-2">
+                  <span className="field-label">Phone numbers</span>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {phoneList.map((phone, index) => (
+                      <div key={index} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                        <input className="input" value={phone} placeholder="e.g. 9851712631"
+                          onChange={(e) => updatePhone(index, e.target.value)} />
+                        <button type="button" className="icon-btn" title="Remove phone number"
+                          onClick={() => removePhone(index)}
+                          disabled={phoneList.length === 1 && !phone.trim()}>
+                          <Minus size={15} />
+                        </button>
+                      </div>
+                    ))}
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={addPhone} style={{ alignSelf: 'flex-start' }}>
+                      <Plus size={14} /> Add phone number
+                    </button>
+                  </div>
+                </div>
                 <Field label="Legal name" className="span-2" hint="Printed on GST Tax Invoice. Defaults to company name if blank.">
                   <input className="input" value={settings.company_legal_name || ''} onChange={(e) => set('company_legal_name', e.target.value)} />
                 </Field>

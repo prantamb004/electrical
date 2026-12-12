@@ -1359,7 +1359,7 @@ function OrderMaterialsView({ order, orderId, rows, onSaved }) {
           <div className="table-wrap extract-table">
             <table className="data">
               <thead><tr>
-                <th>GL Code</th><th>Description</th>
+                <th>HSN/SAC</th><th>Description</th>
                 <th>UoM</th><th className="num">Rate</th><th className="num">Qnty</th>
                 <th className="num">Amount</th>
               </tr></thead>

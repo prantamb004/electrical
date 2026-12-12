@@ -303,10 +303,36 @@ def ensure_schema():
             if name not in cols:
                 db.session.execute(text(ddl))
         db.session.commit()
+    org_columns = {
+        "gstin": "VARCHAR(20) DEFAULT ''",
+        "pan": "VARCHAR(20) DEFAULT ''",
+        "email": "VARCHAR(160) DEFAULT ''",
+        "phone": "VARCHAR(40) DEFAULT ''",
+    }
+    for table in ("divisions", "supplies"):
+        if table in insp.get_table_names():
+            cols = {c["name"] for c in insp.get_columns(table)}
+            for name, coltype in org_columns.items():
+                if name not in cols:
+                    db.session.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {coltype}"))
+            db.session.commit()
     TaxInvoiceSequence.__table__.create(bind=db.engine, checkfirst=True)
     TaxInvoice.__table__.create(bind=db.engine, checkfirst=True)
     TaxInvoiceItem.__table__.create(bind=db.engine, checkfirst=True)
     CompanyClient.__table__.create(bind=db.engine, checkfirst=True)
+    if "tax_invoices" in insp.get_table_names():
+        cols = {c["name"] for c in insp.get_columns("tax_invoices")}
+        for name, ddl in {
+            "way_bill_no": "ALTER TABLE tax_invoices ADD COLUMN way_bill_no VARCHAR(80) DEFAULT ''",
+            "way_bill_date": "ALTER TABLE tax_invoices ADD COLUMN way_bill_date DATE",
+            "challan_no": "ALTER TABLE tax_invoices ADD COLUMN challan_no VARCHAR(80) DEFAULT ''",
+            "challan_date": "ALTER TABLE tax_invoices ADD COLUMN challan_date DATE",
+            "bill_to_org": "ALTER TABLE tax_invoices ADD COLUMN bill_to_org VARCHAR(200) DEFAULT ''",
+            "ship_to_org": "ALTER TABLE tax_invoices ADD COLUMN ship_to_org VARCHAR(200) DEFAULT ''",
+        }.items():
+            if name not in cols:
+                db.session.execute(text(ddl))
+        db.session.commit()
     if "work_orders" in insp.get_table_names():
         cols = {c["name"] for c in insp.get_columns("work_orders")}
         if "company_client_id" not in cols:
@@ -497,6 +523,7 @@ SETTINGS_DEFAULTS = {
     "company_tagline": "West Bengal Govt. License Electrical Contractor, Electrical Supervisor & General Order Suppliers",
     "company_address": "Vill+PO: Dhalittha, PS: Basirhat, North 24 Parganas, Pin: 743412",
     "company_phone": "9851712631, 9732101269",
+    "company_phones": "",
     "company_email": "sujitsarkar2631@gmail.com",
     "gst_number": "19BYWPS3518N1ZA",
     "company_pan": "BYWPS3518N",
@@ -563,6 +590,34 @@ def active_mb_template():
     return None
 
 
+def parse_phone_list(value):
+    """Return a clean list of phone numbers from a JSON list or comma string."""
+    if value in (None, ""):
+        return []
+    if isinstance(value, (list, tuple)):
+        items = value
+    else:
+        text = str(value).strip()
+        if not text:
+            return []
+        items = None
+        if text.startswith("["):
+            try:
+                parsed = json.loads(text)
+                if isinstance(parsed, list):
+                    items = parsed
+            except (ValueError, TypeError):
+                items = None
+        if items is None:
+            items = text.split(",")
+    cleaned = []
+    for item in items:
+        phone = str(item or "").strip()
+        if phone and phone not in cleaned:
+            cleaned.append(phone)
+    return cleaned
+
+
 def load_settings():
     data = dict(SETTINGS_DEFAULTS)
     data.update({row.key: row.value for row in Setting.query.all() if row.key})
@@ -571,6 +626,12 @@ def load_settings():
     data["advance_recovery_policy"] = payroll_mod.recovery_policy_value(data.get("advance_recovery_policy"))
     data["company_pad"] = company_pad_filename(data.get("company_pad"))
     data["company_pad_url"] = "/api/settings/company-pad" if company_pad_file(data["company_pad"]) else ""
+    phones = parse_phone_list(data.get("company_phones"))
+    if not phones:
+        phones = parse_phone_list(data.get("company_phone"))
+    data["company_phones"] = phones
+    if phones:
+        data["company_phone"] = ", ".join(phones)
     data["mb_bill_template"] = mb_template_filename(data.get("mb_bill_template"))
     template_path = active_mb_template()
     data["mb_bill_template_url"] = "/api/settings/mb-bill-template" if template_path else ""
@@ -584,12 +645,14 @@ def stock_enabled():
 
 def company_meta():
     s = load_settings()
+    phones = s.get("company_phones") or parse_phone_list(s.get("company_phone"))
     return {
         "company_name": s.get("company_name") or SETTINGS_DEFAULTS["company_name"],
         "company_legal_name": s.get("company_legal_name") or s.get("company_name") or SETTINGS_DEFAULTS["company_name"],
         "company_tagline": s.get("company_tagline") or "",
         "company_address": s.get("company_address") or "",
-        "company_phone": s.get("company_phone") or "",
+        "company_phone": ", ".join(phones) if phones else (s.get("company_phone") or ""),
+        "company_phones": phones,
         "company_email": s.get("company_email") or "",
         "gst_number": s.get("gst_number") or "",
         "company_pan": s.get("company_pan") or "",
@@ -712,6 +775,7 @@ def allocate_work_order_number(order_date):
 TAX_INVOICE_MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
 TAX_INVOICE_NUMBER_RE = re.compile(r"^IS/(\d{2}-\d{2})/([A-Z]{3})/(\d+)$", re.IGNORECASE)
 WBSEDCL_NAME = "West Bengal State Electricity Distribution Co. Ltd."
+WBSEDCL_SHORT = "WBSEDCL"
 WBSEDCL_GSTIN = "19AACW6959H1ZX"
 WBSEDCL_PAN = "AACW6959H"
 INVOICE_DIR = UPLOAD_DIR / "invoices"
@@ -1753,6 +1817,11 @@ def create_division():
         name=name,
         description=data.get("description", ""),
         location=data.get("location", ""),
+        gstin=(data.get("gstin") or "").strip(),
+        pan=(data.get("pan") or "").strip(),
+        email=(data.get("email") or "").strip(),
+        phone=(data.get("phone") or "").strip(),
+        active=bool(data.get("active", True)),
     )
     db.session.add(d)
     db.session.flush()
@@ -1773,6 +1842,10 @@ def update_division(did):
     d.name = name
     d.description = data.get("description", d.description)
     d.location = data.get("location", d.location)
+    d.gstin = (data.get("gstin") or d.gstin or "").strip()
+    d.pan = (data.get("pan") or d.pan or "").strip()
+    d.email = (data.get("email") or d.email or "").strip()
+    d.phone = (data.get("phone") or d.phone or "").strip()
     d.active = bool(data.get("active", d.active))
     audit("division", d.id, "update", d.name)
     db.session.commit()
@@ -1916,6 +1989,8 @@ def apply_org_unit(model, data, is_new=False, current=None):
         row.division_id = int(division_id)
     row.address = data.get("address", row.address if not is_new else "")
     row.description = data.get("description", row.description if not is_new else "")
+    for field in ("gstin", "pan", "email", "phone"):
+        setattr(row, field, (data.get(field, getattr(row, field) if not is_new else "") or "").strip())
     if "active" in data or is_new:
         row.active = bool(data.get("active", True if is_new else row.active))
     return row
@@ -4343,15 +4418,23 @@ def tax_invoice_draft_payload(o, data=None, invoice_date=None, invoice_number=No
         "supplier_vendor_no": "",
         "company_pad_path": str(company_pad_file(settings.get("company_pad")) or ""),
         "bill_to_name": bill_to_name,
+        "bill_to_short": WBSEDCL_SHORT,
+        "bill_to_org": (data.get("bill_to_org") or "").strip(),
         "bill_to_address": bill_to_address,
         "bill_to_gstin": (data.get("bill_to_gstin") or WBSEDCL_GSTIN).strip().upper(),
         "bill_to_pan": (data.get("bill_to_pan") or WBSEDCL_PAN).strip().upper(),
         "ship_to_name": ship_to_name,
+        "ship_to_short": WBSEDCL_SHORT,
+        "ship_to_org": (data.get("ship_to_org") or "").strip(),
         "ship_to_address": ship_to_address,
         "ship_to_gstin": (data.get("ship_to_gstin") or WBSEDCL_GSTIN).strip().upper(),
         "ship_to_pan": (data.get("ship_to_pan") or WBSEDCL_PAN).strip().upper(),
         "ship_to_email": (data.get("ship_to_email") or "").strip(),
         "ship_to_phone": (data.get("ship_to_phone") or "").strip(),
+        "way_bill_no": (data.get("way_bill_no") or "").strip(),
+        "way_bill_date": _invoice_dot_date(parse_date(data.get("way_bill_date"), "Way bill date") if data.get("way_bill_date") else None),
+        "challan_no": (data.get("challan_no") or "").strip(),
+        "challan_date": _invoice_dot_date(parse_date(data.get("challan_date"), "Challan date") if data.get("challan_date") else None),
         "po_number": o.po_number or "",
         "po_date": _invoice_dot_date(o.po_date),
         "loi_number": (data.get("loi_number") or "").strip(),
@@ -4399,15 +4482,23 @@ def tax_invoice_stored_payload(inv):
         "supplier_pan": inv.supplier_pan or "",
         "supplier_vendor_no": inv.supplier_vendor_no or "",
         "bill_to_name": inv.bill_to_name or "",
+        "bill_to_short": WBSEDCL_SHORT,
+        "bill_to_org": inv.bill_to_org or "",
         "bill_to_address": inv.bill_to_address or "",
         "bill_to_gstin": inv.bill_to_gstin or "",
         "bill_to_pan": inv.bill_to_pan or "",
         "ship_to_name": inv.ship_to_name or "",
+        "ship_to_short": WBSEDCL_SHORT,
+        "ship_to_org": inv.ship_to_org or "",
         "ship_to_address": inv.ship_to_address or "",
         "ship_to_gstin": inv.ship_to_gstin or "",
         "ship_to_pan": inv.ship_to_pan or "",
         "ship_to_email": inv.ship_to_email or "",
         "ship_to_phone": inv.ship_to_phone or "",
+        "way_bill_no": inv.way_bill_no or "",
+        "way_bill_date": _invoice_dot_date(inv.way_bill_date),
+        "challan_no": inv.challan_no or "",
+        "challan_date": _invoice_dot_date(inv.challan_date),
         "po_number": inv.po_number or "",
         "po_date": _invoice_dot_date(inv.po_date),
         "loi_number": inv.loi_number or "",
@@ -4471,15 +4562,21 @@ def persist_tax_invoice(o, payload, invoice_date, fy, month_code, seq, user_name
         supplier_pan=payload.get("supplier_pan") or "",
         supplier_vendor_no=payload.get("supplier_vendor_no") or "",
         bill_to_name=payload.get("bill_to_name") or "",
+        bill_to_org=payload.get("bill_to_org") or "",
         bill_to_address=payload.get("bill_to_address") or "",
         bill_to_gstin=payload.get("bill_to_gstin") or "",
         bill_to_pan=payload.get("bill_to_pan") or "",
         ship_to_name=payload.get("ship_to_name") or "",
+        ship_to_org=payload.get("ship_to_org") or "",
         ship_to_address=payload.get("ship_to_address") or "",
         ship_to_gstin=payload.get("ship_to_gstin") or "",
         ship_to_pan=payload.get("ship_to_pan") or "",
         ship_to_email=payload.get("ship_to_email") or "",
         ship_to_phone=payload.get("ship_to_phone") or "",
+        way_bill_no=payload.get("way_bill_no") or "",
+        way_bill_date=_parse_invoice_dot_or_iso(payload.get("way_bill_date"), "Way bill date") if payload.get("way_bill_date") else None,
+        challan_no=payload.get("challan_no") or "",
+        challan_date=_parse_invoice_dot_or_iso(payload.get("challan_date"), "Challan date") if payload.get("challan_date") else None,
         po_number=payload.get("po_number") or "",
         po_date=_parse_invoice_dot_or_iso(payload.get("po_date"), "PO date") if payload.get("po_date") else o.po_date,
         loi_number=payload.get("loi_number") or "",
@@ -4597,9 +4694,15 @@ def preview_order_invoice_pdf(oid):
         "loi_date": request.args.get("loi_date") or "",
         "memo_date": request.args.get("memo_date") or "",
         "bill_to_address": request.args.get("bill_to_address") or "",
+        "bill_to_org": request.args.get("bill_to_org") or "",
         "ship_to_address": request.args.get("ship_to_address") or "",
+        "ship_to_org": request.args.get("ship_to_org") or "",
         "ship_to_email": request.args.get("ship_to_email") or "",
         "ship_to_phone": request.args.get("ship_to_phone") or "",
+        "way_bill_no": request.args.get("way_bill_no") or "",
+        "way_bill_date": request.args.get("way_bill_date") or "",
+        "challan_no": request.args.get("challan_no") or "",
+        "challan_date": request.args.get("challan_date") or "",
     }
     payload = tax_invoice_draft_payload(o, data, invoice_date=invoice_date, draft=True)
     return send_file(
@@ -4689,7 +4792,7 @@ def create_order():
         serial_number=data.get("serial_number", "") or "",
         reference_number=data.get("reference_number", "") or "",
         req_no=data.get("req_no", "") or "",
-        contractor_name=data.get("contractor_name", "") or "",
+        contractor_name=(data.get("contractor_name") or "").strip() or (load_settings().get("company_name") or "").strip(),
         measured_by=(data.get("measured_by") or "").strip(),
         measurement_date=parse_date(data.get("measurement_date"), "Measurement date") if data.get("measurement_date") else None,
         tax_amount=money(data.get("tax_amount"), "Tax amount") if data.get("tax_amount") not in (None, "") else 0,
@@ -9306,8 +9409,22 @@ def update_settings():
     if email not in (None, "") and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", str(email).strip()):
         return jsonify({"error": "Enter a valid company email"}), 400
     phone = data.get("company_phone") if "company_phone" in data else None
-    if phone not in (None, "") and not re.match(r"^[+]?[\d\s-]{8,20}$", str(phone).strip()):
-        return jsonify({"error": "Enter a valid company phone"}), 400
+    if phone not in (None, ""):
+        for entry in parse_phone_list(phone):
+            if not re.match(r"^[+]?[\d\s-]{8,20}$", entry):
+                return jsonify({"error": f"Enter a valid phone number: {entry}"}), 400
+    raw_phones = data.get("company_phones") if "company_phones" in data else None
+    normalized_phones = None
+    if raw_phones is not None:
+        normalized_phones = parse_phone_list(raw_phones)
+        for entry in normalized_phones:
+            if not re.match(r"^[+]?[\d\s-]{8,20}$", entry):
+                return jsonify({"error": f"Enter a valid phone number: {entry}"}), 400
+    elif phone is not None:
+        normalized_phones = parse_phone_list(phone)
+        for entry in normalized_phones:
+            if not re.match(r"^[+]?[\d\s-]{8,20}$", entry):
+                return jsonify({"error": f"Enter a valid phone number: {entry}"}), 400
     gst = data.get("gst_number") if "gst_number" in data else None
     if gst not in (None, "") and not re.match(r"^[0-9A-Z]{15}$", str(gst).strip().upper()):
         return jsonify({"error": "GST number must be 15 characters"}), 400
@@ -9318,6 +9435,15 @@ def update_settings():
     if ifsc not in (None, "") and not re.match(r"^[A-Z]{4}0[A-Z0-9]{6}$", str(ifsc).strip().upper()):
         return jsonify({"error": "IFSC must be 11 characters"}), 400
     for key in SETTINGS_KEYS:
+        if key == "company_phones":
+            if normalized_phones is None:
+                continue
+            row = Setting.query.filter_by(key="company_phones").first()
+            if not row:
+                row = Setting(key="company_phones")
+                db.session.add(row)
+            row.value = json.dumps(normalized_phones)
+            continue
         if key not in data:
             continue
         value = data[key]
@@ -9327,6 +9453,11 @@ def update_settings():
             value = payroll_mod.recovery_policy_value(value)
         elif key == "company_pad":
             continue
+        elif key == "company_phone":
+            if normalized_phones is not None:
+                value = ", ".join(normalized_phones)
+            else:
+                value = ", ".join(parse_phone_list(value))
         elif key == "currency":
             value = "INR"
         elif key in ("gst_number", "company_pan", "bank_ifsc"):
@@ -9338,6 +9469,17 @@ def update_settings():
             row = Setting(key=key)
             db.session.add(row)
         row.value = value
+    if normalized_phones is not None:
+        phone_row = Setting.query.filter_by(key="company_phone").first()
+        if not phone_row:
+            phone_row = Setting(key="company_phone")
+            db.session.add(phone_row)
+        phone_row.value = ", ".join(normalized_phones)
+        phones_row = Setting.query.filter_by(key="company_phones").first()
+        if not phones_row:
+            phones_row = Setting(key="company_phones")
+            db.session.add(phones_row)
+        phones_row.value = json.dumps(normalized_phones)
     audit("settings", 0, "update", (data.get("company_name") or load_settings().get("company_name") or "company"))
     db.session.commit()
     return jsonify(load_settings())

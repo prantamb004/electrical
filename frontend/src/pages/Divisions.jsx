@@ -6,7 +6,7 @@ import { useToast } from '../components/Toast'
 import { Card, Badge, Loading, Empty, Modal, Field, Spinner, ConfirmDialog, SearchBox } from '../components/ui'
 import { inr } from '../utils'
 
-const blankUnit = { name: '', code: '', address: '', description: '', active: true, division_id: '' }
+const blankUnit = { name: '', code: '', address: '', description: '', gstin: '', pan: '', email: '', phone: '', active: true, division_id: '' }
 
 export default function Divisions() {
   const [rows, setRows] = useState([])
@@ -24,7 +24,7 @@ export default function Divisions() {
   const [quickAdd, setQuickAdd] = useState({})
   const [busy, setBusy] = useState(false)
   const [search, setSearch] = useState('')
-  const [form, setForm] = useState({ name: '', description: '', location: '', active: true })
+  const [form, setForm] = useState({ name: '', description: '', location: '', gstin: '', pan: '', email: '', phone: '', active: true })
   const [error, setError] = useState('')
   const toast = useToast()
   const navigate = useNavigate()
@@ -42,8 +42,8 @@ export default function Divisions() {
   const openForm = (d) => {
     setEditing(d || null)
     setError('')
-    setForm(d ? { name: d.name, description: d.description, location: d.location, active: d.active }
-      : { name: '', description: '', location: '', active: true })
+    setForm(d ? { name: d.name, description: d.description, location: d.location, gstin: d.gstin || '', pan: d.pan || '', email: d.email || '', phone: d.phone || '', active: d.active }
+      : { name: '', description: '', location: '', gstin: '', pan: '', email: '', phone: '', active: true })
     setOpen(true)
   }
 
@@ -76,6 +76,7 @@ export default function Divisions() {
     setUnitError('')
     setUnitForm(unit ? {
       name: unit.name, code: unit.code, address: unit.address || '', description: unit.description || '',
+      gstin: unit.gstin || '', pan: unit.pan || '', email: unit.email || '', phone: unit.phone || '',
       active: unit.active !== false, division_id: parent.id,
     } : { ...blankUnit, division_id: parent.id })
     setUnitOpen(true)
@@ -168,6 +169,13 @@ export default function Divisions() {
                             <div className="small muted" style={{ display: 'flex', alignItems: 'center', gap: 3, marginTop: 2 }}>
                               <MapPin size={11} /> {d.location || 'No location'}
                             </div>
+                            {(d.gstin || d.pan || d.email || d.phone) && (
+                              <div className="small muted" style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 1 }}>
+                                {d.gstin && <span>GSTIN: {d.gstin}{d.pan ? ` · PAN: ${d.pan}` : ''}</span>}
+                                {!d.gstin && d.pan && <span>PAN: {d.pan}</span>}
+                                {(d.email || d.phone) && <span>{[d.email, d.phone].filter(Boolean).join(' · ')}</span>}
+                              </div>
+                            )}
 
                           </div>
                         </div>
@@ -178,9 +186,11 @@ export default function Divisions() {
                           </button>
                         </div>
                       </div>
-                      <p className="small muted" style={{ marginTop: 11, lineHeight: 1.55 }}>
-                        {d.description || 'No description.'}
-                      </p>
+                      {d.description && (
+                        <p className="small muted" style={{ marginTop: 11, lineHeight: 1.55 }}>
+                          {d.description}
+                        </p>
+                      )}
                       <div className="divider" style={{ margin: '12px 0' }} />
                       <div className="kv-grid" style={{ gridTemplateColumns: 'repeat(4, 1fr)', gap: 10 }}>
                         <div className="kv"><span className="kv-label">Supplies</span><span className="kv-value">{d.supply_count || 0}</span></div>
@@ -265,9 +275,21 @@ export default function Divisions() {
             <input className="input" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })}
               placeholder="City or area" />
           </Field>
-          <Field label="Description" className="span-2">
-            <textarea className="textarea" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })}
-              placeholder="What type of work this division handles" />
+          <Field label="GSTIN">
+            <input className="input" value={form.gstin} onChange={(e) => setForm({ ...form, gstin: e.target.value.toUpperCase() })}
+              placeholder="e.g. 19ABCDE1234F1Z5" />
+          </Field>
+          <Field label="PAN">
+            <input className="input" value={form.pan} onChange={(e) => setForm({ ...form, pan: e.target.value.toUpperCase() })}
+              placeholder="e.g. ABCDE1234F" />
+          </Field>
+          <Field label="Email">
+            <input type="email" className="input" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })}
+              placeholder="e.g. division@company.com" />
+          </Field>
+          <Field label="Phone">
+            <input className="input" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })}
+              placeholder="e.g. 9876543210" />
           </Field>
           <div className="field span-2">
             <label className="checkbox-row">
@@ -302,10 +324,26 @@ export default function Divisions() {
             <input className="input" value={unitForm.address} onChange={(e) => setUnitForm({ ...unitForm, address: e.target.value })}
               placeholder="Optional site address" />
           </Field>
-          <Field label="Description" className="span-2">
-            <textarea className="textarea" value={unitForm.description} onChange={(e) => setUnitForm({ ...unitForm, description: e.target.value })}
-              placeholder="Optional notes" />
-          </Field>
+          {unitKind === 'supply' && (
+            <>
+              <Field label="GSTIN">
+                <input className="input" value={unitForm.gstin} onChange={(e) => setUnitForm({ ...unitForm, gstin: e.target.value.toUpperCase() })}
+                  placeholder="e.g. 19ABCDE1234F1Z5" />
+              </Field>
+              <Field label="PAN">
+                <input className="input" value={unitForm.pan} onChange={(e) => setUnitForm({ ...unitForm, pan: e.target.value.toUpperCase() })}
+                  placeholder="e.g. ABCDE1234F" />
+              </Field>
+              <Field label="Email">
+                <input type="email" className="input" value={unitForm.email} onChange={(e) => setUnitForm({ ...unitForm, email: e.target.value })}
+                  placeholder="e.g. supply@company.com" />
+              </Field>
+              <Field label="Phone">
+                <input className="input" value={unitForm.phone} onChange={(e) => setUnitForm({ ...unitForm, phone: e.target.value })}
+                  placeholder="e.g. 9876543210" />
+              </Field>
+            </>
+          )}
           <div className="field span-2">
             <label className="checkbox-row">
               <input type="checkbox" checked={unitForm.active} onChange={(e) => setUnitForm({ ...unitForm, active: e.target.checked })} />

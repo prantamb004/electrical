@@ -10,6 +10,7 @@ const FALLBACK = {
   company_tagline: '',
   company_address: '',
   company_phone: '',
+  company_phones: [],
   company_email: '',
   gst_number: '',
   company_pan: '',

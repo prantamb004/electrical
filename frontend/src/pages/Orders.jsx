@@ -11,6 +11,7 @@ import {
 } from '../components/ui'
 import { inr, inr2, fmtDate, statusTone, todayISO, addDays, orgPayload, siteLabel } from '../utils'
 import OrgSiteFields, { OrgSiteFilters } from '../components/OrgSiteFields'
+import { useSettings } from '../settings'
 import {
   runExtract, flattenFields,
   mapExtractRows, assignDescriptions, mergeServiceRows, mergeExtractedFields, flagDuplicateCodes,
@@ -37,8 +38,8 @@ const blank = {
 
 const FIELD_LABELS = Object.fromEntries(EXTRACT_FORM_FIELDS)
 
-function formFromOrder(initial, divisions) {
-  if (!initial) return { ...blank, division_id: divisions[0]?.id || '' }
+function formFromOrder(initial, divisions, defaultContractor = '') {
+  if (!initial) return { ...blank, contractor_name: defaultContractor, division_id: divisions[0]?.id || '' }
   return {
     order_number: initial.order_number || '', order_date: initial.order_date || todayISO(),
     client_name: initial.client_name || '', company_client_id: initial.company_client_id || '',
@@ -74,6 +75,8 @@ function isDefaultValue(key, value) {
 }
 
 export function OrderForm({ open, onClose, initial, divisions, clients, onSaved, extractSeed }) {
+  const { settings } = useSettings() || {}
+  const defaultContractor = (settings?.company_name || '').trim()
   const [form, setForm] = useState(blank)
   const [errors, setErrors] = useState({})
   const [busy, setBusy] = useState(false)
@@ -174,7 +177,7 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
     setServiceSheetCache({}); setDescSheetCache({})
     setConfirmOpen(false); setMaterialsReady(!initial?.id)
     setFieldMeta({})
-    setForm(formFromOrder(initial, divisions))
+    setForm(formFromOrder(initial, divisions, defaultContractor))
     if (extractSeed?.serviceJob || extractSeed?.descJob) {
       seedFromJobs(extractSeed.serviceJob, extractSeed.descJob)
       return
@@ -894,8 +897,9 @@ export default function Orders() {
                 <thead>
                   <tr>
                     <th className="sortable" onClick={() => toggleSort('order_number')}>Order <ArrowUpDown size={11} style={{ display: 'inline', opacity: 0.5 }} /></th>
+                    <th className="sortable" onClick={() => toggleSort('po_number')}>PO Number <ArrowUpDown size={11} style={{ display: 'inline', opacity: 0.5 }} /></th>
                     <th>Client / project</th>
-                    <th>Division / site</th>
+                    <th>Division</th>
                     <th className="sortable num" onClick={() => toggleSort('labour_value')}>Labour value</th>
                     <th className="sortable num" onClick={() => toggleSort('scheme_value')}>Scheme value</th>
                     <th className="num">Actual</th>
@@ -918,6 +922,7 @@ export default function Orders() {
                           )}
                         </div>
                       </td>
+                      <td><strong className="mono">{o.po_number || '—'}</strong></td>
                       <td style={{ maxWidth: 240 }}>
                         <div className="cell-main">
                           <strong style={{ fontWeight: 550 }}>{o.project_name || '—'}</strong>
@@ -927,7 +932,7 @@ export default function Orders() {
                       <td>
                         <div className="cell-main">
                           <strong style={{ fontWeight: 500 }}>{o.division_name || '—'}</strong>
-                          <small>{siteLabel(o)}{o.work_location ? ` · ${o.work_location}` : ''}</small>
+                          <small>{o.description || '—'}</small>
                         </div>
                       </td>
                       <td className="num"><strong>{inr(o.labour_value)}</strong></td>

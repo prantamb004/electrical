@@ -3144,10 +3144,15 @@ def build_tax_invoice_pdf(payload):
     def party_block(x, y, width, title, lines):
         text(x + 4, y - 10, title, font="Times-Bold", size=8)
         cursor = y - 21
-        for label, value, bold in lines:
+        for entry in lines:
+            label, value, bold = entry[0], entry[1], entry[2]
+            sep = entry[3] if len(entry) > 3 else ": "
             if not str(value or "").strip() and label not in ("Name", "Address"):
                 continue
-            content = f"{label}: {value}" if label else value
+            if label and sep is not None:
+                content = f"{label}{sep}{value}"
+            else:
+                content = value
             used = draw_wrapped(x + 4, cursor, content, "Times-Bold" if bold else "Times-Roman", 7.4, width - 8, 9)
             cursor -= max(used, 9)
         return cursor
@@ -3217,15 +3222,17 @@ def build_tax_invoice_pdf(payload):
     y = new_page()
     col_w = usable / 3
     x1, x2, x3 = left, left + col_w, left + 2 * col_w
+    bill_head = " ".join(p for p in [payload.get("bill_to_org") or "", payload.get("bill_to_short") or ""] if p)
+    ship_head = " ".join(p for p in [payload.get("ship_to_org") or "", payload.get("ship_to_short") or ""] if p)
     bill_lines = [
-        ("Name", payload.get("bill_to_name") or "", True),
-        ("Address", payload.get("bill_to_address") or "", False),
+        ("Address", bill_head, True, " - "),
+        (None, payload.get("bill_to_address") or "", False),
         ("GST/UID", payload.get("bill_to_gstin") or "", False),
         ("PAN", payload.get("bill_to_pan") or "", False),
     ]
     ship_lines = [
-        ("Name", payload.get("ship_to_name") or "", True),
-        ("Address", payload.get("ship_to_address") or "", False),
+        ("Address", ship_head, True, " - "),
+        (None, payload.get("ship_to_address") or "", False),
         ("Email", payload.get("ship_to_email") or "", False),
         ("GST/UID", payload.get("ship_to_gstin") or "", False),
         ("PAN", payload.get("ship_to_pan") or "", False),
@@ -3241,9 +3248,19 @@ def build_tax_invoice_pdf(payload):
         ("LOI Date", payload.get("loi_date") or ""),
         ("Memo No", payload.get("memo_number") or ""),
         ("Memo Date", payload.get("memo_date") or ""),
+    ]
+    if str(payload.get("way_bill_no") or "").strip():
+        meta.append(("Way Bill No", payload.get("way_bill_no") or ""))
+    if str(payload.get("way_bill_date") or "").strip():
+        meta.append(("Way Bill Date", payload.get("way_bill_date") or ""))
+    if str(payload.get("challan_no") or "").strip():
+        meta.append(("Challan No", payload.get("challan_no") or ""))
+    if str(payload.get("challan_date") or "").strip():
+        meta.append(("Challan Date", payload.get("challan_date") or ""))
+    meta.extend([
         ("Date of Commencement", payload.get("commencement_date") or ""),
         ("Date of Completion", payload.get("completion_date") or ""),
-    ]
+    ])
     header_bottom = min(
         party_block(x1, y, col_w, "Details of the Receiver (Bill to)", bill_lines),
         party_block(x2, y, col_w, "Details of the Consignee (Shipped to)", ship_lines),

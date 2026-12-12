@@ -44,6 +44,10 @@ class Division(db.Model):
     name = db.Column(db.String(160), unique=True, nullable=False)
     description = db.Column(db.Text, default="")
     location = db.Column(db.String(200), default="")
+    gstin = db.Column(db.String(20), default="")
+    pan = db.Column(db.String(20), default="")
+    email = db.Column(db.String(160), default="")
+    phone = db.Column(db.String(40), default="")
     active = db.Column(db.Boolean, default=True)
     created_at = db.Column(DateTime, default=datetime.utcnow)
     updated_at = db.Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -59,6 +63,10 @@ class Division(db.Model):
             "name": self.name,
             "description": self.description or "",
             "location": self.location or "",
+            "gstin": self.gstin or "",
+            "pan": self.pan or "",
+            "email": self.email or "",
+            "phone": self.phone or "",
             "active": self.active,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
@@ -102,6 +110,10 @@ class Supply(db.Model):
     division_id = db.Column(db.Integer, db.ForeignKey("divisions.id"), nullable=False)
     address = db.Column(db.String(200), default="")
     description = db.Column(db.Text, default="")
+    gstin = db.Column(db.String(20), default="")
+    pan = db.Column(db.String(20), default="")
+    email = db.Column(db.String(160), default="")
+    phone = db.Column(db.String(40), default="")
     active = db.Column(db.Boolean, default=True)
     created_at = db.Column(DateTime, default=datetime.utcnow)
     updated_at = db.Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -117,6 +129,10 @@ class Supply(db.Model):
             "division_name": self.division.name if self.division else "",
             "address": self.address or "",
             "description": self.description or "",
+            "gstin": self.gstin or "",
+            "pan": self.pan or "",
+            "email": self.email or "",
+            "phone": self.phone or "",
             "active": self.active,
             "kind": "supply",
             "created_at": self.created_at.isoformat() if self.created_at else None,
@@ -1546,15 +1562,21 @@ class TaxInvoice(db.Model):
     supplier_pan = db.Column(db.String(20), default="")
     supplier_vendor_no = db.Column(db.String(40), default="")
     bill_to_name = db.Column(db.String(200), default="")
+    bill_to_org = db.Column(db.String(200), default="")
     bill_to_address = db.Column(db.Text, default="")
     bill_to_gstin = db.Column(db.String(20), default="")
     bill_to_pan = db.Column(db.String(20), default="")
     ship_to_name = db.Column(db.String(200), default="")
+    ship_to_org = db.Column(db.String(200), default="")
     ship_to_address = db.Column(db.Text, default="")
     ship_to_gstin = db.Column(db.String(20), default="")
     ship_to_pan = db.Column(db.String(20), default="")
     ship_to_email = db.Column(db.String(160), default="")
     ship_to_phone = db.Column(db.String(80), default="")
+    way_bill_no = db.Column(db.String(80), default="")
+    way_bill_date = db.Column(db.Date, nullable=True)
+    challan_no = db.Column(db.String(80), default="")
+    challan_date = db.Column(db.Date, nullable=True)
     po_number = db.Column(db.String(80), default="")
     po_date = db.Column(db.Date, nullable=True)
     loi_number = db.Column(db.String(80), default="")
@@ -1616,15 +1638,21 @@ class TaxInvoice(db.Model):
             "supplier_pan": self.supplier_pan or "",
             "supplier_vendor_no": self.supplier_vendor_no or "",
             "bill_to_name": self.bill_to_name or "",
+            "bill_to_org": self.bill_to_org or "",
             "bill_to_address": self.bill_to_address or "",
             "bill_to_gstin": self.bill_to_gstin or "",
             "bill_to_pan": self.bill_to_pan or "",
             "ship_to_name": self.ship_to_name or "",
+            "ship_to_org": self.ship_to_org or "",
             "ship_to_address": self.ship_to_address or "",
             "ship_to_gstin": self.ship_to_gstin or "",
             "ship_to_pan": self.ship_to_pan or "",
             "ship_to_email": self.ship_to_email or "",
             "ship_to_phone": self.ship_to_phone or "",
+            "way_bill_no": self.way_bill_no or "",
+            "way_bill_date": self.way_bill_date.isoformat() if self.way_bill_date else None,
+            "challan_no": self.challan_no or "",
+            "challan_date": self.challan_date.isoformat() if self.challan_date else None,
             "po_number": self.po_number or "",
             "po_date": self.po_date.isoformat() if self.po_date else None,
             "loi_number": self.loi_number or "",
