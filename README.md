@@ -52,9 +52,16 @@ PDFs and Excel workbooks are built in code (`backend/reports.py`). There are no 
 
 | Name | Required | Used by | Purpose |
 | --- | --- | --- | --- |
-| `DATABASE_URL` | Yes (staging) | Backend | SQLAlchemy URI. Must be MySQL (`mysql+pymysql://...`). |
-| `APP_SECRET` | Yes (staging) | Backend | Flask `SECRET_KEY` and JWT signing secret. |
-| `SKIP_DB_BOOTSTRAP` | No | Backend | `1` skips `create_all` / `ensure_schema` / `seed` on import. |
+| `DATABASE_URL` | Yes (staging/production) | Backend | SQLAlchemy URI. Must be MySQL (`mysql+pymysql://...`). |
+| `APP_SECRET` | Yes (staging/production) | Backend | Flask `SECRET_KEY` and JWT signing secret. |
+| `FLASK_ENV` / `APP_ENV` | Recommended | Backend | Set `production` on the live server. Enforces secure config and disables demo seeding by default. |
+| `ADMIN_USERNAME` | No | Backend | First admin username (default `admin`). |
+| `ADMIN_PASSWORD` | Yes (production bootstrap) | Backend | First admin password when the users table is empty. Required in production. |
+| `ADMIN_FULL_NAME` | No | Backend | First admin display name (default `Administrator`). |
+| `SEED_DEMO_DATA` | No | Backend | `1` seeds sample demo data into an empty database. Defaults to `0`; keep `0` in production. |
+| `UPLOAD_DIR` | Recommended | Backend | Persistent upload directory (default `backend/uploads`, Docker `/data/uploads`). |
+| `CORS_ORIGINS` | No | Backend | Comma-separated allowed origins for `/api/*` (default `*`). |
+| `SKIP_DB_BOOTSTRAP` | No | Backend | `1` skips `create_all` / `ensure_schema` / admin bootstrap on import. |
 
 Frontend: no `VITE_*` variables. The client calls `/api/...` on the same origin.
 
@@ -85,9 +92,9 @@ pip install -r requirements.txt
 gunicorn -b 0.0.0.0:3001 --workers 2 --timeout 120 app:app
 ```
 
-On first start, leave `SKIP_DB_BOOTSTRAP` unset so tables are created and an admin user is seeded if the database is empty.
+On first start, leave `SKIP_DB_BOOTSTRAP` unset so tables are created and an admin user is bootstrapped only when the database is empty. In production (`FLASK_ENV=production`), `ADMIN_PASSWORD` is required and demo data is not seeded.
 
-Default seeded login (change immediately in staging): `admin` / `admin123`
+Default local login (when no admin env vars are supplied): `admin` / `admin123`. Always set a strong `ADMIN_PASSWORD` in production and change the password after first login.
 
 ## Frontend install, build, run
 
@@ -154,14 +161,66 @@ apt-get install -y tesseract-ocr poppler-utils
 | No runtime calls to MonkeyCode APIs | Application APIs are self-contained Flask routes. |
 | No hardcoded preview URLs in app source | Frontend uses relative `/api`. |
 
-## Deployment blockers
+## Production deployment (Docker Compose)
 
-1. You must provision MySQL 8.4 and set `DATABASE_URL`. The app will not run without it.
-2. You must set a unique `APP_SECRET` in staging.
-3. Reverse-proxy `/api` to Gunicorn; the SPA has no separate API base URL.
-4. Persist `backend/uploads/` (including `invoices/`).
-5. Adjust Vite `allowedHosts` / HMR if you use `npm run dev` on staging.
-6. `pdf2image` / `pytesseract` need Poppler and Tesseract on the host for PDF OCR extract.
-7. CORS is open (`origins: *`). Tighten it if the API is exposed on a different origin.
+The repository includes a production-ready compose stack:
 
-This copy can run independently once MySQL, env vars, Python deps, Node deps, and a reverse proxy (or Vite proxy) are in place.
+- `db`: MySQL 8.4 with a persistent named volume `mysql_data`
+- `backend`: Gunicorn serving the Flask API, with the `uploads_data` volume mounted at `/data/uploads`
+- `frontend`: nginx serving the built React SPA and reverse-proxying `/api/` to the backend
+
+Persistent data is stored in Docker volumes, so database rows, uploaded files and generated invoice PDFs survive container restarts, re-creations and new GitHub commits.
+
+### First-time deployment
+
+```bash
+# 1. On the server, clone the repository
+git clone https://github.com/prantamb004/electrical.git
+cd electrical
+
+# 2. Create the production environment file from the template
+cp .env.example .env
+chmod 600 .env
+
+# 3. Edit .env and set strong values:
+#    MYSQL_PASSWORD, MYSQL_ROOT_PASSWORD, APP_SECRET, ADMIN_PASSWORD
+#    FLASK_ENV=production, APP_ENV=production, SEED_DEMO_DATA=0
+
+# 4. Build and start the stack
+docker compose up -d --build
+
+# 5. Check health
+docker compose ps
+curl http://127.0.0.1:8080/api/health
+```
+
+Open `http://SERVER_IP:8080` and sign in with the `ADMIN_USERNAME` / `ADMIN_PASSWORD` from `.env`.
+
+The database starts empty. Enter business data through the application UI; all changes are committed to MySQL in the `mysql_data` volume. Re-running `docker compose up -d --build`, pulling new GitHub commits, or restarting the server does not wipe volumes.
+
+### Updating after new GitHub commits
+
+```bash
+git pull --ff-only origin main
+docker compose up -d --build
+```
+
+Schema changes handled by `ensure_schema()` run automatically on backend start. Existing rows and uploaded files are preserved.
+
+### Backups
+
+```bash
+# Database dump
+docker compose exec -T db sh -c 'mysqldump -u root -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"' > backup.sql
+
+# Uploads and generated invoices
+docker compose cp backend:/data/uploads ./uploads-backup
+```
+
+Schedule and store these backups outside the server. Named Docker volumes are durable across container lifecycle, but not across loss of the host.
+
+### GitHub Actions
+
+`.github/workflows/ci.yml` builds the frontend and verifies the backend Python syntax on every push and pull request. To deploy automatically, configure repository secrets (`DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`) and the workflow can be extended with an SSH deploy step; the application stack itself is defined in `docker-compose.yml`.
+
+## Legacy notes

@@ -33,7 +33,7 @@ import mb_template as mb_template_mod
 from reports import build_excel_report, build_pdf_report, build_assignment_workbook, build_payroll_workbook, build_labour_wise_salary_workbook, build_work_order_workbook, build_material_movement_workbook, build_mcs_pdf, build_mb_bill_pdf, build_smb_pdf, build_abstract_pdf, build_certificate_pdf, build_details_of_measurement_pdf, build_tax_invoice_pdf, amount_in_words_inr
 
 BASE_DIR = Path(__file__).resolve().parent
-UPLOAD_DIR = BASE_DIR / "uploads"
+UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR") or (BASE_DIR / "uploads")).resolve()
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp", "pdf", "xlsx", "xls"}
@@ -58,7 +58,14 @@ DEFAULT_DATABASE_URL = (
 )
 
 app = Flask(__name__)
-app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL)
+APP_ENV = (os.environ.get("FLASK_ENV") or os.environ.get("APP_ENV") or "development").strip().lower()
+DATABASE_URI = os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL)
+if APP_ENV in ("production", "prod"):
+    if not os.environ.get("APP_SECRET") or SECRET == "electrical-portal-secret-change-me":
+        raise RuntimeError("APP_SECRET must be set to a strong unique value in production")
+    if "REPLACE_DB_" in DATABASE_URI or not DATABASE_URI.lower().startswith("mysql"):
+        raise RuntimeError("DATABASE_URL must be a configured MySQL connection string in production")
+app.config["SQLALCHEMY_DATABASE_URI"] = DATABASE_URI
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
     "pool_pre_ping": True,
@@ -68,7 +75,11 @@ app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
 }
 app.config["MAX_CONTENT_LENGTH"] = MAX_FILE_BYTES + (1024 * 1024)
 app.config["SECRET_KEY"] = SECRET
-CORS(app, resources={r"/api/*": {"origins": "*"}})
+CORS_ORIGINS = os.environ.get("CORS_ORIGINS", "*").strip() or "*"
+CORS(
+    app,
+    resources={r"/api/*": {"origins": "*" if CORS_ORIGINS == "*" else [o.strip() for o in CORS_ORIGINS.split(",") if o.strip()]}},
+)
 db.init_app(app)
 
 
@@ -9672,19 +9683,39 @@ def health():
 # Seed
 # ---------------------------------------------------------------------------
 
-def seed():
+def bootstrap_admin():
+    """Create the first admin from env vars only when the users table is empty."""
     if User.query.first():
         return
+    username = (os.environ.get("ADMIN_USERNAME") or "admin").strip() or "admin"
+    password = os.environ.get("ADMIN_PASSWORD") or ""
+    full_name = (os.environ.get("ADMIN_FULL_NAME") or "Administrator").strip() or "Administrator"
+    if not password:
+        if APP_ENV in ("production", "prod"):
+            raise RuntimeError("ADMIN_PASSWORD must be set when bootstrapping an empty production database")
+        password = "admin123"
     db.session.add(User(
-        username="admin", full_name="Rajesh Deshmukh",
-        password_hash=generate_password_hash("admin123"), role="admin",
+        username=username, full_name=full_name,
+        password_hash=generate_password_hash(password), role="admin",
     ))
-    divisions = [
-        Division(name="Residential", description="Housing and apartment electrical works", location="Pune"),
-        Division(name="Commercial", description="Office and retail electrical fit-outs", location="Pune"),
-        Division(name="Industrial", description="Factory and plant electrification", location="Chakan"),
-        Division(name="Maintenance", description="Service, repair and AMC works", location="Pimpri"),
+    for key, value in SETTINGS_DEFAULTS.items():
+        if not Setting.query.filter_by(key=key).first():
+            db.session.add(Setting(key=key, value=value))
+    db.session.commit()
+
+
+def seed_demo_data():
+    if os.environ.get("SEED_DEMO_DATA", "0") != "1":
+        return
+    if Division.query.first() or WorkOrder.query.first() or Labourer.query.first():
+        return
+    division_setup = [
+        ("Residential", "Housing and apartment electrical works", "Pune"),
+        ("Commercial", "Office and retail electrical fit-outs", "Pune"),
+        ("Industrial", "Factory and plant electrification", "Chakan"),
+        ("Maintenance", "Service, repair and AMC works", "Pimpri"),
     ]
+    divisions = [Division(name=name, description=desc, location=loc) for name, desc, loc in division_setup]
     db.session.add_all(divisions)
     db.session.flush()
 
@@ -9956,11 +9987,6 @@ def seed():
                   reorder_level=2, unit_price=4150, supplier_name="Volt Systems"),
     ]
     db.session.add_all(stock)
-
-    settings_seed = dict(SETTINGS_DEFAULTS)
-    for k, v in settings_seed.items():
-        db.session.add(Setting(key=k, value=v))
-
     db.session.commit()
 
 
@@ -10087,7 +10113,8 @@ if os.environ.get("SKIP_DB_BOOTSTRAP") != "1":
     with app.app_context():
         db.create_all()
         ensure_schema()
-        seed()
+        bootstrap_admin()
+        seed_demo_data()
         backfill_org_units()
         backfill_payroll()
 
