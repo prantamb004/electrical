@@ -48,6 +48,7 @@ export const blankRow = (kind = 'material_service') => ({
   confidence: 'high', flags: [], catalog_id: null, catalog_name: '',
   kind, extract_job_id: null, id: null, order_material_id: null,
   name: '', category: '', supplier_name: '', reorder_level: '', unit_price: '',
+  approved_quantity: '', consumption: '', net_quantity: '',
 })
 
 export function flattenFields(extracted) {
@@ -100,7 +101,7 @@ export function parseSheetAmount(v) {
   return Number.isNaN(n) ? null : n
 }
 
-export function applyAmountCalcs(grid) {
+export function applyAmountCalcs(grid, opts = {}) {
   const mapping = grid?.mapping || {}
   const idx = (field) => {
     const key = Object.keys(mapping).find((k) => mapping[k] === field)
@@ -109,12 +110,22 @@ export function applyAmountCalcs(grid) {
   const qtyIdx = idx('quantity')
   const rateIdx = idx('unit_rate')
   const amtIdx = idx('total_amount')
+  const approvedIdx = idx('approved_quantity')
+  const consumptionIdx = idx('consumption')
+  const netQtyIdx = idx('net_quantity')
   const headers = grid?.headers || []
   const rows = (grid.rows || []).map((row) => {
     const next = headers.map((_, i) => (row && row[i] != null ? row[i] : ''))
     const qty = qtyIdx >= 0 ? parseSheetAmount(next[qtyIdx]) : null
     const rate = rateIdx >= 0 ? parseSheetAmount(next[rateIdx]) : null
     if (amtIdx >= 0 && qty != null && rate != null) next[amtIdx] = (Math.round(qty * rate * 100) / 100).toFixed(2)
+    if (netQtyIdx >= 0) {
+      let approved = approvedIdx >= 0 ? parseSheetAmount(next[approvedIdx]) : null
+      if (approved == null) approved = opts.kind === 'material_description' ? null : qty
+      const consumption = consumptionIdx >= 0 ? (parseSheetAmount(next[consumptionIdx]) ?? 0) : 0
+      if (approved == null) next[netQtyIdx] = ''
+      else next[netQtyIdx] = Math.round((approved - consumption) * 10000) / 10000
+    }
     return next
   })
   return { ...grid, rows }
@@ -308,22 +319,22 @@ export const FILE_ACCEPT = '.pdf,.png,.jpg,.jpeg,.xlsx,.xls,application/pdf,imag
 export const DOC_ACCEPT = '.pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg'
 export const EXCEL_ACCEPT = '.xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel'
 
-export const SERVICE_SHEET_HEADERS = ['HSN/SAC', 'Description', 'UoM', 'Rate', 'Qnty', 'Total Qnty', 'Amount']
-export const SERVICE_SHEET_KEYS = ['material_code', 'description', 'unit', 'unit_rate', 'quantity', 'total_quantity', 'total_amount']
-export const SERVICE_ORDER_HEADERS = ['HSN/SAC', 'Description', 'UoM', 'Rate', 'Qnty', 'Amount']
-export const SERVICE_ORDER_KEYS = ['material_code', 'description', 'unit', 'unit_rate', 'quantity', 'total_amount']
-export const DESC_SHEET_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Total Quantity', 'Amount']
-export const DESC_SHEET_KEYS = ['material_code', 'material_description', 'unit', 'unit_rate', 'quantity', 'total_quantity', 'total_amount']
+export const SERVICE_SHEET_HEADERS = ['HSN/SAC', 'Description', 'UoM', 'Rate', 'Qnty', 'Total Qnty', 'Amount', 'Consumption', 'Net Quantity']
+export const SERVICE_SHEET_KEYS = ['hsn_sac', 'description', 'unit', 'unit_rate', 'quantity', 'total_quantity', 'total_amount', 'consumption', 'net_quantity']
+export const SERVICE_ORDER_HEADERS = ['HSN/SAC', 'Description', 'UoM', 'Rate', 'Qnty', 'Amount', 'Consumption', 'Net Quantity']
+export const SERVICE_ORDER_KEYS = ['hsn_sac', 'description', 'unit', 'unit_rate', 'quantity', 'total_amount', 'consumption', 'net_quantity']
+export const DESC_SHEET_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Total Quantity', 'Amount', 'Consumption', 'Net Quantity']
+export const DESC_SHEET_KEYS = ['material_code', 'material_description', 'unit', 'unit_rate', 'quantity', 'total_quantity', 'total_amount', 'consumption', 'net_quantity']
 export const DESC_REF_HEADERS = ['Req No', 'Project Id', 'Order No', 'Network No', 'PO No', 'Reservation No']
 export const DESC_REF_KEYS = ['req_no', 'project_id', 'order_no', 'network_number', 'po_number', 'reservation_number']
-export const DESC_ORDER_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Amount', ...DESC_REF_HEADERS, 'Approved Quantity', 'Received', 'Remaining', 'Returned', 'Net', 'Status']
-export const DESC_ORDER_KEYS = ['material_code', 'material_description', 'unit', 'unit_rate', 'quantity', 'total_amount', ...DESC_REF_KEYS, 'approved_quantity', 'received_quantity', 'remaining_quantity', 'returned_quantity', 'net_retained_quantity', 'receipt_status']
+export const DESC_ORDER_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Amount', ...DESC_REF_HEADERS, 'Approved Quantity', 'Consumption', 'Net Quantity', 'Received', 'Remaining', 'Returned', 'Net', 'Status']
+export const DESC_ORDER_KEYS = ['material_code', 'material_description', 'unit', 'unit_rate', 'quantity', 'total_amount', ...DESC_REF_KEYS, 'approved_quantity', 'consumption', 'net_quantity', 'received_quantity', 'remaining_quantity', 'returned_quantity', 'net_retained_quantity', 'receipt_status']
 export const RECEIPT_SHEET_HEADERS = ['SIN / Ref', 'Date', 'Material Code', 'Description', 'Unit', 'Rate', 'Received Qty', 'Amount', 'Recorded By', 'Remarks']
 export const RECEIPT_SHEET_KEYS = ['receipt_number', 'receipt_date', 'material_code', 'description', 'unit', 'unit_rate', 'quantity', 'total_amount', 'recorded_by', 'note_remarks']
-export const RETURN_SHEET_HEADERS = ['Sl No', 'SRN / Ref', 'Return Date', 'Material Code', 'Description', 'Unit', 'Rate', 'Returned Quantity', 'Total Quantity', 'Amount', 'Recorded By', 'Return Note']
-export const RETURN_SHEET_KEYS = ['serial_no', 'return_number', 'return_date', 'material_code', 'description', 'unit', 'unit_rate', 'quantity', 'total_quantity', 'total_amount', 'recorded_by', 'remarks']
-export const RETURN_CREATE_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Total Quantity', 'Amount', 'Return Note']
-export const RETURN_CREATE_KEYS = ['material_code', 'material_description', 'unit', 'unit_rate', 'quantity', 'total_quantity', 'total_amount', 'remarks']
+export const RETURN_SHEET_HEADERS = ['Sl No', 'SRN / Ref', 'Return Date', 'Material Code', 'Description', 'Unit', 'Returned Quantity', 'Total Quantity', 'Recorded By', 'Return Note']
+export const RETURN_SHEET_KEYS = ['serial_no', 'return_number', 'return_date', 'material_code', 'description', 'unit', 'quantity', 'total_quantity', 'recorded_by', 'remarks']
+export const RETURN_CREATE_HEADERS = ['Material Code', 'Description', 'Unit', 'Quantity', 'Total Quantity', 'Return Note']
+export const RETURN_CREATE_KEYS = ['material_code', 'material_description', 'unit', 'quantity', 'total_quantity', 'remarks']
 export const STOCK_SHEET_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Amount', 'Remarks']
 export const STOCK_SHEET_KEYS = ['material_code', 'description', 'unit', 'unit_rate', 'quantity', 'total_amount', 'remarks']
 export const DESC_DETAIL_HEADERS = [...DESC_SHEET_HEADERS, 'Received', 'Remaining', 'Returned', 'Net', 'Status']
@@ -372,6 +383,8 @@ const HEADER_FIELD_ALIASES = [
   ['po_number', ['po no', 'po number', 'p.o. no', 'purchase order no']],
   ['reservation_number', ['reservation no', 'reservation number', 'reservation']],
   ['approved_quantity', ['approved quantity', 'approved qty', 'approved qnty', 'approved']],
+  ['consumption', ['consumption', 'consumed', 'consumed quantity', 'consumed qty']],
+  ['net_quantity', ['net quantity', 'net qty']],
 ]
 
 function blankSheetRows(headers) {
@@ -515,6 +528,11 @@ export function numericRowsFromGrid(grid, kind = 'material_service', extra = {})
     const n = Number(String(v).replace(/,/g, ''))
     return Number.isNaN(n) ? null : n
   }
+  const numStrict = (v) => {
+    if (v === '' || v == null) return null
+    const n = Number(String(v).replace(/,/g, ''))
+    return Number.isNaN(n) ? NaN : n
+  }
   return rowsFromGrid(grid, kind, extra).map((r, i) => ({
     ...r,
     kind,
@@ -531,6 +549,8 @@ export function numericRowsFromGrid(grid, kind = 'material_service', extra = {})
     reorder_level: num(r.reorder_level),
     unit_price: num(r.unit_price),
     approved_quantity: num(r.approved_quantity),
+    consumption: numStrict(r.consumption),
+    net_quantity: num(r.net_quantity),
   }))
 }
 
@@ -1400,7 +1420,7 @@ function colLetter(index) {
   return s
 }
 
-const NUM_SHEET_HEADERS = new Set(['Rate', 'Quantity', 'Total Quantity', 'Amount', 'Qty', 'Qnty', 'Total Qnty', 'Rate (₹)', 'Basic (₹)', 'Total (₹)', 'Received Qty', 'Returned Quantity', 'Available', 'Reorder Level', 'Unit Price', 'Approved Quantity'])
+const NUM_SHEET_HEADERS = new Set(['Rate', 'Quantity', 'Total Quantity', 'Amount', 'Qty', 'Qnty', 'Total Qnty', 'Rate (₹)', 'Basic (₹)', 'Total (₹)', 'Received Qty', 'Returned Quantity', 'Available', 'Reorder Level', 'Unit Price', 'Approved Quantity', 'Consumption', 'Net Quantity'])
 
 function parseClipboardText(text) {
   const normalized = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n')

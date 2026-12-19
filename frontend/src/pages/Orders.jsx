@@ -12,6 +12,7 @@ import {
 import { inr, inr2, fmtDate, statusTone, todayISO, addDays, orgPayload, siteLabel } from '../utils'
 import OrgSiteFields, { OrgSiteFilters } from '../components/OrgSiteFields'
 import { useSettings } from '../settings'
+import { useAuth } from '../auth'
 import {
   runExtract, flattenFields,
   mapExtractRows, assignDescriptions, mergeServiceRows, mergeExtractedFields, flagDuplicateCodes,
@@ -76,6 +77,8 @@ function isDefaultValue(key, value) {
 
 export function OrderForm({ open, onClose, initial, divisions, clients, onSaved, extractSeed }) {
   const { settings } = useSettings() || {}
+  const { user } = useAuth()
+  const isAdmin = (user?.role || '').toLowerCase() === 'admin'
   const defaultContractor = (settings?.company_name || '').trim()
   const [form, setForm] = useState(blank)
   const [errors, setErrors] = useState({})
@@ -195,8 +198,8 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
         const dsc = list.find((j) => j.kind === 'material_description') || null
         setServiceJob(svc)
         setDescJob(dsc)
-        setServiceGrid(applyAmountCalcs(gridFromJob(svc, service, 'service')))
-        setDescGrid(applyAmountCalcs(gridFromJob(dsc, desc.filter((r) => !r._derived), 'description')))
+        setServiceGrid(applyAmountCalcs(gridFromJob(svc, service, 'service'), { kind: 'material_service' }))
+        setDescGrid(applyAmountCalcs(gridFromJob(dsc, desc.filter((r) => !r._derived), 'description'), { kind: 'material_description' }))
         collectFieldMeta(list)
         setMaterialsReady(true)
       }).catch(() => { setServiceRows([]); setDescRows([]); setServiceGrid(emptySheet('service')); setDescGrid(emptySheet('description')); setMaterialsReady(false) })
@@ -304,7 +307,7 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
       ...r, kind, extract_job_id: job.id, source: isExcelJob(job) ? 'Excel' : (r.source || 'Extracted'),
     }))
     const mode = kind === 'material_description' ? 'description' : 'service'
-    const grid = applyAmountCalcs(gridFromJob(job, rows, mode))
+    const grid = applyAmountCalcs(gridFromJob(job, rows, mode), { kind: mode === 'description' ? 'material_description' : 'material_service' })
     const sheetName = extracted.sheet || job.sheet || ''
     const otherGrids = extracted.sheet_grids || {}
     if (kind === 'material_service') {
@@ -348,7 +351,7 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
     if (kind === 'material_service') {
       if (currentName) setServiceSheetCache((prev) => ({ ...prev, [currentName]: serviceGrid }))
       if (serviceSheetCache[sheet]) {
-        const grid = applyAmountCalcs(serviceSheetCache[sheet])
+        const grid = applyAmountCalcs(serviceSheetCache[sheet], { kind: 'material_service' })
         setServiceGrid(grid)
         setServiceRows(flagDuplicateCodes(rowsFromGrid(grid, 'material_service', { extract_job_id: current.id, source: 'Excel' })))
         setServiceJob({ ...current, extracted: { ...(current.extracted || {}), sheet } })
@@ -357,7 +360,7 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
     } else {
       if (currentName) setDescSheetCache((prev) => ({ ...prev, [currentName]: descGrid }))
       if (descSheetCache[sheet]) {
-        const grid = applyAmountCalcs(descSheetCache[sheet])
+        const grid = applyAmountCalcs(descSheetCache[sheet], { kind: 'material_description' })
         setDescGrid(grid)
         setDescRows(rowsFromGrid(grid, 'material_description', { extract_job_id: current.id, source: 'Excel' }))
         setDescJob({ ...current, extracted: { ...(current.extracted || {}), sheet } })
@@ -373,7 +376,7 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
   }
 
   const onServiceGridChange = (grid) => {
-    const next = applyAmountCalcs(grid)
+    const next = applyAmountCalcs(grid, { kind: 'material_service' })
     setServiceGrid(next)
     setServiceRows(flagDuplicateCodes(rowsFromGrid(next, 'material_service', {
       extract_job_id: serviceJob?.id, source: isExcelJob(serviceJob) ? 'Excel' : 'Extracted',
@@ -381,7 +384,7 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
   }
 
   const onDescGridChange = (grid) => {
-    const next = applyAmountCalcs(grid)
+    const next = applyAmountCalcs(grid, { kind: 'material_description' })
     setDescGrid(next)
     setDescRows(rowsFromGrid(next, 'material_description', {
       extract_job_id: descJob?.id, source: isExcelJob(descJob) ? 'Excel' : 'Extracted',
@@ -499,8 +502,8 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
         if (descJob || descToSave.length || descGrid.headers?.length) {
           payload.description_materials = serialize(descToSave, 'material_description')
         }
-        if (serviceGrid.headers?.length) payload.service_grid = serviceGrid
-        if (descGrid.headers?.length) payload.description_grid = descGrid
+        if (serviceGrid.headers?.length) payload.service_grid = applyAmountCalcs(serviceGrid, { kind: 'material_service' })
+        if (descGrid.headers?.length) payload.description_grid = applyAmountCalcs(descGrid, { kind: 'material_description' })
       }
       const saved = initial ? await api.put(`/orders/${initial.id}`, payload) : await api.post('/orders', payload)
       toast.success(initial ? 'Order updated' : `${saved.order_number} created`)
@@ -678,7 +681,7 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
         emptyTitle="Material / Service Details"
         emptyMessage="Type or paste material / service rows here. Columns stay aligned for Excel copy/paste."
         mode="service"
-        readOnlyCols={[6]}
+        readOnlyCols={isAdmin ? [6, 8] : [6, 7, 8]}
         footerNote={`Labour value ${inr2(valueCalcs.labour_value)} · Tax 18% ${inr2(valueCalcs.tax_amount)}`} />
       <ExcelSheetSection
         title="Description of Material"
@@ -691,7 +694,7 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
         emptyTitle="Description of Material"
         emptyMessage="Type or paste material rows here. Columns stay aligned for Excel copy/paste."
         mode="description"
-        readOnlyCols={[6]}
+        readOnlyCols={isAdmin ? [6, 8] : [6, 7, 8]}
         showSundry
         sundryPercent={form.sundry_charges_percent}
         onSundryPercentChange={(v) => set('sundry_charges_percent', v)}

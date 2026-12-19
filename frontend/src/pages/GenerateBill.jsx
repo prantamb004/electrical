@@ -86,6 +86,8 @@ export default function GenerateBill() {
     memo_date: '',
     bill_to_org: '',
     bill_to_address: '',
+    bill_to_email: '',
+    bill_to_phone: '',
     ship_to_org: '',
     ship_to_address: '',
     ship_to_email: '',
@@ -112,8 +114,12 @@ export default function GenerateBill() {
       ...s,
       bill_to_org: div ? (div.name || '') : '',
       bill_to_address: div ? (div.location || '') : '',
+      bill_to_email: div ? (div.email || '') : '',
+      bill_to_phone: div ? (div.phone || '') : '',
       ship_to_org: '',
       ship_to_address: '',
+      ship_to_email: div ? (div.email || '') : '',
+      ship_to_phone: div ? (div.phone || '') : '',
     }))
   }
 
@@ -124,6 +130,8 @@ export default function GenerateBill() {
       ...s,
       ship_to_org: supply ? (supply.name || '') : '',
       ship_to_address: supply ? (supply.address || '') : '',
+      ship_to_email: supply?.email || billDivision?.email || '',
+      ship_to_phone: supply?.phone || billDivision?.phone || '',
     }))
   }
 
@@ -176,6 +184,8 @@ export default function GenerateBill() {
     const siteBits = [row.supply_name || row.substation_name, row.work_location, row.division_name].filter(Boolean).join(', ')
     const div = (divs || []).find((d) => String(d.id) === String(row.division_id)) || null
     const supply = div?.supplies?.find((s) => String(s.id) === String(row.supply_id)) || null
+    const substation = div?.substations?.find((s) => String(s.id) === String(row.substation_id)) || null
+    const site = supply || substation
     setBillDivisionId(row.division_id ? String(row.division_id) : '')
     setShipSupplyId(row.supply_id ? String(row.supply_id) : '')
     setInvoiceForm({
@@ -186,10 +196,12 @@ export default function GenerateBill() {
       memo_date: '',
       bill_to_org: div ? (div.name || '') : (row.division_name || ''),
       bill_to_address: div ? (div.location || '') : divisionBits,
-      ship_to_org: supply ? (supply.name || '') : (row.supply_name || row.substation_name || ''),
-      ship_to_address: supply ? (supply.address || '') : siteBits,
-      ship_to_email: '',
-      ship_to_phone: '',
+      bill_to_email: div ? (div.email || '') : '',
+      bill_to_phone: div ? (div.phone || '') : '',
+      ship_to_org: site ? (site.name || '') : (row.supply_name || row.substation_name || ''),
+      ship_to_address: site ? (site.address || '') : siteBits,
+      ship_to_email: site?.email || '',
+      ship_to_phone: site?.phone || '',
       way_bill_no: '',
       way_bill_date: '',
       challan_no: '',
@@ -499,6 +511,12 @@ export default function GenerateBill() {
                   ) : null}
                   <textarea className="textarea" style={{ minHeight: 56 }} value={invoiceForm.bill_to_address} onChange={(e) => setInv('bill_to_address', e.target.value)} />
                 </Field>
+                <Field label="Receiver email">
+                  <input className="input" value={invoiceForm.bill_to_email} onChange={(e) => setInv('bill_to_email', e.target.value)} />
+                </Field>
+                <Field label="Receiver contact">
+                  <input className="input" value={invoiceForm.bill_to_phone} onChange={(e) => setInv('bill_to_phone', e.target.value)} />
+                </Field>
                 <Field label="Ship to address" className="span-2" hint="Editable. Refreshes only when the supply changes.">
                   {invoiceForm.ship_to_org ? (
                     <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink)' }}>{invoiceForm.ship_to_org}</div>
@@ -508,7 +526,7 @@ export default function GenerateBill() {
                 <Field label="Consignee email">
                   <input className="input" value={invoiceForm.ship_to_email} onChange={(e) => setInv('ship_to_email', e.target.value)} />
                 </Field>
-                <Field label="Consignee phone">
+                <Field label="Consignee contact">
                   <input className="input" value={invoiceForm.ship_to_phone} onChange={(e) => setInv('ship_to_phone', e.target.value)} />
                 </Field>
                 <Field label="Way Bill No.">

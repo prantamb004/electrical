@@ -7,6 +7,7 @@ import { Card, Loading, SearchBox, Pagination, Empty, Badge, Modal, Field, Spinn
 import { inr, inr2, fmtDate, siteLabel, statusTone } from '../utils'
 import { OrgSiteFilters } from '../components/OrgSiteFields'
 import { ORDER_MATERIALS_URL, isOrderMaterialLine, matchesOrgFilters } from '../orderMaterials'
+import { useAuth } from '../auth'
 
 function lineName(m) {
   return m.material_description || m.description || m.material_code || 'Untitled material'
@@ -32,6 +33,8 @@ export default function OrderMaterial() {
   const [editError, setEditError] = useState('')
   const toast = useToast()
   const navigate = useNavigate()
+  const { user } = useAuth()
+  const isAdmin = (user?.role || '').toLowerCase() === 'admin'
 
   const load = () => {
     setLoading(true)
@@ -93,6 +96,8 @@ export default function OrderMaterial() {
     remaining: filtered.reduce((s, m) => s + (Number(m.remaining_quantity) || 0), 0),
     returned: filtered.reduce((s, m) => s + (Number(m.returned_quantity) || 0), 0),
     net: filtered.reduce((s, m) => s + (Number(m.net_retained_quantity) || 0), 0),
+    consumption: filtered.reduce((s, m) => s + (Number(m.consumption) || 0), 0),
+    netQty: filtered.reduce((s, m) => s + (Number(m.net_quantity) || 0), 0),
     orders: new Set(filtered.map((m) => m.order_id).filter(Boolean)).size,
   }), [filtered])
 
@@ -120,18 +125,32 @@ export default function OrderMaterial() {
       unit: m.unit || '',
       unit_rate: m.unit_rate ?? '',
       quantity: m.quantity ?? '',
+      approved_quantity: m.approved_quantity ?? '',
+      consumption: m.consumption ?? '',
       total_amount: m.total_amount ?? '',
     })
   }
 
+  const parseNum = (v) => (v === '' || v == null ? null : Number(String(v).replace(/,/g, '')))
+
   const saveEdit = async () => {
     if (!editing || !editForm || editBusy) return
-    const quantity = editForm.quantity === '' ? null : Number(String(editForm.quantity).replace(/,/g, ''))
-    const unit_rate = editForm.unit_rate === '' ? null : Number(String(editForm.unit_rate).replace(/,/g, ''))
+    const quantity = parseNum(editForm.quantity)
+    const unit_rate = parseNum(editForm.unit_rate)
     if (quantity == null || Number.isNaN(quantity) || quantity < 0) { setEditError('Quantity must be a valid number'); return }
     if (unit_rate == null || Number.isNaN(unit_rate) || unit_rate < 0) { setEditError('Rate must be a valid non-negative number'); return }
     const received = Number(editing.received_quantity || 0)
     if (quantity + 0.0001 < received) { setEditError(`Quantity cannot be less than already received ${received}`); return }
+    const approved = parseNum(editForm.approved_quantity)
+    if (approved != null && (Number.isNaN(approved) || approved < 0)) { setEditError('Approved quantity must be a valid non-negative number'); return }
+    const consumption = parseNum(editForm.consumption)
+    if (consumption != null && (Number.isNaN(consumption) || consumption < 0)) { setEditError('Consumption must be a valid non-negative number'); return }
+    const consumptionValue = consumption ?? 0
+    if (!isAdmin && Math.abs(consumptionValue - Number(editing.consumption || 0)) > 0.0001) {
+      setEditError('Only an administrator can change material consumption'); return
+    }
+    if (approved == null && consumptionValue > 0.0001) { setEditError('Consumption cannot exceed the approved quantity'); return }
+    if (approved != null && consumptionValue - approved > 0.0001) { setEditError('Consumption cannot exceed the approved quantity'); return }
     setEditBusy(true); setEditError('')
     try {
       const total_amount = Math.round(quantity * unit_rate * 100) / 100
@@ -146,6 +165,8 @@ export default function OrderMaterial() {
         unit_rate,
         quantity,
         total_quantity: editing.total_quantity,
+        approved_quantity: approved,
+        consumption: consumptionValue,
         total_amount,
         source: editing.source || 'Manual',
       })
@@ -174,7 +195,7 @@ export default function OrderMaterial() {
         <div className="stat-card stat-info">
           <div className="stat-top"><span className="stat-label">Quantity</span><span className="stat-icon"><ClipboardList size={17} /></span></div>
           <div className="stat-value">{totals.qty}</div>
-          <div className="stat-foot"><span className="stat-sub">Received {totals.received} · Returned {totals.returned} · Net {totals.net}</span></div>
+          <div className="stat-foot"><span className="stat-sub">Consumption {totals.consumption} · Net Qty {totals.netQty} · Received {totals.received} · Returned {totals.returned} · Net {totals.net}</span></div>
         </div>
         <div className="stat-card stat-accent">
           <div className="stat-top"><span className="stat-label">Amount</span><span className="stat-icon"><IndianRupee size={17} /></span></div>
@@ -205,6 +226,8 @@ export default function OrderMaterial() {
                   <th>Unit</th>
                   <th className="sortable num" onClick={() => toggleSort('unit_rate')}>Rate</th>
                   <th className="sortable num" onClick={() => toggleSort('quantity')}>Quantity</th>
+                  <th className="num">Consumption</th>
+                  <th className="sortable num" onClick={() => toggleSort('net_quantity')}>Net Quantity</th>
                   <th className="sortable num" onClick={() => toggleSort('total_amount')}>Amount</th>
                   <th className="sortable num" onClick={() => toggleSort('received_quantity')}>Received</th>
                   <th className="sortable num" onClick={() => toggleSort('remaining_quantity')}>Remaining</th>
@@ -224,6 +247,8 @@ export default function OrderMaterial() {
                       <td>{m.unit || '—'}</td>
                       <td className="num">{rate(m.unit_rate)}</td>
                       <td className="num">{qty(m.quantity)}</td>
+                      <td className="num">{qty(m.consumption)}</td>
+                      <td className="num">{qty(m.net_quantity)}</td>
                       <td className="num"><strong>{money(m.total_amount)}</strong></td>
                       <td className="num">{qty(m.received_quantity)}</td>
                       <td className="num">{qty(m.remaining_quantity)}</td>
@@ -288,6 +313,19 @@ export default function OrderMaterial() {
             </Field>
             <Field label="Quantity">
               <input className="input" value={editForm.quantity} onChange={(e) => setEditForm((f) => ({ ...f, quantity: e.target.value }))} inputMode="decimal" />
+            </Field>
+            <Field label="Approved Quantity">
+              <input className="input" value={editForm.approved_quantity} onChange={(e) => setEditForm((f) => ({ ...f, approved_quantity: e.target.value }))} inputMode="decimal" />
+            </Field>
+            <Field label="Consumption" hint={isAdmin ? 'Cannot exceed approved quantity' : 'Admin only'}>
+              <input className="input" value={editForm.consumption} onChange={(e) => setEditForm((f) => ({ ...f, consumption: e.target.value }))} inputMode="decimal" readOnly={!isAdmin} disabled={!isAdmin} />
+            </Field>
+            <Field label="Net Quantity" hint="Approved Quantity - Consumption">
+              <input className="input" value={(() => {
+                const a = parseNum(editForm.approved_quantity)
+                const c = parseNum(editForm.consumption) ?? 0
+                return a == null || Number.isNaN(a) || Number.isNaN(c) ? '—' : Math.round((a - c) * 10000) / 10000
+              })()} readOnly />
             </Field>
           </div>
         )}

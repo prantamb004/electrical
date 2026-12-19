@@ -1,5 +1,6 @@
 import io
 from datetime import date, datetime
+from pathlib import Path
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -7,8 +8,9 @@ from openpyxl.utils import get_column_letter
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A3, A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-from reportlab.pdfbase import pdfmetrics
 from reportlab.lib.utils import ImageReader
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas as pdfcanvas
 from reportlab.platypus import (HRFlowable, KeepTogether, Paragraph, SimpleDocTemplate,
                                 Spacer, Table, TableStyle)
@@ -52,24 +54,43 @@ class OfficialCanvas(pdfcanvas.Canvas):
         right = page_w - float(meta.get("right_m") or 28)
         y = 12
         self.saveState()
-        self.setStrokeColor(OFFICIAL_RULE)
-        self.setLineWidth(0.45)
-        self.line(left, y + 10, right, y + 10)
+        if meta.get("rule", True) is not False:
+            self.setStrokeColor(OFFICIAL_RULE)
+            self.setLineWidth(0.45)
+            rule_left = float(meta.get("rule_left", left))
+            self.line(rule_left, y + 10, right, y + 10)
         self.setFillColor(OFFICIAL_MUTED)
         self.setFont(OFFICIAL_FONT, 7.5)
         generated = meta.get("generated") or ""
         document = (meta.get("document") or "").strip()
         order = (meta.get("order") or "").strip()
         center_bits = [x for x in [document, f"Order No. {order}" if order else ""] if x]
-        center = "   |   ".join(center_bits)
+        center = meta.get("center_text")
+        if center is None:
+            center = "   |   ".join(center_bits)
         page_n = getattr(self, "_pageNumber", 1)
-        left_text = f"Generated: {generated}" if generated else ""
-        right_text = f"Page {page_n} of {total}" if total else f"Page {page_n}"
+        left_text = meta.get("left_text")
+        if left_text is None:
+            left_text = f"Generated: {generated}" if generated else ""
+        right_template = meta.get("right_template")
+        if right_template:
+            right_text = right_template.format(
+                order=order,
+                page=page_n,
+                total=total,
+                document=document,
+                order_part=f"Order No. {order}   |   " if order else "",
+            )
+        else:
+            right_text = meta.get("right_text")
+            if right_text is None:
+                right_text = f"Page {page_n} of {total}" if total else f"Page {page_n}"
         if left_text:
             self.drawString(left, y, left_text)
         if center:
             self.drawCentredString((left + right) / 2, y, center)
-        self.drawRightString(right, y, right_text)
+        if right_text:
+            self.drawRightString(right, y, right_text)
         self.restoreState()
 
 
@@ -1284,19 +1305,20 @@ def build_work_order_workbook(payload):
     _wo_print(info_ws, company_name, order_number, generated, "Order Information")
 
     mat_ws = wb.create_sheet("Description of Material")
-    row = _sheet_title_block(mat_ws, company_name, "Description of Material", subtitle, 13, address=company_address)
+    row = _sheet_title_block(mat_ws, company_name, "Description of Material", subtitle, 15, address=company_address)
     mat_headers = [
         "Sl. No.", "Material Code", "Material Description", "Unit", "Rate (INR)",
         "Ordered Quantity", "Total Quantity", "Amount (INR)", "Total Received Quantity",
-        "Remaining to Receive", "Total Returned Quantity", "Net Retained Quantity", "Receipt Status",
+        "Remaining to Receive", "Total Returned Quantity", "Consumption", "Net Quantity",
+        "Net Retained Quantity", "Receipt Status",
     ]
     mat_rows = payload.get("materials") or []
     _write_wo_table(
         mat_ws, mat_headers, mat_rows, start=row,
-        money_cols={5, 8}, qty_cols={6, 7, 9, 10, 11, 12},
+        money_cols={5, 8}, qty_cols={6, 7, 9, 10, 11, 12, 13, 14},
         empty_message="No description of material recorded for this work order.",
-        formula_total_cols={6, 7, 8, 9, 10, 11, 12} if mat_rows else None,
-        widths={1: 12, 2: 18, 3: 42, 4: 12, 5: 16, 13: 20},
+        formula_total_cols={6, 7, 8, 9, 10, 11, 12, 13, 14} if mat_rows else None,
+        widths={1: 12, 2: 18, 3: 42, 4: 12, 5: 16, 15: 20},
     )
     _wo_print(mat_ws, company_name, order_number, generated, "Description of Material")
 
@@ -1318,20 +1340,22 @@ def build_work_order_workbook(payload):
     _wo_print(rec_ws, company_name, order_number, generated, "Material Receipt History")
 
     ret_ws = wb.create_sheet("Returned Material")
-    row = _sheet_title_block(ret_ws, company_name, "Returned Material", subtitle, 13, address=company_address)
+    row = _sheet_title_block(ret_ws, company_name, "Returned Material", subtitle, 10, address=company_address)
     ret_headers = [
         "Sl. No.", "Return Reference", "Return Date", "Work Order Number",
-        "Material Code", "Material Description", "Unit", "Rate (INR)",
-        "Returned Quantity", "Return Value (INR)", "Return Reason / Remarks",
-        "Recorded By", "Stock Status",
+        "Material Code", "Material Description", "Unit", "Returned Quantity",
+        "Return Reason / Remarks", "Recorded By",
     ]
-    ret_rows = payload.get("returns") or []
+    ret_rows = [
+        [row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[8], row[10], row[11]]
+        for row in (payload.get("returns") or [])
+    ]
     _write_wo_table(
         ret_ws, ret_headers, ret_rows, start=row,
-        money_cols={8, 10}, qty_cols={9}, date_cols={3},
+        qty_cols={8}, date_cols={3},
         empty_message="No returned material recorded",
-        formula_total_cols={9, 10} if ret_rows else None,
-        widths={2: 20, 5: 18, 6: 42, 11: 32},
+        formula_total_cols={8} if ret_rows else None,
+        widths={2: 20, 5: 18, 6: 42, 9: 32},
     )
     _wo_print(ret_ws, company_name, order_number, generated, "Returned Material")
 
@@ -3003,6 +3027,49 @@ def _inv_join(*parts, sep=", "):
     return sep.join(values)
 
 
+def _register_invoice_unicode_font():
+    candidates = [
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+        (str(Path(__file__).resolve().parent / "fonts" / "DejaVuSans.ttf"), str(Path(__file__).resolve().parent / "fonts" / "DejaVuSans-Bold.ttf")),
+    ]
+    for regular, bold in candidates:
+        if "InvUnicode" in pdfmetrics.getRegisteredFontNames():
+            return True
+        if not Path(regular).exists():
+            continue
+        try:
+            pdfmetrics.registerFont(TTFont("InvUnicode", regular))
+            if Path(bold).exists():
+                pdfmetrics.registerFont(TTFont("InvUnicodeBold", bold))
+            else:
+                pdfmetrics.registerFont(TTFont("InvUnicodeBold", regular))
+            return True
+        except Exception:
+            continue
+    return False
+
+
+_UNICODE_FONT_READY = _register_invoice_unicode_font()
+INVOICE_INK = colors.HexColor("#1D293B")
+INVOICE_MUTED = colors.HexColor("#465469")
+INVOICE_DEEP = colors.HexColor("#053744")
+INVOICE_TEAL = colors.HexColor("#0B6576")
+INVOICE_AMBER = colors.HexColor("#D97706")
+INVOICE_AMBER_SOFT = colors.HexColor("#FFFAEB")
+INVOICE_TINT = colors.HexColor("#EDF5F7")
+INVOICE_PALE = colors.HexColor("#FAFAFA")
+INVOICE_LINE = colors.HexColor("#CBD5E1")
+INVOICE_TABLE_HEAD = colors.HexColor("#0E4C56")
+
+
+def _inv_rupee():
+    return "₹" if _UNICODE_FONT_READY else "Rs."
+
+
+def _inv_font(bold=False, unicode_ok=False):
+    return "Times-Bold" if bold else "Times-Roman"
+
+
 def build_tax_invoice_pdf(payload):
     items = payload.get("items") or []
     generated = payload.get("generated") or datetime.now()
@@ -3021,368 +3088,508 @@ def build_tax_invoice_pdf(payload):
 
     buf = io.BytesIO()
     inv_title = f"GST Tax Invoice {payload.get('invoice_number') or ('DRAFT' if payload.get('draft') else '')}".strip()
-    c = OfficialCanvas(buf, pagesize=A4, footer_meta=_bill_footer_meta(
-        "GST TAX INVOICE", generated_text, payload, left=22, right_m=22,
-    ))
+    c = OfficialCanvas(buf, pagesize=A4, footer_meta={
+        **_bill_footer_meta("GST TAX INVOICE", generated_text, payload, left=22, right_m=22),
+        "rule": False,
+        "left_text": "",
+        "center_text": "",
+        "right_template": "GST TAX INVOICE   |   {order_part}Page {page} of {total}",
+    })
     c.setTitle(inv_title)
     page_w, page_h = A4
     left = 22
     right = page_w - 22
-    top = page_h - 20
+    top = page_h - 18
     bottom = 36
     usable = right - left
     page_no = {"n": 0}
 
-    sl_w, hsn_w, unit_w, rate_w, qty_w = 22, 46, 28, 46, 28
-    amt_w, gst_r_w, gst_a_w = 52, 26, 44
+    sl_w, hsn_w, unit_w, rate_w, qty_w = 28, 44, 37, 64, 31
+    amt_w, gst_r_w, gst_a_w = 72, 25, 67
     product_w = usable - (sl_w + hsn_w + unit_w + rate_w + qty_w + amt_w + gst_r_w + gst_a_w + gst_r_w + gst_a_w)
     widths = [sl_w, product_w, hsn_w, unit_w, rate_w, qty_w, amt_w, gst_r_w, gst_a_w, gst_r_w, gst_a_w]
     xs = [left]
     for w in widths[:-1]:
         xs.append(xs[-1] + w)
 
-    def hline(y, x1=left, x2=right):
-        c.setStrokeColor(colors.black)
-        c.setLineWidth(0.6)
-        c.line(x1, y, x2, y)
+    def set_ink(color=None):
+        c.setFillColor(color or INVOICE_INK)
+        c.setStrokeColor(color or INVOICE_INK)
 
-    def vline(x, y1, y2):
-        c.setStrokeColor(colors.black)
-        c.setLineWidth(0.6)
-        c.line(x, y1, x, y2)
-
-    def box(x1, y1, x2, y2):
-        c.setStrokeColor(colors.black)
-        c.setLineWidth(0.6)
-        c.rect(x1, y1, x2 - x1, y2 - y1, stroke=1, fill=0)
-
-    def text(x, y, value, font="Times-Roman", size=8, align="left"):
-        _mb_text(c, x, y, value, font=font, size=size, align=align)
+    def text(x, y, value, font="Times-Roman", size=8, align="left", color=None):
+        val = "" if value is None else str(value)
+        run_font = font
+        if "₹" in val and _UNICODE_FONT_READY:
+            run_font = "InvUnicodeBold" if "Bold" in font else "InvUnicode"
+        c.setFont(run_font, size)
+        c.setFillColor(color or INVOICE_INK)
+        if align == "right":
+            c.drawRightString(x, y, val)
+        elif align == "center":
+            c.drawCentredString(x, y, val)
+        else:
+            c.drawString(x, y, val)
 
     def wrapped(value, font, size, width):
         return _mb_wrap(value, font, size, width)
 
-    def draw_wrapped(x, y, value, font, size, width, leading=None, align="left"):
-        leading = leading or (size + 1.6)
+    def draw_wrapped(x, y, value, font, size, width, leading=None, align="left", color=None):
+        leading = leading or (size + 1.8)
         lines = wrapped(value, font, size, width)
         for i, line in enumerate(lines):
             if align == "center":
-                text(x + width / 2, y - i * leading, line, font=font, size=size, align="center")
+                text(x + width / 2, y - i * leading, line, font=font, size=size, align="center", color=color)
             elif align == "right":
-                text(x + width, y - i * leading, line, font=font, size=size, align="right")
+                text(x + width, y - i * leading, line, font=font, size=size, align="right", color=color)
             else:
-                text(x, y - i * leading, line, font=font, size=size)
+                text(x, y - i * leading, line, font=font, size=size, color=color)
         return len(lines) * leading
 
-    def new_page():
-        if page_no["n"]:
-            c.showPage()
-        page_no["n"] += 1
-        c.setFillColor(OFFICIAL_INK)
-        c.setStrokeColor(OFFICIAL_INK)
-        y = top
-        if page_no["n"] == 1:
-            pad_drawn = False
-            pad_path = payload.get("company_pad_path") or ""
-            if pad_path:
-                try:
-                    img = ImageReader(pad_path)
-                    iw, ih = img.getSize()
-                    if iw > 0 and ih > 0:
-                        max_h = 92
-                        draw_w = usable
-                        draw_h = draw_w * ih / iw
-                        if draw_h > max_h:
-                            draw_h = max_h
-                            draw_w = draw_h * iw / ih
-                        c.drawImage(
-                            img, left + (usable - draw_w) / 2, y - draw_h,
-                            width=draw_w, height=draw_h, preserveAspectRatio=True, mask="auto",
-                        )
-                        y -= draw_h + 6
-                        pad_drawn = True
-                except Exception:
-                    pad_drawn = False
-            if not pad_drawn:
-                name = (payload.get("supplier_name") or "").strip()
-                if name:
-                    text(page_w / 2, y - 2, name, font="Times-Bold", size=16, align="center")
-                    y -= 18
-                tagline = (payload.get("supplier_tagline") or "").strip()
-                if tagline:
-                    y -= draw_wrapped(left, y, tagline, "Times-Roman", 7.5, usable, 9.2, align="center")
-                addr = (payload.get("supplier_address") or "").strip()
-                if addr:
-                    y -= draw_wrapped(left, y, addr, "Times-Roman", 7.5, usable, 9.2, align="center")
-                contact = _inv_join(
-                    f"Email: {payload.get('supplier_email')}" if payload.get("supplier_email") else "",
-                    f"Contact No: {payload.get('supplier_phone')}" if payload.get("supplier_phone") else "",
-                )
-                if contact:
-                    y -= draw_wrapped(left, y, contact, "Times-Roman", 7.5, usable, 9.2, align="center")
-                ids = _inv_join(
-                    f"GSTIN No: {payload.get('supplier_gstin')}" if payload.get("supplier_gstin") else "",
-                    f"PAN NO-{payload.get('supplier_pan')}" if payload.get("supplier_pan") else "",
-                    f"VENDOR NO-{payload.get('supplier_vendor_no')}" if payload.get("supplier_vendor_no") else "",
-                    sep="  ",
-                )
-                if ids:
-                    text(page_w / 2, y - 1, ids, font="Times-Bold", size=8, align="center")
-                    y -= 13
-                y -= 4
-            text(page_w / 2, y, "GST TAX INVOICE", font="Times-Bold", size=12, align="center")
-            y -= 6
-            hline(y)
-            y -= 2
+    def fill_rect(x1, y1, x2, y2, color, radius=0):
+        c.saveState()
+        c.setFillColor(color)
+        if radius:
+            c.roundRect(x1, y1, x2 - x1, y2 - y1, radius, stroke=0, fill=1)
         else:
-            text(page_w / 2, y, "GST TAX INVOICE (Continued)", font="Times-Bold", size=11, align="center")
-            y -= 8
-            hline(y)
-            y -= 2
-        return y
+            c.rect(x1, y1, x2 - x1, y2 - y1, stroke=0, fill=1)
+        c.restoreState()
 
-    def party_block(x, y, width, title, lines):
-        text(x + 4, y - 10, title, font="Times-Bold", size=8)
-        cursor = y - 21
+    def stroke_box(x1, y1, x2, y2, color=None, width=0.6, radius=0):
+        c.saveState()
+        c.setStrokeColor(color or INVOICE_LINE)
+        c.setLineWidth(width)
+        if radius:
+            c.roundRect(x1, y1, x2 - x1, y2 - y1, radius, stroke=1, fill=0)
+        else:
+            c.rect(x1, y1, x2 - x1, y2 - y1, stroke=1, fill=0)
+        c.restoreState()
+
+    def line(x1, y1, x2, y2, color=None, width=0.6):
+        c.saveState()
+        c.setStrokeColor(color or INVOICE_LINE)
+        c.setLineWidth(width)
+        c.line(x1, y1, x2, y2)
+        c.restoreState()
+
+    def pill(x, y, w, h, label, fill_color, stroke_color=None, text_color=None, font=None, size=7, radius=None):
+        c.saveState()
+        c.setFillColor(fill_color)
+        if stroke_color:
+            c.setStrokeColor(stroke_color)
+            c.setLineWidth(0.7)
+        c.roundRect(x, y, w, h, radius if radius is not None else h / 2, stroke=1 if stroke_color else 0, fill=1)
+        c.restoreState()
+        text(x + w / 2, y + h / 2 - size * 0.35, label, font=font or _inv_font(True), size=size, align="center", color=text_color or colors.white)
+
+    def company_initial(name):
+        words = "".join(ch if (ch.isalnum() or ch == " ") else " " for ch in (name or "")).split()
+        while len(words) > 1 and words[0].upper() in ("M", "S", "MS", "AND"):
+            words.pop(0)
+        words = [w for w in words if w.upper() != "AND"]
+        if not words:
+            return "IS"
+        if len(words) >= 2:
+            return (words[0][0] + words[1][0]).upper()
+        return words[0][:2].upper()
+
+    def draw_brand_header(y):
+        name = (payload.get("supplier_name") or "").strip()
+        tagline = (payload.get("supplier_tagline") or "").strip()
+        addr = (payload.get("supplier_address") or "").strip()
+        gstin = (payload.get("supplier_gstin") or "").strip()
+        pan = (payload.get("supplier_pan") or "").strip()
+
+        badge_x, badge_y, badge_w, badge_h = left, y - 74, 68, 76
+        fill_rect(badge_x, badge_y, badge_x + badge_w, badge_y + badge_h, INVOICE_TEAL, radius=12)
+        fill_rect(badge_x + 4, badge_y + 4, badge_x + badge_w - 4, badge_y + badge_h - 4, colors.white, radius=9)
+        fill_rect(badge_x + 9, badge_y + 9, badge_x + badge_w - 9, badge_y + badge_h - 9, INVOICE_AMBER_SOFT, radius=7)
+        stroke_box(badge_x + 9, badge_y + 9, badge_x + badge_w - 9, badge_y + badge_h - 9, INVOICE_AMBER, width=1.2, radius=7)
+        text(badge_x + badge_w / 2, badge_y + 42, company_initial(name), font=_inv_font(True), size=22, align="center", color=INVOICE_DEEP)
+        text(badge_x + badge_w / 2, badge_y + 18, "ESTD.", font=_inv_font(True), size=5.5, align="center", color=INVOICE_AMBER)
+
+        name_x = badge_x + badge_w + 14
+        name_w = 258
+        text(name_x, y - 22, name, font=_inv_font(True), size=21.5, color=INVOICE_DEEP)
+        if tagline:
+            draw_wrapped(name_x, y - 40, tagline, "Times-Roman", 9.2, name_w, 11.2, color=INVOICE_MUTED)
+
+        reg_w = 164
+        reg_x = right - reg_w
+        fill_rect(reg_x, y - 84, right, y - 16, INVOICE_DEEP, radius=7)
+        fill_rect(reg_x, y - 16, right, y, INVOICE_DEEP, radius=0)
+        text(reg_x + 11, y - 30, "TAX & STATUTORY REGISTRATION", font=_inv_font(True), size=6.6, color=colors.HexColor("#FCD34D"))
+        if gstin:
+            text(reg_x + 11, y - 46, f"GSTIN : {gstin}", font=_inv_font(True), size=9.4, color=colors.white)
+        if pan:
+            text(reg_x + 11, y - 61, f"PAN : {pan}", font=_inv_font(True), size=9.4, color=colors.white)
+        line(reg_x - 12, y - 16, right, y - 16, INVOICE_AMBER, width=4)
+
+        addr_top = y - 84
+        fill_rect(left, addr_top - 20, right, addr_top, INVOICE_TINT, radius=5)
+        line(left, addr_top, right, addr_top, INVOICE_TEAL, width=1.6)
+        line(left, addr_top - 20, right, addr_top - 20, INVOICE_AMBER, width=1.4)
+        if addr:
+            draw_wrapped(left, addr_top - 13.5, addr, "Times-Roman", 9.2, usable, 11.2, align="center", color=INVOICE_INK)
+        return addr_top - 25
+
+    def draw_title_bar(y):
+        h = 32
+        fill_rect(left, y - h, right, y, INVOICE_DEEP, radius=5)
+        text(left + 12, y - h / 2 - 4.5, "GST TAX INVOICE", font=_inv_font(True), size=13, color=colors.white)
+        order = (payload.get("order_number") or "").strip()
+        if order:
+            text(right - 12, y - h / 2 - 4, f"Order No.: {order}", font=_inv_font(True), size=8.8, align="right", color=colors.HexColor("#FCD34D"))
+        return y - h
+
+    def draw_party_box(x, y, width, title, lines, bottom_y):
+        stroke_box(x, bottom_y, x + width, y, INVOICE_LINE, width=0.8, radius=4)
+        fill_rect(x, y - 23, x + width, y, INVOICE_TINT, radius=4)
+        fill_rect(x, y - 23, x + width, y - 18, INVOICE_TINT)
+        line(x + 2, y - 23, x + width - 2, y - 23, INVOICE_AMBER, width=1.6)
+        ty = y - 15
+        if len(title) > 30:
+            text(x + 8, ty, title, font=_inv_font(True), size=8.2, color=INVOICE_DEEP)
+        else:
+            text(x + 8, ty, title, font=_inv_font(True), size=8.4, color=INVOICE_DEEP)
+        cursor = y - 35
         for entry in lines:
             label, value, bold = entry[0], entry[1], entry[2]
             sep = entry[3] if len(entry) > 3 else ": "
-            if not str(value or "").strip() and label not in ("Name", "Address"):
+            value = "" if value is None else str(value).strip()
+            if label and label not in ("Address",) and not value:
                 continue
             if label and sep is not None:
                 content = f"{label}{sep}{value}"
             else:
                 content = value
-            used = draw_wrapped(x + 4, cursor, content, "Times-Bold" if bold else "Times-Roman", 7.4, width - 8, 9)
-            cursor -= max(used, 9)
+            if not content:
+                continue
+            font = _inv_font(True) if bold else "Times-Roman"
+            weight = 8.8 if bold else 8.1
+            cursor -= draw_wrapped(x + 8, cursor, content, font, weight, width - 16, 8.9)
+            cursor -= 0.8
         return cursor
 
-    def meta_rows(x, y, width, rows):
-        cursor = y - 11
-        label_w = 72
+    def draw_meta_box(x, y, width, rows, bottom_y):
+        stroke_box(x, bottom_y, x + width, y, INVOICE_LINE, width=0.8, radius=4)
+        fill_rect(x, y - 23, x + width, y, INVOICE_TINT, radius=4)
+        fill_rect(x, y - 23, x + width, y - 18, INVOICE_TINT)
+        line(x + 2, y - 23, x + width - 2, y - 23, INVOICE_AMBER, width=1.6)
+        text(x + 8, y - 15, "INVOICE & ORDER DETAILS", font=_inv_font(True), size=7.9, color=INVOICE_DEEP)
+        cursor = y - 33
         for label, value in rows:
-            text(x + 4, cursor, f"{label}", font="Times-Bold", size=7.4)
-            text(x + label_w, cursor, ":", font="Times-Bold", size=7.4)
-            draw_wrapped(x + label_w + 8, cursor, value or "", "Times-Roman", 7.4, width - label_w - 14, 9)
-            cursor -= 11
+            text(x + 8, cursor, label, font="Times-Roman", size=7.2, color=INVOICE_MUTED)
+            text(x + width - 8, cursor, value or "—", font=_inv_font(True), size=7.5, align="right", color=INVOICE_DEEP)
+            cursor -= 9.6
         return cursor
+
+    def draw_subject(y):
+        subject = (payload.get("subject") or "").strip()
+        h = 34
+        fill_rect(left, y - h, right, y, INVOICE_PALE, radius=4)
+        stroke_box(left, y - h, right, y, INVOICE_LINE, width=0.7, radius=4)
+        fill_rect(left, y - h, left + 3.5, y, INVOICE_TEAL)
+        text(left + 10, y - 17, "Subject:", font=_inv_font(True), size=8.2, color=INVOICE_DEEP)
+        if subject:
+            draw_wrapped(left + 54, y - 12, subject, "Times-Roman", 7.9, usable - 64, 9.2, color=INVOICE_INK)
+        return y - h
 
     def draw_table_header(y):
-        head_h = 28
+        head_h = 46
         y_bot = y - head_h
-        box(left, y_bot, right, y)
+        fill_rect(left, y_bot, right, y, INVOICE_TABLE_HEAD)
         for x in xs[1:]:
-            vline(x, y, y_bot)
-        text((xs[0] + xs[1]) / 2, y - 17, "S.I.", font="Times-Bold", size=7, align="center")
-        text((xs[0] + xs[1]) / 2, y - 25, "No", font="Times-Bold", size=7, align="center")
-        text((xs[1] + xs[2]) / 2, y - 17, "Product", font="Times-Bold", size=8, align="center")
-        text((xs[2] + xs[3]) / 2, y - 17, "HSN/SAC No", font="Times-Bold", size=7, align="center")
-        text((xs[3] + xs[4]) / 2, y - 17, "Unit", font="Times-Bold", size=8, align="center")
-        text((xs[4] + xs[5]) / 2, y - 17, "Rate", font="Times-Bold", size=8, align="center")
-        text((xs[5] + xs[6]) / 2, y - 17, "Quantity", font="Times-Bold", size=7, align="center")
-        text((xs[6] + xs[7]) / 2, y - 17, "Total Amount", font="Times-Bold", size=7, align="center")
-        c.setFillColor(OFFICIAL_HEAD_BG)
-        c.rect(xs[7], y - 12, right - xs[7], 12, stroke=0, fill=1)
-        c.setFillColor(OFFICIAL_INK)
-        hline(y - 12, xs[7], right)
-        vline(xs[9], y, y - 12)
-        text((xs[7] + xs[9]) / 2, y - 9, "CGST", font="Times-Bold", size=8, align="center")
-        text((xs[9] + right) / 2, y - 9, "SGST", font="Times-Bold", size=8, align="center")
-        text((xs[7] + xs[8]) / 2, y - 22, "Rate", font="Times-Bold", size=7, align="center")
-        text((xs[8] + xs[9]) / 2, y - 22, "Amount", font="Times-Bold", size=7, align="center")
-        text((xs[9] + xs[10]) / 2, y - 22, "Rate", font="Times-Bold", size=7, align="center")
-        text((xs[10] + right) / 2, y - 22, "Amount", font="Times-Bold", size=7, align="center")
+            line(x, y, x, y_bot, INVOICE_LINE, width=0.45)
+        line(left, y_bot, right, y_bot, INVOICE_LINE, width=0.45)
+        white = colors.white
+        text((xs[0] + xs[1]) / 2, y - 25, "Sl.", font=_inv_font(True), size=7.2, align="center", color=white)
+        text((xs[1] + xs[2]) / 2, y - 19, "Product /", font=_inv_font(True), size=7.6, align="center", color=white)
+        text((xs[1] + xs[2]) / 2, y - 29, "Description", font=_inv_font(True), size=7.6, align="center", color=white)
+        text((xs[2] + xs[3]) / 2, y - 19, "HSN/", font=_inv_font(True), size=7.2, align="center", color=white)
+        text((xs[2] + xs[3]) / 2, y - 29, "SAC", font=_inv_font(True), size=7.2, align="center", color=white)
+        text((xs[3] + xs[4]) / 2, y - 24, "Unit", font=_inv_font(True), size=7.6, align="center", color=white)
+        text((xs[4] + xs[5]) / 2, y - 22, f"Rate ({_inv_rupee()})", font=_inv_font(True), size=7.6, align="center", color=white)
+        text((xs[5] + xs[6]) / 2, y - 24, "Qty", font=_inv_font(True), size=7.6, align="center", color=white)
+        text((xs[6] + xs[7]) / 2, y - 19, "Taxable Val.", font=_inv_font(True), size=7.4, align="center", color=white)
+        text((xs[6] + xs[7]) / 2, y - 29, f"({_inv_rupee()})", font=_inv_font(True), size=7.4, align="center", color=white)
+        line(xs[7], y - 22, right, y - 22, INVOICE_LINE, width=0.45)
+        text((xs[7] + xs[9]) / 2, y - 14, "CGST", font=_inv_font(True), size=8, align="center", color=white)
+        text((xs[9] + right) / 2, y - 14, "SGST", font=_inv_font(True), size=8, align="center", color=white)
+        text((xs[7] + xs[8]) / 2, y - 34, "%", font=_inv_font(True), size=7.2, align="center", color=white)
+        text((xs[8] + xs[9]) / 2, y - 34, f"Amt ({_inv_rupee()})", font=_inv_font(True), size=7.2, align="center", color=white)
+        text((xs[9] + xs[10]) / 2, y - 34, "%", font=_inv_font(True), size=7.2, align="center", color=white)
+        text((xs[10] + right) / 2, y - 34, f"Amt ({_inv_rupee()})", font=_inv_font(True), size=7.2, align="center", color=white)
         return y_bot
 
     def item_row_height(item):
-        product_lines = wrapped(item.get("product") or "", "Times-Roman", 7.2, product_w - 6)
-        return max(14, 4 + len(product_lines) * 8.6)
+        product_lines = wrapped(item.get("product") or "", "Times-Roman", 8.1, product_w - 12)
+        return max(44, 15 + len(product_lines) * 10.4)
 
     def draw_item_row(y, item, row_h):
         y_bot = y - row_h
         for x in xs[1:]:
-            vline(x, y, y_bot)
-        vline(left, y, y_bot)
-        vline(right, y, y_bot)
-        hline(y_bot)
+            line(x, y, x, y_bot, INVOICE_LINE, width=0.5)
+        line(left, y, left, y_bot, INVOICE_LINE, width=0.5)
+        line(right, y, right, y_bot, INVOICE_LINE, width=0.5)
+        line(left, y_bot, right, y_bot, INVOICE_LINE, width=0.5)
         mid = y - row_h / 2 - 2
-        text((xs[0] + xs[1]) / 2, mid, str(item.get("sl_no") or ""), size=7.2, align="center")
-        draw_wrapped(xs[1] + 3, y - 10, item.get("product") or "", "Times-Roman", 7.2, product_w - 6, 8.6)
-        text((xs[2] + xs[3]) / 2, mid, item.get("hsn_sac") or "", size=7, align="center")
-        text((xs[3] + xs[4]) / 2, mid, item.get("unit") or "", size=7, align="center")
-        text(xs[5] - 3, mid, _inv_money(item.get("rate")), size=7, align="right")
-        text((xs[5] + xs[6]) / 2, mid, _inv_qty(item.get("quantity")), size=7, align="center")
-        text(xs[7] - 3, mid, _inv_money(item.get("taxable_amount")), size=7, align="right")
-        text((xs[7] + xs[8]) / 2, mid, _inv_rate_pct(item.get("cgst_rate")), size=7, align="center")
-        text(xs[9] - 3, mid, _inv_money(item.get("cgst_amount")), size=7, align="right")
-        text((xs[9] + xs[10]) / 2, mid, _inv_rate_pct(item.get("sgst_rate")), size=7, align="center")
-        text(right - 3, mid, _inv_money(item.get("sgst_amount")), size=7, align="right")
+        text((xs[0] + xs[1]) / 2, mid, str(item.get("sl_no") or ""), size=8.2, align="center")
+        draw_wrapped(xs[1] + 7, y - 15, item.get("product") or "", "Times-Roman", 8.1, product_w - 12, 10.3)
+        hsn = (item.get("hsn_sac") or "").strip() or "—"
+        text((xs[2] + xs[3]) / 2, mid, hsn, size=7.6, align="center", color=INVOICE_MUTED)
+        text((xs[3] + xs[4]) / 2, mid, item.get("unit") or "", size=7.8, align="center")
+        text(xs[5] - 5, mid, _inv_money(item.get("rate")), size=7.8, align="right")
+        text((xs[5] + xs[6]) / 2, mid, _inv_qty(item.get("quantity")), size=7.8, align="center")
+        text(xs[7] - 5, mid, _inv_money(item.get("taxable_amount")), size=7.8, align="right")
+        cgst_rate = _inv_rate_pct(item.get("cgst_rate")).replace("%", "")
+        sgst_rate = _inv_rate_pct(item.get("sgst_rate")).replace("%", "")
+        if item.get("cgst_rate") not in (None, ""):
+            text((xs[7] + xs[8]) / 2, y - 26, cgst_rate, size=7.5, align="center", color=INVOICE_MUTED)
+            text((xs[7] + xs[8]) / 2, y - 35, "%", size=7.2, align="center", color=INVOICE_MUTED)
+        text(xs[9] - 5, mid, _inv_money(item.get("cgst_amount")), size=7.8, align="right")
+        if item.get("sgst_rate") not in (None, ""):
+            text((xs[9] + xs[10]) / 2, y - 26, sgst_rate, size=7.5, align="center", color=INVOICE_MUTED)
+            text((xs[9] + xs[10]) / 2, y - 35, "%", size=7.2, align="center", color=INVOICE_MUTED)
+        text(right - 5, mid, _inv_money(item.get("sgst_amount")), size=7.8, align="right")
         return y_bot
 
-    y = new_page()
-    col_w = usable / 3
-    x1, x2, x3 = left, left + col_w, left + 2 * col_w
-    bill_head = " ".join(p for p in [payload.get("bill_to_org") or "", payload.get("bill_to_short") or ""] if p)
-    ship_head = " ".join(p for p in [payload.get("ship_to_org") or "", payload.get("ship_to_short") or ""] if p)
+    y = top
+    pad_drawn = False
+    pad_path = payload.get("company_pad_path") or ""
+    if pad_path:
+        try:
+            img = ImageReader(pad_path)
+            iw, ih = img.getSize()
+            if iw > 0 and ih > 0:
+                draw_h = usable * ih / iw
+                max_h = 92
+                if draw_h > max_h:
+                    draw_h = max_h
+                    draw_w = draw_h * iw / ih
+                else:
+                    draw_w = usable
+                c.drawImage(img, left + (usable - draw_w) / 2, y - draw_h, width=draw_w, height=draw_h, preserveAspectRatio=True, mask="auto")
+                y -= draw_h + 6
+                pad_drawn = True
+        except Exception:
+            pad_drawn = False
+    if not pad_drawn:
+        y = draw_brand_header(y)
+    y = draw_title_bar(y)
+
+    party_y = y
+    bill_head = " ".join(p for p in [payload.get("bill_to_org") or "", payload.get("bill_to_short") or ""] if p).strip()
+    ship_head = " ".join(p for p in [payload.get("ship_to_org") or "", payload.get("ship_to_short") or ""] if p).strip()
     bill_lines = [
-        ("Address", bill_head, True, " - "),
+        (None, payload.get("bill_to_name") or "", True),
+        ("Address", bill_head, False, " - "),
         (None, payload.get("bill_to_address") or "", False),
-        ("GST/UID", payload.get("bill_to_gstin") or "", False),
-        ("PAN", payload.get("bill_to_pan") or "", False),
+        (f"Tel: ", payload.get("bill_to_phone") or "", False, ""),
+        (f"Email: ", payload.get("bill_to_email") or "", False, ""),
+        (f"GST/UID: ", payload.get("bill_to_gstin") or "", False, ""),
+        (f"PAN: ", payload.get("bill_to_pan") or "", False, ""),
     ]
     ship_lines = [
-        ("Address", ship_head, True, " - "),
+        (None, payload.get("ship_to_name") or "", True),
+        ("Address", ship_head, False, " - "),
         (None, payload.get("ship_to_address") or "", False),
-        ("Email", payload.get("ship_to_email") or "", False),
-        ("GST/UID", payload.get("ship_to_gstin") or "", False),
-        ("PAN", payload.get("ship_to_pan") or "", False),
+        (f"Tel: ", payload.get("ship_to_phone") or "", False, ""),
+        (f"Email: ", payload.get("ship_to_email") or "", False, ""),
+        (f"GST/UID: ", payload.get("ship_to_gstin") or "", False, ""),
+        (f"PAN: ", payload.get("ship_to_pan") or "", False, ""),
     ]
-    if payload.get("ship_to_phone"):
-        ship_lines.insert(3, ("Contact", payload.get("ship_to_phone") or "", False))
     meta = [
-        ("Invoice No", payload.get("invoice_number") or ("DRAFT" if payload.get("draft") else "")),
-        ("Invoice Dated", payload.get("invoice_date") or ""),
-        ("PO No", payload.get("po_number") or ""),
+        ("Invoice No.", payload.get("invoice_number") or ("DRAFT" if payload.get("draft") else "")),
+        ("Invoice Date", payload.get("invoice_date") or ""),
+        ("PO No.", payload.get("po_number") or ""),
         ("PO Date", payload.get("po_date") or ""),
-        ("LOI No", payload.get("loi_number") or ""),
-        ("LOI Date", payload.get("loi_date") or ""),
-        ("Memo No", payload.get("memo_number") or ""),
-        ("Memo Date", payload.get("memo_date") or ""),
+        ("LOI No. / Date", payload.get("loi_number") or "—"),
+        ("Memo No.", payload.get("memo_number") or ""),
+        ("Memo Date", payload.get("memo_date") or "—"),
+        ("Commencement", payload.get("commencement_date") or ""),
+        ("Completion", payload.get("completion_date") or ""),
     ]
-    if str(payload.get("way_bill_no") or "").strip():
-        meta.append(("Way Bill No", payload.get("way_bill_no") or ""))
-    if str(payload.get("way_bill_date") or "").strip():
-        meta.append(("Way Bill Date", payload.get("way_bill_date") or ""))
-    if str(payload.get("challan_no") or "").strip():
-        meta.append(("Challan No", payload.get("challan_no") or ""))
-    if str(payload.get("challan_date") or "").strip():
-        meta.append(("Challan Date", payload.get("challan_date") or ""))
-    meta.extend([
-        ("Date of Commencement", payload.get("commencement_date") or ""),
-        ("Date of Completion", payload.get("completion_date") or ""),
-    ])
-    header_bottom = min(
-        party_block(x1, y, col_w, "Details of the Receiver (Bill to)", bill_lines),
-        party_block(x2, y, col_w, "Details of the Consignee (Shipped to)", ship_lines),
-        meta_rows(x3, y, col_w, meta),
-    ) - 6
-    box(left, header_bottom, right, y)
-    vline(x2, y, header_bottom)
-    vline(x3, y, header_bottom)
-    y = header_bottom
+    for extra_label, extra_key in [
+        ("Way Bill No.", "way_bill_no"), ("Way Bill Date", "way_bill_date"),
+        ("Challan No.", "challan_no"), ("Challan Date", "challan_date"),
+    ]:
+        if str(payload.get(extra_key) or "").strip():
+            meta.append((extra_label, payload.get(extra_key) or ""))
 
-    subject = (payload.get("subject") or "").strip()
-    sub_h = 16 + len(wrapped(f"Sub: {subject}" if subject else "Sub:", "Times-Roman", 8, usable - 50)) * 10
-    sub_h = max(22, min(sub_h, 48))
-    box(left, y - sub_h, right, y)
-    text(left + 6, y - 12, "Sub:", font="Times-Bold", size=8)
-    draw_wrapped(left + 32, y - 12, subject, "Times-Roman", 8, usable - 44, 10)
-    y -= sub_h
-
-    box(left, y - 14, right, y)
-    text(page_w / 2, y - 10, "Products Supplied", font="Times-Bold", size=9, align="center")
-    y -= 14
+    party_gap = 10
+    col_w = (usable - 2 * party_gap) / 3
+    x1 = left
+    x2 = left + col_w + party_gap
+    x3 = left + 2 * (col_w + party_gap)
+    meta_row_h = 34 + max(0, len(meta) - 1) * 9.6 + 4
+    meta_rows_cap = 11
+    if len(meta) > meta_rows_cap:
+        meta = meta[:meta_rows_cap]
+    party_bottom = party_y - max(126, meta_row_h)
+    b1 = draw_party_box(x1, party_y, col_w, "DETAILS OF RECEIVER (BILL TO)", bill_lines, party_bottom)
+    b2 = draw_party_box(x2, party_y, col_w, "DETAILS OF CONSIGNEE (SHIPPED TO)", ship_lines, party_bottom)
+    b3 = draw_meta_box(x3, party_y, col_w, meta, party_bottom)
+    used_bottom = min(party_bottom, b1, b2, b3)
+    y = used_bottom - 6
+    y = draw_subject(y) - 8
     y = draw_table_header(y)
-    table_top = y + 28
+
+    if not items:
+        row_h = 44
+        if y - row_h < bottom + 8:
+            c.showPage()
+            page_no["n"] += 1
+            y = top
+            y = draw_table_header(y)
+        y = draw_item_row(y, {"product": "No material or service rows"}, row_h)
 
     for item in items:
         row_h = item_row_height(item)
         if y - row_h < bottom + 8:
-            hline(y)
-            for x in xs + [right]:
-                vline(x, table_top - 28, y)
-            y = new_page()
+            c.showPage()
+            page_no["n"] += 1
+            y = top
+            text(page_w / 2, y - 8, "GST TAX INVOICE (Continued)", font=_inv_font(True), size=11, align="center", color=INVOICE_DEEP)
+            y -= 14
             y = draw_table_header(y)
-            table_top = y + 28
         y = draw_item_row(y, item, row_h)
 
-    total_h = 16
-    if y - total_h < bottom + 120:
-        hline(y)
-        for x in xs + [right]:
-            vline(x, table_top - 28, y)
-        y = new_page()
-        y = draw_table_header(y)
-        table_top = y + 28
-    y_bot = y - total_h
-    hline(y_bot)
-    vline(left, y, y_bot)
-    vline(xs[6], y, y_bot)
-    vline(xs[7], y, y_bot)
-    vline(xs[8], y, y_bot)
-    vline(xs[9], y, y_bot)
-    vline(xs[10], y, y_bot)
-    vline(right, y, y_bot)
-    text(xs[6] - 4, y - 11, "TOTAL AMOUNT (Rs.)", font="Times-Bold", size=7.5, align="right")
-    text(xs[7] - 3, y - 11, _inv_money(taxable), font="Times-Bold", size=7.5, align="right")
-    text(xs[9] - 3, y - 11, _inv_money(cgst_amount), font="Times-Bold", size=7.5, align="right")
-    text(right - 3, y - 11, _inv_money(sgst_amount), font="Times-Bold", size=7.5, align="right")
-    y = y_bot
-
-    footer_needed = 132
-    if y - footer_needed < bottom:
+    total_h = 24
+    if y - total_h < bottom + 130:
         c.showPage()
         page_no["n"] += 1
-        y = top - 8
+        y = top
+        text(page_w / 2, y - 8, "GST TAX INVOICE (Continued)", font=_inv_font(True), size=11, align="center", color=INVOICE_DEEP)
+        y -= 14
+        y = draw_table_header(y)
+    y_bot = y - total_h
+    fill_rect(left, y_bot, right, y, INVOICE_TINT)
+    for x in xs[1:]:
+        line(x, y_bot, x, y, INVOICE_LINE, width=0.5)
+    line(left, y_bot, right, y_bot, INVOICE_TEAL, width=1.2)
+    line(left, y, right, y, INVOICE_TEAL, width=1.1)
+    text(xs[6] - 5, y - 15, "TOTAL AMOUNT (Rs.)", font=_inv_font(True), size=8.2, align="right", color=INVOICE_DEEP)
+    text(xs[7] - 5, y - 15, _inv_money(taxable), font=_inv_font(True), size=8.2, align="right", color=INVOICE_DEEP)
+    text(xs[9] - 5, y - 15, _inv_money(cgst_amount), font=_inv_font(True), size=8.2, align="right", color=INVOICE_DEEP)
+    text(right - 5, y - 15, _inv_money(sgst_amount), font=_inv_font(True), size=8.2, align="right", color=INVOICE_DEEP)
+    y = y_bot - 10
 
-    split = left + usable * 0.58
+    if y - 145 < bottom:
+        c.showPage()
+        page_no["n"] += 1
+        y = top - 4
+
+    bank_right = left + usable * 0.57
+    cost_left = bank_right + 12
+    panel_h = 126
     foot_top = y
-    foot_bot = y - 88
-    box(left, foot_bot, right, foot_top)
-    vline(split, foot_top, foot_bot)
-    pay_lines = [
-        "Payment of the Invoice may be made online through NEFT / RTGS mode into our",
-        "BNP Account in A/C Holder",
-        f"Name: {payload.get('bank_account_name') or payload.get('supplier_name') or ''}",
-        _inv_join(
-            f"Bank Name: {payload.get('bank_name')}" if payload.get("bank_name") else "",
-            f"A/C No - {payload.get('bank_account_number')}" if payload.get("bank_account_number") else "",
-        ),
-        _inv_join(
-            f"Branch Name: {payload.get('bank_branch')}" if payload.get("bank_branch") else "",
-            f"IFSC Code: {payload.get('bank_ifsc')}" if payload.get("bank_ifsc") else "",
-        ),
-        "Kindly communicate us with the invoice details against your payments to facilitate accounting.",
-        "For IT-TDS/GST-TDS deduction if any, Certificate has to be given along with the payment.",
-    ]
-    cursor = foot_top - 11
-    for i, line in enumerate(pay_lines):
-        font = "Times-Bold" if i in (2, 3, 4) else "Times-Roman"
-        used = draw_wrapped(left + 5, cursor, line, font, 6.8, split - left - 10, 8.4)
-        cursor -= max(used, 8.4)
+    foot_bot = y - panel_h
+    stroke_box(left, foot_bot, bank_right, foot_top, INVOICE_LINE, width=0.8, radius=4)
+    fill_rect(left + 1, foot_top - 22, bank_right - 1, foot_top - 1, INVOICE_TINT)
+    fill_rect(left + 1, foot_top - 22, bank_right - 1, foot_top - 18, INVOICE_TINT)
+    line(left + 2, foot_top - 22, bank_right - 2, foot_top - 22, INVOICE_AMBER, width=1.4)
+    text(left + 9, foot_top - 15, "BANK DETAILS (NEFT / RTGS PAYMENT)", font=_inv_font(True), size=8.2, color=INVOICE_DEEP)
+    fill_rect(left + 1, foot_bot + 1, bank_right - 1, foot_top - 22, INVOICE_PALE)
 
-    summary_rows = [
-        ("TOTAL AMOUNT (Rs.)", _inv_money(taxable)),
-        ("CGST - SGST @18%", _inv_money(cgst_amount + sgst_amount + igst_amount)),
-        ("TOTAL AMOUNT (Rs.) Including Tax", _inv_money(grand_total)),
-        ("Say Amount (Rs.)", str(say_amount)),
+    bank_rows = [
+        ("A/C Holder Name:", payload.get("bank_account_name") or payload.get("supplier_name") or ""),
+        ("Bank Name:", payload.get("bank_name") or ""),
+        ("Account No.:", payload.get("bank_account_number") or ""),
     ]
-    text((split + right) / 2, foot_top - 11, "COST SUMMARY", font="Times-Bold", size=8, align="center")
-    hline(foot_top - 16, split, right)
-    row_y = foot_top - 16
-    row_h = (foot_top - 16 - foot_bot) / 4
-    for i, (label, value) in enumerate(summary_rows):
-        next_y = row_y - row_h
-        if i:
-            hline(row_y, split, right)
-        font = "Times-Bold" if i >= 2 else "Times-Roman"
-        text(split + 6, next_y + 6, label, font=font, size=7.2)
-        text(right - 6, next_y + 6, value, font=font, size=7.4, align="right")
-        row_y = next_y
+    cursor = foot_top - 34
+    for label, value in bank_rows:
+        text(left + 9, cursor, label, font=_inv_font(True), size=7.7, color=INVOICE_DEEP)
+        text(left + 9 + pdfmetrics.stringWidth(label, _inv_font(True), 7.7) + 4, cursor, value, font="Times-Roman", size=7.8, color=INVOICE_INK)
+        cursor -= 10.6
+    branch_label = "Branch Name:"
+    branch_val = payload.get("bank_branch") or ""
+    branch_text = f"{branch_label} {branch_val}" if branch_val else ""
+    if payload.get("bank_ifsc"):
+        branch_text = f"{branch_text}   |   IFSC: {payload.get('bank_ifsc')}" if branch_text else f"IFSC: {payload.get('bank_ifsc')}"
+    text(left + 9, cursor, branch_text, font="Times-Roman", size=7.8, color=INVOICE_INK)
+    line(left + 7, foot_bot + 49, bank_right - 7, foot_bot + 49, INVOICE_LINE, width=0.5)
+    note_lines = [
+        "Kindly communicate invoice details against your payments to",
+        "facilitate accounting. For IT-TDS / GST-TDS deduction, if any,",
+        "certificate has to be provided along with the payment.",
+    ]
+    ny = foot_bot + 32
+    for nl in note_lines:
+        text(left + 9, ny, nl, font="Times-Roman", size=7.2, color=INVOICE_MUTED)
+        ny -= 9.4
 
-    y = foot_bot - 4
-    box(left, y - 28, right, y)
-    text(left + 6, y - 11, "Amount Chargeable (in words)", font="Times-Bold", size=7.5)
-    draw_wrapped(left + 6, y - 22, amount_words, "Times-Bold", 8, usable - 12, 10)
-    y -= 36
-    supplier = payload.get("supplier_name") or ""
-    text(right - 8, y, supplier, font="Times-Bold", size=10, align="right")
-    y -= 36
-    text(right - 8, y, "Authorised Signatory", font="Times-Roman", size=8, align="right")
+    stroke_box(cost_left, foot_bot, right, foot_top, INVOICE_LINE, width=0.8, radius=4)
+    fill_rect(cost_left + 1, foot_top - 22, right - 1, foot_top - 1, INVOICE_TINT)
+    line(cost_left + 2, foot_top - 22, right - 2, foot_top - 22, INVOICE_AMBER, width=1.4)
+    text(cost_left + 9, foot_top - 15, "COST SUMMARY", font=_inv_font(True), size=8.2, color=INVOICE_DEEP)
+    summary = [
+        ("Taxable Amount (Rs.)", _inv_money(taxable)),
+        ("CGST + SGST @ 18%", _inv_money(cgst_amount + sgst_amount + igst_amount)),
+        ("Total Amount Including Tax (Rs.)", _inv_money(grand_total)),
+        ("Say Amount (Rounded Rs.)", _inv_money(say_amount)),
+    ]
+    row_heights = [22, 20, 36, 26]
+    ry = foot_top - 22
+    for i, (label, value) in enumerate(summary):
+        rh = row_heights[i]
+        if i in (1, 2):
+            line(cost_left + 7, ry, right - 7, ry, INVOICE_AMBER if i == 2 else INVOICE_LINE, width=1.2 if i == 2 else 0.5)
+        if i == 2:
+            fill_rect(cost_left + 1, ry - rh, right - 1, ry, INVOICE_TINT)
+        if i >= 2:
+            font_l = _inv_font(True)
+            font_v = _inv_font(True)
+        else:
+            font_l = "Times-Roman"
+            font_v = _inv_font(True)
+        if len(label) > 34:
+            text(cost_left + 9, ry - 13, "Total Amount Including Tax", font=font_l, size=7.4, color=INVOICE_DEEP)
+            text(cost_left + 9, ry - 22, "(Rs.)", font=font_l, size=7.2, color=INVOICE_DEEP)
+        else:
+            text(cost_left + 9, ry - rh / 2 - 2, label, font=font_l, size=8.0 if i < 3 else 8.2, color=INVOICE_AMBER if i == 3 else INVOICE_DEEP)
+        text(right - 9, ry - rh / 2 - 2, value, font=font_v, size=9.2 if i == 2 else 8.4, align="right", color=INVOICE_AMBER if i == 3 else INVOICE_DEEP)
+        ry -= rh
+    line(cost_left + 7, foot_bot + 1, right - 7, foot_bot + 1, INVOICE_AMBER, width=1.2)
+
+    y = foot_bot - 12
+    fill_rect(left, y - 23, right, y, INVOICE_AMBER_SOFT, radius=4)
+    text(left + 9, y - 15, "Amount Chargeable (in words):", font=_inv_font(True), size=8, color=INVOICE_DEEP)
+    text(left + 9 + pdfmetrics.stringWidth("Amount Chargeable (in words):", _inv_font(True), 8) + 6, y - 15, amount_words, font=_inv_font(True), size=8, color=INVOICE_DEEP)
+
+    if y - 40 >= 112:
+        declaration_y = 84
+        sign_top = 112
+    else:
+        declaration_y = y - 46
+        sign_top = declaration_y + 12
+    declaration = "Declaration: We declare that this invoice shows the actual price of the goods/services described and that all particulars are true and correct."
+    draw_wrapped(left, declaration_y, declaration, "Times-Roman", 7.5, usable * 0.62, 9.4, color=INVOICE_MUTED)
+
+    sign_x = right - 162
+    fill_rect(sign_x, sign_top - 58, right, sign_top, INVOICE_PALE, radius=4)
+    stroke_box(sign_x, sign_top - 58, right, sign_top, INVOICE_LINE, width=0.7, radius=4)
+    supplier_name = payload.get("supplier_name") or ""
+    text((sign_x + right) / 2, sign_top - 19, f"For {supplier_name}", font=_inv_font(True), size=8.2, align="center", color=INVOICE_DEEP)
+    line(sign_x + 16, sign_top - 40, right - 16, sign_top - 40, INVOICE_INK, width=0.7)
+    text((sign_x + right) / 2, sign_top - 51, "Authorised Signatory", font="Times-Roman", size=7.8, align="center", color=INVOICE_INK)
+
+    contact_email = (payload.get("supplier_email") or "").strip()
+    contact_phone = (payload.get("supplier_phone") or "").strip()
+    if contact_email or contact_phone:
+        pill_h = 30
+        pill_y = 22
+        pill_w = 218
+        fill_rect(left - 6, pill_y, left + pill_w, pill_y + pill_h, INVOICE_DEEP, radius=5)
+        fill_rect(left - 6, pill_y + pill_h - 3, left + 80, pill_y + pill_h, INVOICE_AMBER, radius=1)
+        if contact_email:
+            text(left + 3, pill_y + 18, f"Email: {contact_email}", font="Times-Roman", size=7.2, color=colors.white)
+        if contact_phone:
+            text(left + 3, pill_y + 7, f"Contact No.: {contact_phone}", font="Times-Roman", size=7.2, color=colors.white)
+
     if payload.get("draft"):
         c.saveState()
-        c.setFillColor(colors.Color(0.72, 0.72, 0.72, alpha=0.28))
-        c.setFont("Times-Bold", 72)
+        c.setFillColor(colors.Color(0.72, 0.72, 0.72, alpha=0.22))
+        c.setFont(_inv_font(True), 72)
         c.translate(page_w / 2, page_h / 2)
         c.rotate(38)
         c.drawCentredString(0, 0, "DRAFT")

@@ -880,6 +880,7 @@ class OrderMaterial(db.Model):
     po_number = db.Column(db.String(80), default="")
     reservation_number = db.Column(db.String(80), default="")
     approved_quantity = db.Column(db.Double, nullable=True)
+    consumption = db.Column(db.Double, nullable=True, default=0)
     source = db.Column(db.String(40), default="Extracted")
     confidence = db.Column(db.String(20), default="medium")
     flags_json = db.Column(db.Text, default="")
@@ -897,6 +898,13 @@ class OrderMaterial(db.Model):
                 flags = json.loads(self.flags_json)
             except (TypeError, ValueError):
                 flags = []
+        kind = self.kind or "material_service"
+        consumption = self.consumption
+        consumption_value = 0.0 if consumption in (None, "") else float(consumption)
+        approved = self.approved_quantity
+        if approved in (None, "") and kind != "material_description":
+            approved = self.quantity if self.quantity not in (None, "") else self.total_quantity
+        net_quantity = round(max(0.0, float(approved or 0) - consumption_value), 4)
         return {
             "id": self.id,
             "order_id": self.order_id,
@@ -930,6 +938,8 @@ class OrderMaterial(db.Model):
             "po_number": self.po_number or "",
             "reservation_number": self.reservation_number or "",
             "approved_quantity": self.approved_quantity,
+            "consumption": round(consumption_value, 4),
+            "net_quantity": net_quantity,
             "source": self.source or "Extracted",
             "confidence": self.confidence or "medium",
             "flags": flags,
@@ -1566,6 +1576,8 @@ class TaxInvoice(db.Model):
     bill_to_address = db.Column(db.Text, default="")
     bill_to_gstin = db.Column(db.String(20), default="")
     bill_to_pan = db.Column(db.String(20), default="")
+    bill_to_email = db.Column(db.String(160), default="")
+    bill_to_phone = db.Column(db.String(80), default="")
     ship_to_name = db.Column(db.String(200), default="")
     ship_to_org = db.Column(db.String(200), default="")
     ship_to_address = db.Column(db.Text, default="")
@@ -1642,6 +1654,8 @@ class TaxInvoice(db.Model):
             "bill_to_address": self.bill_to_address or "",
             "bill_to_gstin": self.bill_to_gstin or "",
             "bill_to_pan": self.bill_to_pan or "",
+            "bill_to_email": self.bill_to_email or "",
+            "bill_to_phone": self.bill_to_phone or "",
             "ship_to_name": self.ship_to_name or "",
             "ship_to_org": self.ship_to_org or "",
             "ship_to_address": self.ship_to_address or "",

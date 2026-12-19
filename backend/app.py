@@ -158,6 +158,7 @@ def ensure_schema():
             "po_number": "ALTER TABLE order_materials ADD COLUMN po_number VARCHAR(80) DEFAULT ''",
             "reservation_number": "ALTER TABLE order_materials ADD COLUMN reservation_number VARCHAR(80) DEFAULT ''",
             "approved_quantity": "ALTER TABLE order_materials ADD COLUMN approved_quantity DOUBLE",
+            "consumption": "ALTER TABLE order_materials ADD COLUMN consumption DOUBLE DEFAULT 0",
         }.items():
             if name not in cols:
                 db.session.execute(text(ddl))
@@ -340,6 +341,8 @@ def ensure_schema():
             "challan_date": "ALTER TABLE tax_invoices ADD COLUMN challan_date DATE",
             "bill_to_org": "ALTER TABLE tax_invoices ADD COLUMN bill_to_org VARCHAR(200) DEFAULT ''",
             "ship_to_org": "ALTER TABLE tax_invoices ADD COLUMN ship_to_org VARCHAR(200) DEFAULT ''",
+            "bill_to_email": "ALTER TABLE tax_invoices ADD COLUMN bill_to_email VARCHAR(160) DEFAULT ''",
+            "bill_to_phone": "ALTER TABLE tax_invoices ADD COLUMN bill_to_phone VARCHAR(80) DEFAULT ''",
         }.items():
             if name not in cols:
                 db.session.execute(text(ddl))
@@ -519,6 +522,11 @@ def auth_required(fn):
         g.user = user
         return fn(*args, **kwargs)
     return wrapper
+
+
+def is_admin_user():
+    user = getattr(g, "user", None)
+    return bool(user and (user.role or "").strip().lower() == "admin")
 
 
 def audit(entity, entity_id, action, details=""):
@@ -785,10 +793,6 @@ def allocate_work_order_number(order_date):
 
 TAX_INVOICE_MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
 TAX_INVOICE_NUMBER_RE = re.compile(r"^IS/(\d{2}-\d{2})/([A-Z]{3})/(\d+)$", re.IGNORECASE)
-WBSEDCL_NAME = "West Bengal State Electricity Distribution Co. Ltd."
-WBSEDCL_SHORT = "WBSEDCL"
-WBSEDCL_GSTIN = "19AACW6959H1ZX"
-WBSEDCL_PAN = "AACW6959H"
 INVOICE_DIR = UPLOAD_DIR / "invoices"
 
 
@@ -3616,6 +3620,8 @@ def work_order_report_payload(o):
             round(float(item.get("received_quantity") or 0), 4),
             round(max(0.0, float(item.get("remaining_quantity") or 0)), 4),
             round(float(item.get("returned_quantity") or 0), 4),
+            round(float(item.get("consumption") or 0), 4),
+            round(max(0.0, float(item.get("net_quantity") or 0)), 4),
             round(max(0.0, float(item.get("net_retained_quantity") or 0)), 4),
             item.get("receipt_status") or "",
         ])
@@ -4318,24 +4324,51 @@ def _invoice_line_gst(row, taxable):
 
 
 def _invoice_party_address(o, site=True):
-    parts = []
     if site:
-        if o.supply and (o.supply.name or "").strip():
-            parts.append((o.supply.name or "").strip())
-        elif o.substation and (o.substation.name or "").strip():
-            parts.append((o.substation.name or "").strip())
-        if (o.work_location or "").strip() and (o.work_location or "").strip().lower() not in {
-            (p or "").strip().lower() for p in parts
-        }:
-            parts.append((o.work_location or "").strip())
+        return _invoice_site_address(o)
     if o.division:
-        name = (o.division.name or "").strip()
-        loc = (o.division.location or "").strip()
-        if name:
-            parts.append(name)
-        if loc and loc.lower() not in {p.lower() for p in parts}:
-            parts.append(loc)
-    return ", ".join(p for p in parts if p)
+        return (o.division.location or "").strip()
+    return ""
+
+
+def _invoice_site_org(o):
+    for unit in (o.supply, o.substation):
+        if unit and (unit.name or "").strip():
+            return (unit.name or "").strip()
+    return _invoice_division_value(o, "name")
+
+
+def _invoice_site_address(o):
+    for unit in (o.supply, o.substation):
+        if unit:
+            value = (getattr(unit, "address", "") or "").strip()
+            if value:
+                return value
+    if o.division:
+        return (o.division.location or "").strip()
+    return ""
+
+
+def _invoice_division_value(o, field):
+    division = getattr(o, "division", None)
+    return (getattr(division, field, "") or "").strip() if division else ""
+
+
+def _invoice_party_value(data, key, fallback):
+    if key in data and data.get(key) is not None:
+        value = str(data.get(key)).strip()
+        if value:
+            return value
+    return str(fallback or "").strip()
+
+
+def _invoice_site_contact(o, field):
+    for unit in (o.supply, o.substation):
+        if unit:
+            value = (getattr(unit, field, "") or "").strip()
+            if value:
+                return value
+    return _invoice_division_value(o, field)
 
 
 def _invoice_default_subject(o):
@@ -4364,11 +4397,16 @@ def tax_invoice_compute_items(o):
         cgst_total = round(cgst_total + (cgst_amount or 0), 2)
         sgst_total = round(sgst_total + (sgst_amount or 0), 2)
         igst_total = round(igst_total + (igst_amount or 0), 2)
+        hsn_sac = (row.hsn_sac or "").strip()
+        if not hsn_sac and (row.kind or "material_service") == "material_service":
+            code = (row.material_code or "").strip()
+            if code.isdigit():
+                hsn_sac = code
         items.append({
             "line_no": idx,
             "sl_no": str(row.serial_no or "").strip() or str(idx),
             "product": (row.description or row.material_description or "").strip(),
-            "hsn_sac": (row.hsn_sac or "").strip(),
+            "hsn_sac": hsn_sac,
             "unit": (row.unit or "").strip(),
             "rate": rate,
             "quantity": None if qty is None else round(qty, 4),
@@ -4405,10 +4443,21 @@ def tax_invoice_draft_payload(o, data=None, invoice_date=None, invoice_number=No
     elif not invoice_number:
         invoice_number, _, _, _ = preview_tax_invoice_number(invoice_date)
     totals = tax_invoice_compute_items(o)
-    bill_to_name = (data.get("bill_to_name") or WBSEDCL_NAME).strip()
-    ship_to_name = (data.get("ship_to_name") or WBSEDCL_NAME).strip()
-    bill_to_address = (data.get("bill_to_address") or _invoice_party_address(o, site=False)).strip()
-    ship_to_address = (data.get("ship_to_address") or _invoice_party_address(o, site=True)).strip()
+    client_name = order_client_name(o)
+    bill_to_name = _invoice_party_value(data, "bill_to_name", client_name)
+    ship_to_name = _invoice_party_value(data, "ship_to_name", client_name)
+    bill_to_org = _invoice_party_value(data, "bill_to_org", o.division.name if o.division else "")
+    ship_to_org = _invoice_party_value(data, "ship_to_org", _invoice_site_org(o))
+    bill_to_address = _invoice_party_value(data, "bill_to_address", _invoice_party_address(o, site=False))
+    ship_to_address = _invoice_party_value(data, "ship_to_address", _invoice_party_address(o, site=True))
+    bill_to_gstin = _invoice_party_value(data, "bill_to_gstin", _invoice_division_value(o, "gstin")).upper()
+    ship_to_gstin = _invoice_party_value(data, "ship_to_gstin", _invoice_division_value(o, "gstin")).upper()
+    bill_to_pan = _invoice_party_value(data, "bill_to_pan", _invoice_division_value(o, "pan")).upper()
+    ship_to_pan = _invoice_party_value(data, "ship_to_pan", _invoice_division_value(o, "pan")).upper()
+    bill_to_email = _invoice_party_value(data, "bill_to_email", _invoice_division_value(o, "email"))
+    ship_to_email = _invoice_party_value(data, "ship_to_email", _invoice_site_contact(o, "email"))
+    bill_to_phone = _invoice_party_value(data, "bill_to_phone", _invoice_division_value(o, "phone"))
+    ship_to_phone = _invoice_party_value(data, "ship_to_phone", _invoice_site_contact(o, "phone"))
     subject = (data.get("subject") if "subject" in data else _invoice_default_subject(o)) or ""
     generated_dt = datetime.now()
     safe_number = (invoice_number or f"invoice-{o.id}").replace("/", "-").replace("\\", "-")
@@ -4429,19 +4478,21 @@ def tax_invoice_draft_payload(o, data=None, invoice_date=None, invoice_number=No
         "supplier_vendor_no": "",
         "company_pad_path": str(company_pad_file(settings.get("company_pad")) or ""),
         "bill_to_name": bill_to_name,
-        "bill_to_short": WBSEDCL_SHORT,
-        "bill_to_org": (data.get("bill_to_org") or "").strip(),
+        "bill_to_short": "",
+        "bill_to_org": bill_to_org,
         "bill_to_address": bill_to_address,
-        "bill_to_gstin": (data.get("bill_to_gstin") or WBSEDCL_GSTIN).strip().upper(),
-        "bill_to_pan": (data.get("bill_to_pan") or WBSEDCL_PAN).strip().upper(),
+        "bill_to_gstin": bill_to_gstin,
+        "bill_to_pan": bill_to_pan,
+        "bill_to_email": bill_to_email,
+        "bill_to_phone": bill_to_phone,
         "ship_to_name": ship_to_name,
-        "ship_to_short": WBSEDCL_SHORT,
-        "ship_to_org": (data.get("ship_to_org") or "").strip(),
+        "ship_to_short": "",
+        "ship_to_org": ship_to_org,
         "ship_to_address": ship_to_address,
-        "ship_to_gstin": (data.get("ship_to_gstin") or WBSEDCL_GSTIN).strip().upper(),
-        "ship_to_pan": (data.get("ship_to_pan") or WBSEDCL_PAN).strip().upper(),
-        "ship_to_email": (data.get("ship_to_email") or "").strip(),
-        "ship_to_phone": (data.get("ship_to_phone") or "").strip(),
+        "ship_to_gstin": ship_to_gstin,
+        "ship_to_pan": ship_to_pan,
+        "ship_to_email": ship_to_email,
+        "ship_to_phone": ship_to_phone,
         "way_bill_no": (data.get("way_bill_no") or "").strip(),
         "way_bill_date": _invoice_dot_date(parse_date(data.get("way_bill_date"), "Way bill date") if data.get("way_bill_date") else None),
         "challan_no": (data.get("challan_no") or "").strip(),
@@ -4493,13 +4544,15 @@ def tax_invoice_stored_payload(inv):
         "supplier_pan": inv.supplier_pan or "",
         "supplier_vendor_no": inv.supplier_vendor_no or "",
         "bill_to_name": inv.bill_to_name or "",
-        "bill_to_short": WBSEDCL_SHORT,
+        "bill_to_short": "",
         "bill_to_org": inv.bill_to_org or "",
         "bill_to_address": inv.bill_to_address or "",
         "bill_to_gstin": inv.bill_to_gstin or "",
         "bill_to_pan": inv.bill_to_pan or "",
+        "bill_to_email": inv.bill_to_email or "",
+        "bill_to_phone": inv.bill_to_phone or "",
         "ship_to_name": inv.ship_to_name or "",
-        "ship_to_short": WBSEDCL_SHORT,
+        "ship_to_short": "",
         "ship_to_org": inv.ship_to_org or "",
         "ship_to_address": inv.ship_to_address or "",
         "ship_to_gstin": inv.ship_to_gstin or "",
@@ -4577,6 +4630,8 @@ def persist_tax_invoice(o, payload, invoice_date, fy, month_code, seq, user_name
         bill_to_address=payload.get("bill_to_address") or "",
         bill_to_gstin=payload.get("bill_to_gstin") or "",
         bill_to_pan=payload.get("bill_to_pan") or "",
+        bill_to_email=payload.get("bill_to_email") or "",
+        bill_to_phone=payload.get("bill_to_phone") or "",
         ship_to_name=payload.get("ship_to_name") or "",
         ship_to_org=payload.get("ship_to_org") or "",
         ship_to_address=payload.get("ship_to_address") or "",
@@ -4706,6 +4761,8 @@ def preview_order_invoice_pdf(oid):
         "memo_date": request.args.get("memo_date") or "",
         "bill_to_address": request.args.get("bill_to_address") or "",
         "bill_to_org": request.args.get("bill_to_org") or "",
+        "bill_to_email": request.args.get("bill_to_email") or "",
+        "bill_to_phone": request.args.get("bill_to_phone") or "",
         "ship_to_address": request.args.get("ship_to_address") or "",
         "ship_to_org": request.args.get("ship_to_org") or "",
         "ship_to_email": request.args.get("ship_to_email") or "",
@@ -5334,6 +5391,12 @@ def persist_order_materials(order, rows, job, replace=False, kind="material_serv
                 abort(400, description="Approved quantity must be a valid non-negative number")
             item["approved_quantity"] = approved
             item["has_approved_quantity"] = True
+        if "consumption" in raw:
+            consumption = optional_num(raw.get("consumption"), "Consumption")
+            if consumption is not None and consumption < 0:
+                abort(400, description="Consumption must be a valid non-negative number")
+            item["consumption"] = consumption
+            item["has_consumption"] = True
         if not item["description"] and not item["material_description"] and not item["material_code"]:
             continue
         item["calculated_total"] = line_total(item)
@@ -5369,6 +5432,7 @@ def persist_order_materials(order, rows, job, replace=False, kind="material_serv
             row = by_key[item["dedupe_key"]]
         is_new = row is None
         if is_new:
+            item["_previous_consumption"] = 0
             row = OrderMaterial(order_id=order.id)
             db.session.add(row)
             created += 1
@@ -5380,6 +5444,7 @@ def persist_order_materials(order, rows, job, replace=False, kind="material_serv
                 item["confidence"] = "low"
         else:
             updated += 1
+            item["_previous_consumption"] = row.consumption
             if item.get("quantity") is not None and row.id:
                 received = float((received_map.get(row.id) or {}).get("qty") or 0)
                 if float(item["quantity"] or 0) + 0.0001 < received:
@@ -5434,10 +5499,34 @@ def persist_order_materials(order, rows, job, replace=False, kind="material_serv
                     setattr(row, key, item[key])
             if item.get("has_approved_quantity"):
                 row.approved_quantity = item.get("approved_quantity")
+            if item.get("has_consumption"):
+                row.consumption = 0.0 if item.get("consumption") in (None, "") else item.get("consumption")
             row.source = item["source"]
             row.confidence = item["confidence"]
             row.flags_json = json.dumps(item["flags"])
             row.dedupe_key = item["dedupe_key"] or row.dedupe_key
+        row_kind = row.kind or kind
+        approved = row.approved_quantity
+        if approved in (None, "") and row_kind != "material_description":
+            approved = row.quantity if row.quantity not in (None, "") else row.total_quantity
+        consumption = row.consumption
+        consumption_value = 0.0 if consumption in (None, "") else float(consumption)
+        if consumption_value < 0:
+            abort(400, description="Consumption must be a valid non-negative number")
+        if approved not in (None, "") and consumption_value - float(approved) > 0.0001:
+            abort(400, description=(
+                f"Consumption {consumption_value} cannot exceed approved quantity {float(approved)} "
+                f"for {(row.material_code or row.material_description or row.description or 'this material')}"
+            ))
+        if approved in (None, "") and consumption_value > 0.0001:
+            abort(400, description="Consumption cannot exceed approved quantity")
+        if item.get("has_consumption") and not is_admin_user():
+            previous = 0.0
+            if not is_new:
+                prior = item.get("_previous_consumption", None)
+                previous = 0.0 if prior in (None, "") else float(prior)
+            if abs(consumption_value - previous) > 0.0001:
+                abort(403, description="Only an administrator can change material consumption")
         if row.id:
             seen_ids.add(row.id)
         seen_keys.add(row.dedupe_key or item["dedupe_key"])
@@ -6187,7 +6276,9 @@ def build_inventory_lots(code=None, name=None, exclude_assignment_id=None,
             received = float(item.get("received_quantity") or 0)
             returned = float(item.get("returned_quantity") or 0)
             net = float(item.get("net_retained_quantity") or 0)
-            approved = float(item.get("approved_quantity") or 0)
+            approved = float(item.get("approved_quantity") or item.get("quantity") or 0)
+            consumption = float(item.get("consumption") or 0)
+            net_quantity = float(item.get("net_quantity") or 0)
             remaining = float(item.get("remaining_quantity") or 0)
             used = allocated.get(("order", int(item["id"])), 0.0)
             available = round(max(0.0, net - used), 4)
@@ -6203,6 +6294,8 @@ def build_inventory_lots(code=None, name=None, exclude_assignment_id=None,
                 "unit": item.get("unit") or "",
                 "quantity": qty,
                 "approved_quantity": approved,
+                "consumption": round(consumption, 4),
+                "net_quantity": round(net_quantity, 4),
                 "received": received,
                 "returned": returned,
                 "remaining_quantity": remaining,
@@ -6706,9 +6799,7 @@ def persist_material_returns(order, rows, return_date, recorded_by, replace=Fals
             if not code and not desc:
                 abort(400, description=f"Row {idx + 1}: material code or description is required")
         rate = effective_unit_rate(rate, linked, raw)
-        if rate is None:
-            abort(400, description=f"Row {idx + 1}: rate is required")
-        amount = round(float(qty) * float(rate), 2)
+        amount = None if rate is None else round(float(qty) * float(rate), 2)
         match_code = code or (linked.material_code if linked else "")
         batch_key = f"id:{linked.id}" if linked else (f"code:{_normalize_code(match_code)}" if match_code else f"row:{idx}")
         row_id = optional_int(raw.get("id"))
@@ -6727,7 +6818,7 @@ def persist_material_returns(order, rows, return_date, recorded_by, replace=Fals
                 continue
             if qty - eligible > 0.0001:
                 qty = eligible
-                amount = round(float(qty) * float(rate), 2)
+                amount = None if rate is None else round(float(qty) * float(rate), 2)
         if existing_row:
             row = existing_row
             keep_ids.add(row.id)

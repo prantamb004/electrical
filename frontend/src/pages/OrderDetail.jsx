@@ -17,7 +17,8 @@ import FileUpload from '../components/FileUpload'
 import PersonAvatar from '../components/PersonAvatar'
 import { useSettings } from '../settings'
 import { inr, inr2, fmtDate, todayISO, statusTone, isOverdue, fileSize, siteLabel } from '../utils'
-import { previewExtractJob, emptySheet, SheetGrid, rowsFromGrid, gridFromMappedRows, numericRowsFromGrid, SundryChargesFooter, parseSundryPercent } from './OrderExtract'
+import { previewExtractJob, emptySheet, SheetGrid, rowsFromGrid, gridFromMappedRows, numericRowsFromGrid, SundryChargesFooter, parseSundryPercent, applyAmountCalcs } from './OrderExtract'
+import { useAuth } from '../auth'
 
 export default function OrderDetail() {
   const { id } = useParams()
@@ -269,17 +270,9 @@ export default function OrderDetail() {
             if (returnLock.current || returnBusy) return
             if (!returnDate) { setReturnError('Return date is required'); return }
             const rows = numericRowsFromGrid(applyReturnCalcs(returnGrid, o.order_materials || []), 'material_description')
-              .map((r) => {
-                const qty = r.quantity
-                const amount = r.total_amount
-                let rate = r.unit_rate
-                if ((rate == null || Number.isNaN(rate)) && qty && amount != null) rate = Math.round((amount / qty) * 100) / 100
-                return { ...r, unit_rate: rate, description: r.material_description || r.description }
-              })
+              .map((r) => ({ ...r, description: r.material_description || r.description }))
               .filter((r) => r.quantity != null && !Number.isNaN(r.quantity) && r.quantity > 0)
             if (!rows.length) { setReturnError('Enter or paste at least one return row with quantity'); return }
-            const badRate = rows.find((r) => r.unit_rate == null || Number.isNaN(r.unit_rate) || r.unit_rate < 0)
-            if (badRate) { setReturnError('Rate must be a valid non-negative number'); return }
             returnLock.current = true
             setReturnBusy(true); setReturnError('')
             try {
@@ -390,7 +383,6 @@ export default function OrderDetail() {
                 <div className="info-row"><span>Estimated cost (all assignments)</span><span>{inr(o.estimated_cost)}</span></div>
                 <div className="info-row"><span>Estimated material</span><span>{inr(o.material_estimated)}</span></div>
                 <div className="info-row"><span>Actual material used</span><span>{inr(o.material_actual)}</span></div>
-                <div className="info-row"><span>Returned material</span><span>{inr(o.material_return_amount || 0)}</span></div>
                 <div className="info-row"><span>Actual labour</span><span>{inr(labourActual)}</span></div>
                 <div className="info-row"><span>Other actual expenses</span><span>{inr(o.expenses.reduce((s, e) => s + (e.category === 'Labour' ? 0 : e.actual_amount), 0))}</span></div>
                 <div className="info-row total"><span>Total actual cost</span>
@@ -512,7 +504,6 @@ export default function OrderDetail() {
         orderMaterials={o.order_materials || []}
         rows={o.material_returns || []}
         totalQty={o.material_return_qty || 0}
-        totalAmount={o.material_return_amount || 0}
         onSaved={load}
         onDelete={async (row) => {
           try {
@@ -953,26 +944,31 @@ function gridFieldIndex(grid, field) {
 }
 
 function applyLineCalcs(grid) {
-  const qtyIdx = gridFieldIndex(grid, 'quantity')
-  const rateIdx = gridFieldIndex(grid, 'unit_rate')
-  const amtIdx = gridFieldIndex(grid, 'total_amount')
+  const kind = grid?.headers?.includes('Material Code') ? 'material_description' : 'material_service'
+  const applied = applyAmountCalcs(grid, { kind })
   const approvedIdx = gridFieldIndex(grid, 'approved_quantity')
+  const consumptionIdx = gridFieldIndex(grid, 'consumption')
+  const netQtyIdx = gridFieldIndex(grid, 'net_quantity')
   const receivedIdx = gridFieldIndex(grid, 'received_quantity')
   const remainingIdx = gridFieldIndex(grid, 'remaining_quantity')
+  const qtyIdx = gridFieldIndex(grid, 'quantity')
   const headers = grid?.headers || []
-  const rows = (grid.rows || []).map((row) => {
+  const rows = (applied.rows || []).map((row) => {
     const next = headers.map((_, i) => (row && row[i] != null ? row[i] : ''))
-    const qty = qtyIdx >= 0 ? parseSheetNum(next[qtyIdx]) : null
-    const rate = rateIdx >= 0 ? parseSheetNum(next[rateIdx]) : null
-    if (amtIdx >= 0 && qty != null && rate != null) next[amtIdx] = (Math.round(qty * rate * 100) / 100).toFixed(2)
     if (remainingIdx >= 0) {
       const approved = approvedIdx >= 0 ? (parseSheetNum(next[approvedIdx]) ?? 0) : 0
       const received = receivedIdx >= 0 ? (parseSheetNum(next[receivedIdx]) || 0) : 0
       next[remainingIdx] = Math.round((approved - received) * 10000) / 10000
     }
+    if (netQtyIdx >= 0) {
+      let approved = approvedIdx >= 0 ? parseSheetNum(next[approvedIdx]) : null
+      if (approved == null && qtyIdx >= 0) approved = parseSheetNum(next[qtyIdx])
+      const consumption = consumptionIdx >= 0 ? (parseSheetNum(next[consumptionIdx]) ?? 0) : 0
+      if (approved != null) next[netQtyIdx] = Math.round((approved - consumption) * 10000) / 10000
+    }
     return next
   })
-  return { ...grid, rows }
+  return { ...applied, rows }
 }
 
 function receiptLineRows(receipts) {
@@ -1061,8 +1057,6 @@ function applyReturnCalcs(grid, orderMaterials = []) {
     return key == null ? -1 : Number(key)
   }
   const qtyIdx = idx('quantity')
-  const rateIdx = idx('unit_rate')
-  const amtIdx = idx('total_amount')
   const codeIdx = idx('material_code')
   const descIdx = idx('material_description') >= 0 ? idx('material_description') : idx('description')
   const unitIdx = idx('unit')
@@ -1077,10 +1071,6 @@ function applyReturnCalcs(grid, orderMaterials = []) {
     const meta = { ...(metas[rowIdx] || {}) }
     if (src) {
       meta.order_material_id = src.id
-      if (rateIdx >= 0 && !String(next[rateIdx] || '').trim()) {
-        const srcRate = materialRate(src)
-        if (srcRate != null) next[rateIdx] = String(srcRate)
-      }
       if (unitIdx >= 0 && !String(next[unitIdx] || '').trim() && src.unit) next[unitIdx] = src.unit
       if (descIdx >= 0 && !String(next[descIdx] || '').trim()) next[descIdx] = src.material_description || src.description || ''
       if (totIdx >= 0 && !String(next[totIdx] || '').trim() && src.total_quantity != null) next[totIdx] = String(src.total_quantity)
@@ -1091,14 +1081,6 @@ function applyReturnCalcs(grid, orderMaterials = []) {
       delete meta.order_material_id
     }
     metas[rowIdx] = meta
-    let qty = qtyIdx >= 0 ? parseSheetNum(next[qtyIdx]) : null
-    let rate = rateIdx >= 0 ? parseSheetNum(next[rateIdx]) : null
-    const amount = amtIdx >= 0 ? parseSheetNum(next[amtIdx]) : null
-    if (rate == null && qty && qty > 0 && amount != null) {
-      rate = Math.round((amount / qty) * 100) / 100
-      if (rateIdx >= 0) next[rateIdx] = String(rate)
-    }
-    if (amtIdx >= 0 && qty != null && rate != null) next[amtIdx] = (Math.round(qty * rate * 100) / 100).toFixed(2)
     return next
   })
   while (metas.length < rows.length) metas.push({})
@@ -1111,7 +1093,6 @@ function ReturnMaterialPanel({
   const preview = applyReturnCalcs(grid, order.order_materials || [])
   const lines = rowsFromGrid(preview, 'material_description')
   const qtyTotal = lines.reduce((s, r) => s + (parseSheetNum(r.quantity) || 0), 0)
-  const amtTotal = lines.reduce((s, r) => s + (parseSheetNum(r.total_amount) || 0), 0)
   return (
     <Card className="no-print" style={{ marginBottom: 16 }}>
       <div className="card-head">
@@ -1120,7 +1101,7 @@ function ReturnMaterialPanel({
       </div>
       <div className="card-body" style={{ paddingBottom: 12 }}>
         <p className="muted small" style={{ marginBottom: 10 }}>
-          Paste rows from Excel into the grid, or click Add Other Material for items not on the original order. Quantity for original-order materials cannot exceed received minus already returned. Amount is Returned Quantity x Rate.
+          Paste rows from Excel into the grid, or click Add Other Material for items not on the original order. Quantity for original-order materials cannot exceed received minus already returned.
         </p>
         {error && <div className="alert alert-danger mb-16">{error}</div>}
         <div className="form-grid" style={{ marginBottom: 12 }}>
@@ -1138,7 +1119,7 @@ function ReturnMaterialPanel({
           emptyMessage="Paste Description of Material rows from Excel, or add other material, then click Save Return."
         />
         <div className="flex-between" style={{ marginTop: 12, gap: 12, flexWrap: 'wrap' }}>
-          <div className="small muted">Returned qty {qtyTotal} · Value {inr(amtTotal)}</div>
+          <div className="small muted">Returned qty {qtyTotal}</div>
           <div className="page-actions">
             <button type="button" className="btn btn-ghost" onClick={() => {
               const headers = preview.headers || []
@@ -1162,15 +1143,13 @@ function ReturnMaterialPanel({
   )
 }
 
-function ReturnedMaterialTable({ orderId, orderMaterials, rows, totalQty, totalAmount, onSaved, onDelete }) {
+function ReturnedMaterialTable({ orderId, orderMaterials, rows, totalQty, onSaved, onDelete }) {
   const toast = useToast()
   const [editing, setEditing] = useState(false)
   const [grid, setGrid] = useState(emptySheet('return'))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const qty = (v) => (v == null || v === '' ? '—' : v)
-  const money = (v) => (v == null || v === '' ? '—' : inr(v))
-  const rate = (v) => (v == null || v === '' ? '—' : inr2(v))
   const mapped = (rows || []).map((r) => ({ ...r, return_date: isoToDisplay(r.return_date) }))
   const preview = applyReturnCalcs(grid, orderMaterials)
   const startEdit = () => {
@@ -1181,21 +1160,12 @@ function ReturnedMaterialTable({ orderId, orderMaterials, rows, totalQty, totalA
   const save = async () => {
     if (busy) return
     const next = applyReturnCalcs(grid, orderMaterials)
-    const payload = numericRowsFromGrid(next, 'material_description').map((r) => {
-      const qty = r.quantity
-      const amount = r.total_amount
-      let rate = r.unit_rate
-      if ((rate == null || Number.isNaN(rate)) && qty && amount != null) rate = Math.round((amount / qty) * 100) / 100
-      return {
-        ...r,
-        unit_rate: rate,
-        description: r.description || r.material_description,
-        return_date: displayToIso(r.return_date),
-      }
-    }).filter((r) => r.quantity != null && !Number.isNaN(r.quantity) && r.quantity > 0)
+    const payload = numericRowsFromGrid(next, 'material_description').map((r) => ({
+      ...r,
+      description: r.description || r.material_description,
+      return_date: displayToIso(r.return_date),
+    })).filter((r) => r.quantity != null && !Number.isNaN(r.quantity) && r.quantity > 0)
     if (!payload.length) { setError('Enter at least one return row with quantity'); return }
-    const badRate = payload.find((r) => r.unit_rate == null || Number.isNaN(r.unit_rate) || r.unit_rate < 0)
-    if (badRate) { setError('Rate must be a valid non-negative number'); return }
     const badDate = payload.find((r) => r.return_date && !/^\d{4}-\d{2}-\d{2}$/.test(r.return_date))
     if (badDate) { setError('Return date must be dd-mm-yyyy'); return }
     setBusy(true); setError('')
@@ -1212,7 +1182,7 @@ function ReturnedMaterialTable({ orderId, orderMaterials, rows, totalQty, totalA
       count={`${rows.length} row${rows.length === 1 ? '' : 's'}`}
       emptyTitle="No returned material"
       emptyMessage="Click Return Material to record materials returned from this work order."
-      hint="Edit this table like Excel. Amount is Returned Quantity x Rate. Recorded By is kept. Dates use dd-mm-yyyy."
+      hint="Edit this table like Excel. Recorded By is kept. Dates use dd-mm-yyyy."
       editing={editing}
       busy={busy}
       error={error}
@@ -1221,12 +1191,11 @@ function ReturnedMaterialTable({ orderId, orderMaterials, rows, totalQty, totalA
       onEdit={startEdit}
       onCancel={() => { setEditing(false); setError('') }}
       onSave={save}
-      readOnlyCols={[9, 10]}
+      readOnlyCols={[8]}
       footer={rows.length > 0 && !editing ? (
         <div className="card-body" style={{ paddingTop: 10, paddingBottom: 12 }}>
           <div className="flex-between small">
             <span className="muted">Total returned quantity {totalQty}</span>
-            <strong>Total returned value {inr(totalAmount)}</strong>
           </div>
         </div>
       ) : null}
@@ -1239,8 +1208,8 @@ function ReturnedMaterialTable({ orderId, orderMaterials, rows, totalQty, totalA
           <table className="data">
             <thead><tr>
               <th>Sl No</th><th>SRN / Ref</th><th>Return Date</th><th>Material Code</th><th>Description</th>
-              <th>Unit</th><th className="num">Rate</th><th className="num">Returned Quantity</th>
-              <th className="num">Total Quantity</th><th className="num">Amount</th>
+              <th>Unit</th><th className="num">Returned Quantity</th>
+              <th className="num">Total Quantity</th>
               <th>Recorded By</th><th>Return Note</th><th></th>
             </tr></thead>
             <tbody>
@@ -1257,10 +1226,8 @@ function ReturnedMaterialTable({ orderId, orderMaterials, rows, totalQty, totalA
                     ) : null}
                   </td>
                   <td>{m.unit || '—'}</td>
-                  <td className="num">{rate(m.unit_rate)}</td>
                   <td className="num">{qty(m.quantity)}</td>
                   <td className="num">{qty(m.total_quantity)}</td>
-                  <td className="num"><strong>{money(m.total_amount)}</strong></td>
                   <td>{m.recorded_by || '—'}</td>
                   <td style={{ maxWidth: 240, whiteSpace: 'normal' }}>{m.remarks || '—'}</td>
                   <td>
@@ -1282,6 +1249,8 @@ function ReturnedMaterialTable({ orderId, orderMaterials, rows, totalQty, totalA
 
 function OrderMaterialsView({ order, orderId, rows, onSaved }) {
   const toast = useToast()
+  const { user } = useAuth()
+  const isAdmin = (user?.role || '').toLowerCase() === 'admin'
   const service = rows.filter((r) => (r.kind || 'material_service') !== 'material_description')
   const desc = rows.filter((r) => r.kind === 'material_description')
   const fallback = !desc.length && !rows.some((r) => r.kind === 'material_description')
@@ -1315,6 +1284,16 @@ function OrderMaterialsView({ order, orderId, rows, onSaved }) {
     if (badRate) { setError('Rate must be a valid non-negative number'); return }
     const badApproved = payload.find((r) => r.approved_quantity != null && (Number.isNaN(r.approved_quantity) || r.approved_quantity < 0))
     if (badApproved) { setError('Approved quantity must be a valid non-negative number'); return }
+    const badConsumption = payload.find((r) => r.consumption != null && (Number.isNaN(r.consumption) || r.consumption < 0))
+    if (badConsumption) { setError('Consumption must be a valid non-negative number'); return }
+    const badNet = payload.find((r) => {
+      if (r.consumption == null) return false
+      let approved = r.approved_quantity
+      if (approved == null && kind !== 'material_description') approved = r.quantity
+      if (approved == null) return r.consumption > 0
+      return r.consumption - approved > 0.0001
+    })
+    if (badNet) { setError('Consumption cannot exceed the approved quantity'); return }
     if (kind === 'material_description' && parseSundryPercent(sundryPercent) == null) {
       setError('Sundry charges cannot be negative'); return
     }
@@ -1337,7 +1316,7 @@ function OrderMaterialsView({ order, orderId, rows, onSaved }) {
         count={`${serviceRows.length} row${serviceRows.length === 1 ? '' : 's'}`}
         emptyTitle="No material / service rows"
         emptyMessage="Rows pasted or uploaded in Create Work Order appear here."
-        hint="Edit this table like Excel. Amount is Qnty x Rate. Save keeps existing line IDs."
+        hint="Edit this table like Excel. Amount is Qnty x Rate. Consumption is admin-only and cannot exceed the approved quantity. Net Quantity is calculated automatically. Save keeps existing line IDs."
         editing={svcEdit}
         busy={svcBusy}
         error={svcError}
@@ -1350,7 +1329,7 @@ function OrderMaterialsView({ order, orderId, rows, onSaved }) {
         }}
         onCancel={() => { setSvcEdit(false); setSvcError('') }}
         onSave={() => saveKind('material_service', svcGrid, setSvcBusy, setSvcError, setSvcEdit)}
-        readOnlyCols={[5]}
+        readOnlyCols={isAdmin ? [5, 7] : [5, 6, 7]}
       >
         {serviceRows.length === 0 ? (
           <Empty icon={Package} title="No material / service rows"
@@ -1362,20 +1341,23 @@ function OrderMaterialsView({ order, orderId, rows, onSaved }) {
                 <th>HSN/SAC</th><th>Description</th>
                 <th>UoM</th><th className="num">Rate</th><th className="num">Qnty</th>
                 <th className="num">Amount</th>
+                <th className="num">Consumption</th><th className="num">Net Quantity</th>
               </tr></thead>
               <tbody>
                 {serviceRows.map((m, i) => (
                   <tr key={m.id || `svc-${i}`}>
-                    <td className="mono">{m.material_code || '—'}</td>
+                    <td className="mono">{m.hsn_sac || (!m.material_code ? '—' : m.material_code)}</td>
                     <td style={{ maxWidth: 320, whiteSpace: 'normal' }}>{m.description || '—'}</td>
                     <td>{m.unit || '—'}</td>
                     <td className="num">{money(materialRate(m))}</td>
                     <td className="num">{qty(m.quantity)}</td>
                     <td className="num"><strong>{money(rowAmount(m))}</strong></td>
+                    <td className="num">{qty(m.consumption)}</td>
+                    <td className="num">{qty(m.net_quantity)}</td>
                   </tr>
                 ))}
               </tbody>
-              <AmountTotalFooter rows={serviceRows} colSpan={5} />
+              <AmountTotalFooter rows={serviceRows} colSpan={5} extraCols={2} />
             </table>
           </div>
         )}
@@ -1385,7 +1367,7 @@ function OrderMaterialsView({ order, orderId, rows, onSaved }) {
         count={`${descRows.length} row${descRows.length === 1 ? '' : 's'}`}
         emptyTitle="No description rows"
         emptyMessage="Rows pasted or uploaded in Create Work Order appear here."
-        hint="Edit this table like Excel. Amount is Quantity x Rate. Remaining is Approved Quantity minus Received. Paste an Approved Quantity column onto matching rows. Req No, Project Id, Order No, Network No, PO No and Reservation No are editable per row. Received, Remaining, Returned and Status stay calculated."
+        hint="Edit this table like Excel. Amount is Quantity x Rate. Consumption is admin-only and cannot exceed the approved quantity. Net Quantity is Approved Quantity minus Consumption and is calculated automatically. Remaining is Approved Quantity minus Received. Paste an Approved Quantity column onto matching rows. Req No, Project Id, Order No, Network No, PO No and Reservation No are editable per row. Received, Remaining, Returned and Status stay calculated."
         editing={descEdit}
         busy={descBusy}
         error={descError}
@@ -1398,7 +1380,7 @@ function OrderMaterialsView({ order, orderId, rows, onSaved }) {
         }}
         onCancel={() => { setDescEdit(false); setDescError('') }}
         onSave={() => saveKind('material_description', descGrid, setDescBusy, setDescError, setDescEdit)}
-        readOnlyCols={[5, 13, 14, 15, 16, 17]}
+        readOnlyCols={isAdmin ? [5, 14, 15, 16, 17, 18, 19] : [5, 13, 14, 15, 16, 17, 18, 19]}
         showSundry
         sundryPercent={sundryPercent}
         onSundryPercentChange={setSundryPercent}
@@ -1423,6 +1405,8 @@ function OrderMaterialsView({ order, orderId, rows, onSaved }) {
                    <th>Req No</th><th>Project Id</th><th>Order No</th>
                    <th>Network No</th><th>PO No</th><th>Reservation No</th>
                    <th className="num">Approved Quantity</th>
+                   <th className="num">Consumption</th>
+                   <th className="num">Net Quantity</th>
                    <th className="num">Received</th><th className="num">Remaining</th>
                   <th className="num">Returned</th><th className="num">Net</th><th>Status</th>
                 </tr></thead>
@@ -1442,6 +1426,8 @@ function OrderMaterialsView({ order, orderId, rows, onSaved }) {
                        <td className="mono">{m.po_number || '—'}</td>
                        <td className="mono">{m.reservation_number || '—'}</td>
                        <td className="num">{qty(m.approved_quantity)}</td>
+                       <td className="num">{qty(m.consumption)}</td>
+                       <td className="num">{qty(m.net_quantity)}</td>
                        <td className="num">{qty(m.received_quantity)}</td>
                       <td className="num">{qty(m.remaining_quantity)}</td>
                       <td className="num">{qty(m.returned_quantity)}</td>
