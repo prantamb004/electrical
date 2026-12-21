@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import {
   api, downloadAttachment, openAttachmentPreview, openOrderPdf, downloadOrderPdf,
-  downloadWorkOrderReport,
+  downloadWorkOrderReport, openReturnSlipPdf,
 } from '../api'
 import { useToast } from '../components/Toast'
 import { Card, Badge, Loading, Empty, Progress, Tabs, Spinner, Field } from '../components/ui'
@@ -19,6 +19,24 @@ import { useSettings } from '../settings'
 import { inr, inr2, fmtDate, todayISO, statusTone, isOverdue, fileSize, siteLabel } from '../utils'
 import { previewExtractJob, emptySheet, SheetGrid, rowsFromGrid, gridFromMappedRows, numericRowsFromGrid, SundryChargesFooter, parseSundryPercent, applyAmountCalcs } from './OrderExtract'
 import { useAuth } from '../auth'
+
+const RETURN_CATEGORY_OPTIONS = ['Scrap', 'Damaged Material', 'Recovered Material', 'Unused Material', 'Other']
+const RETURN_CONDITION_OPTIONS = ['Good', 'Usable', 'Damaged', 'Scrap', 'Not Specified']
+const roundQty = (value) => {
+  const n = Number(value)
+  return Number.isNaN(n) ? 0 : Math.round(n * 10000) / 10000
+}
+const newScrapRow = (date, overrides = {}) => ({
+  return_category: 'Scrap',
+  material_code: '',
+  description: '',
+  quantity: '',
+  unit: '',
+  material_condition: 'Not Specified',
+  return_date: date || '',
+  remarks: '',
+  ...overrides,
+})
 
 export default function OrderDetail() {
   const { id } = useParams()
@@ -38,7 +56,6 @@ export default function OrderDetail() {
   const [tab, setTab] = useState('assignments')
   const [pdfBusy, setPdfBusy] = useState(false)
   const [returnOpen, setReturnOpen] = useState(false)
-  const [returnGrid, setReturnGrid] = useState(emptySheet('return_create'))
   const [returnDate, setReturnDate] = useState(todayISO())
   const [returnNumber, setReturnNumber] = useState('')
   const [returnBusy, setReturnBusy] = useState(false)
@@ -67,6 +84,16 @@ export default function OrderDetail() {
       .then(([d, ord, l, m, c]) => { setDivisions(d); setOrders(ord); setLabourers(l); setMeta(m); setClients(c) })
       .catch(() => {})
   }, [load])
+
+  const openReturnPanel = (row = null) => {
+    setReturnError('')
+    setEditingReturn(row)
+    setReturnDate(row?.return_date || todayISO())
+    setReturnNumber(row?.return_number || o.next_return_number || '')
+    setReturnOpen(true)
+    setReceiptOpen(false)
+    setEditingReceipt(null)
+  }
 
   if (loading) return <Loading label="Loading order..." />
   if (error || !o) return <div className="alert alert-danger">{error || 'Order not found'}</div>
@@ -145,16 +172,13 @@ export default function OrderDetail() {
             <ClipboardList size={15} /> Record Receipt
           </button>
           <button className={`btn ${returnOpen && !editingReturn ? 'btn-primary' : 'btn-ghost'}`} onClick={() => {
-            setReturnError('')
-            setEditingReturn(null)
-            setReturnGrid(emptySheet('return_create'))
-            setReturnDate(todayISO())
-            setReturnNumber(o.next_return_number || '')
-            setReturnOpen((v) => !v)
-            setReceiptOpen(false)
-            setEditingReceipt(null)
+            if (returnOpen && !editingReturn) {
+              setReturnOpen(false)
+              return
+            }
+            openReturnPanel()
           }}>
-            <Undo2 size={15} /> Return Material
+            <Plus size={15} /> Return Material
           </button>
           <button className="btn btn-ghost" disabled={exportBusy} onClick={async () => {
             if (exportBusy) return
@@ -251,50 +275,44 @@ export default function OrderDetail() {
       {returnOpen && (
         <ReturnMaterialPanel
           order={o}
-          editing={!!editingReturn}
-          grid={returnGrid}
+          editing={editingReturn}
           returnDate={returnDate}
           returnNumber={returnNumber}
           busy={returnBusy}
           error={returnError}
           onDate={setReturnDate}
           onNumber={setReturnNumber}
-          onGrid={setReturnGrid}
           onCancel={() => {
             setReturnOpen(false)
             setEditingReturn(null)
             setReturnError('')
-            setReturnGrid(emptySheet('return_create'))
           }}
-          onSave={async () => {
+          onSave={async (payload) => {
             if (returnLock.current || returnBusy) return
-            if (!returnDate) { setReturnError('Return date is required'); return }
-            const rows = numericRowsFromGrid(applyReturnCalcs(returnGrid, o.order_materials || []), 'material_description')
-              .map((r) => ({ ...r, description: r.material_description || r.description }))
-              .filter((r) => r.quantity != null && !Number.isNaN(r.quantity) && r.quantity > 0)
-            if (!rows.length) { setReturnError('Enter or paste at least one return row with quantity'); return }
             returnLock.current = true
             setReturnBusy(true); setReturnError('')
             try {
-              const saved = editingReturn
-                ? await api.put(`/orders/${o.id}/returns/${editingReturn.id}`, {
-                    ...rows[0],
-                    return_date: returnDate || rows[0].return_date || editingReturn.return_date || todayISO(),
-                    return_number: returnNumber || editingReturn.return_number,
-                  })
-                : await api.post(`/orders/${o.id}/returns`, {
-                    return_date: returnDate || todayISO(),
-                    return_number: returnNumber,
-                    rows,
-                  })
-              const count = editingReturn ? 1 : saved.count
-              const savedNumber = editingReturn
-                ? (saved.return_number || returnNumber)
-                : ((saved.rows && saved.rows[0] && saved.rows[0].return_number) || returnNumber)
-              toast.success(editingReturn ? `${savedNumber || 'Return'} updated` : `${savedNumber || 'Return'} · ${count} row${count === 1 ? '' : 's'} saved`)
-              setReturnGrid(emptySheet('return_create'))
-              setEditingReturn(null)
+              if (editingReturn) {
+                const row = payload.rows[0]
+                const saved = await api.put(`/orders/${o.id}/returns/${editingReturn.id}`, {
+                  ...row,
+                  return_date: payload.return_date || row.return_date || editingReturn.return_date || todayISO(),
+                  return_number: payload.return_number || editingReturn.return_number,
+                })
+                toast.success(`${saved.return_number || editingReturn.return_number || 'Return'} updated`)
+              } else {
+                const saved = await api.post(`/orders/${o.id}/returns`, {
+                  return_date: payload.return_date || todayISO(),
+                  return_number: payload.return_number,
+                  rows: payload.rows,
+                })
+                const count = saved.count || payload.rows.length
+                const savedNumber = saved.rows?.[0]?.return_number || payload.return_number
+                toast.success(`${savedNumber || 'Return'} · ${count} row${count === 1 ? '' : 's'} saved`)
+              }
               setReturnOpen(false)
+              setEditingReturn(null)
+              setReturnError('')
               load()
             } catch (e) { setReturnError(e.message) } finally {
               returnLock.current = false
@@ -484,7 +502,7 @@ export default function OrderDetail() {
         </div>
       </div>
 
-      <OrderMaterialsView order={o} orderId={o.id} rows={o.order_materials || []} onSaved={load} />
+      <OrderMaterialsView order={o} orderId={o.id} rows={o.order_materials || []} onSaved={load} onReturn={() => openReturnPanel()} />
       <MaterialReceiptHistory
         orderId={o.id}
         receipts={o.material_receipts || []}
@@ -501,10 +519,9 @@ export default function OrderDetail() {
       />
       <ReturnedMaterialTable
         orderId={o.id}
-        orderMaterials={o.order_materials || []}
         rows={o.material_returns || []}
         totalQty={o.material_return_qty || 0}
-        onSaved={load}
+        onEdit={(row) => openReturnPanel(row)}
         onDelete={async (row) => {
           try {
             await api.del(`/orders/${o.id}/returns/${row.id}`)
@@ -672,8 +689,8 @@ function RecordReceiptPanel({
       <div className="card-body" style={{ paddingBottom: 12 }}>
         <p className="muted small" style={{ marginBottom: 10 }}>
           {editingReceipt
-            ? 'Update Receive Now against Description of Material. Remaining excludes this receipt so you can change quantities without exceeding the order.'
-            : 'Enter Receive Now against Description of Material. Remaining = Approved Quantity minus previously received. Save only if at least one quantity is greater than 0.'}
+            ? 'Update Issue Qty against Description of Material. Remaining excludes this issue so you can change quantities without exceeding the order.'
+            : 'Enter Issue Qty against Description of Material. Remaining = Approved Quantity minus previously issued. Save only if at least one quantity is greater than 0.'}
         </p>
         {error && <div className="alert alert-danger mb-16">{error}</div>}
         <div className="form-grid" style={{ marginBottom: 12 }}>
@@ -697,7 +714,7 @@ function RecordReceiptPanel({
                  <th>Sl No</th><th>Material Code</th><th>Description</th><th>Unit</th>
                  <th className="num">Rate</th><th className="num">Ordered</th>
                  <th className="num">Approved Qty</th>
-                 <th className="num">Received</th><th className="num">Remaining</th>
+                 <th className="num">Issue Qty</th><th className="num">Remaining</th>
                  <th className="num">Receive Now</th><th className="num">Remaining After</th>
                  <th>Status</th>
                </tr></thead>
@@ -770,7 +787,7 @@ function MaterialReceiptHistory({ orderId, receipts, totalQty, totalAmount, onSa
       remarks: r.note_remarks || r.remarks,
     }))
     const badQty = rows.find((r) => r.quantity == null || Number.isNaN(r.quantity) || r.quantity <= 0)
-    if (badQty) { setError('Received quantity must be a number greater than 0'); return }
+    if (badQty) { setError('Issue quantity must be a number greater than 0'); return }
     const badRate = rows.find((r) => r.unit_rate == null || Number.isNaN(r.unit_rate) || r.unit_rate < 0)
     if (badRate) { setError('Rate must be a valid non-negative number'); return }
     const badDate = rows.find((r) => r.receipt_date && !/^\d{4}-\d{2}-\d{2}$/.test(r.receipt_date))
@@ -789,7 +806,7 @@ function MaterialReceiptHistory({ orderId, receipts, totalQty, totalAmount, onSa
       count={`${receipts.length} note${receipts.length === 1 ? '' : 's'}`}
       emptyTitle="No material receipts"
       emptyMessage="Click Record Receipt to save a Store Issue Note against Description of Material."
-      hint="Edit this table like Excel. Amount is Received Qty x Rate. Recorded By is kept. Dates use dd-mm-yyyy."
+      hint="Edit this table like Excel. Amount is Issue Qty x Rate. Recorded By is kept. Dates use dd-mm-yyyy."
       editing={editing}
       busy={busy}
       error={error}
@@ -802,8 +819,8 @@ function MaterialReceiptHistory({ orderId, receipts, totalQty, totalAmount, onSa
       footer={receipts.length > 0 && !editing ? (
         <div className="card-body" style={{ paddingTop: 10, paddingBottom: 12 }}>
           <div className="flex-between small">
-            <span className="muted">Total received quantity {totalQty}</span>
-            <strong>Total received value {inr(totalAmount)}</strong>
+            <span className="muted">Total issue quantity {totalQty}</span>
+            <strong>Total issue value {inr(totalAmount)}</strong>
           </div>
         </div>
       ) : null}
@@ -816,7 +833,7 @@ function MaterialReceiptHistory({ orderId, receipts, totalQty, totalAmount, onSa
           <table className="data">
             <thead><tr>
               <th>SIN / Ref</th><th>Date</th><th>Material Code</th><th>Description</th>
-              <th>Unit</th><th className="num">Rate</th><th className="num">Received Qty</th>
+              <th>Unit</th><th className="num">Rate</th><th className="num">Issue Qty</th>
               <th className="num">Amount</th><th>Recorded By</th><th>Remarks</th><th></th>
             </tr></thead>
             <tbody>
@@ -985,7 +1002,7 @@ function receiptLineRows(receipts) {
 function EditableSheetCard({
   title, count, emptyIcon: Icon, emptyTitle, emptyMessage, hint,
   editing, busy, error, grid, onGrid, onEdit, onCancel, onSave,
-  readOnlyCols, cellErrors, children, footer, hideAdd,
+  readOnlyCols, cellErrors, children, footer, hideAdd, headerAction,
   showSundry = false, sundryPercent = 0, onSundryPercentChange, sundryReadOnly = false, sundryError,
 }) {
   return (
@@ -994,6 +1011,7 @@ function EditableSheetCard({
         <h3>{title}</h3>
         <div className="page-actions">
           <Badge tone="neutral">{count}</Badge>
+          {headerAction}
           {editing ? (
             <>
               <button type="button" className="btn btn-ghost btn-sm no-print" onClick={onCancel} disabled={busy}>Cancel</button>
@@ -1033,77 +1051,161 @@ function EditableSheetCard({
   )
 }
 
-function normalizeReturnDesc(value) {
-  return String(value || '').replace(/\s+/g, ' ').trim().toLowerCase()
-}
-
-function matchReturnSource(code, desc, orderMaterials = []) {
-  const mats = (orderMaterials || []).filter((r) => (r.kind || '') === 'material_description')
-  const key = String(code || '').replace(/\s+/g, '').toUpperCase()
-  if (key) {
-    const hits = mats.filter((r) => String(r.material_code || '').replace(/\s+/g, '').toUpperCase() === key)
-    if (hits.length) return hits[0]
-  }
-  const needle = normalizeReturnDesc(desc)
-  if (!needle) return null
-  const named = mats.filter((r) => normalizeReturnDesc(r.material_description || r.description) === needle)
-  return named[0] || null
-}
-
-function applyReturnCalcs(grid, orderMaterials = []) {
-  const mapping = grid?.mapping || {}
-  const idx = (field) => {
-    const key = Object.keys(mapping).find((k) => mapping[k] === field)
-    return key == null ? -1 : Number(key)
-  }
-  const qtyIdx = idx('quantity')
-  const codeIdx = idx('material_code')
-  const descIdx = idx('material_description') >= 0 ? idx('material_description') : idx('description')
-  const unitIdx = idx('unit')
-  const totIdx = idx('total_quantity')
-  const headers = grid?.headers || []
-  const metas = [...(grid.rowMeta || [])]
-  const rows = (grid.rows || []).map((row, rowIdx) => {
-    const next = headers.map((_, i) => (row && row[i] != null ? row[i] : ''))
-    const code = codeIdx >= 0 ? next[codeIdx] : ''
-    const desc = descIdx >= 0 ? next[descIdx] : ''
-    const src = matchReturnSource(code, desc, orderMaterials)
-    const meta = { ...(metas[rowIdx] || {}) }
-    if (src) {
-      meta.order_material_id = src.id
-      if (unitIdx >= 0 && !String(next[unitIdx] || '').trim() && src.unit) next[unitIdx] = src.unit
-      if (descIdx >= 0 && !String(next[descIdx] || '').trim()) next[descIdx] = src.material_description || src.description || ''
-      if (totIdx >= 0 && !String(next[totIdx] || '').trim() && src.total_quantity != null) next[totIdx] = String(src.total_quantity)
-      const eligible = Math.round(Math.max(0, (Number(src.received_quantity) || 0) - (Number(src.returned_quantity) || 0)) * 10000) / 10000
-      const qtyNow = qtyIdx >= 0 ? parseSheetNum(next[qtyIdx]) : null
-      if (qtyIdx >= 0 && qtyNow != null && qtyNow > eligible) next[qtyIdx] = eligible > 0 ? String(eligible) : ''
-    } else if (meta.order_material_id) {
-      delete meta.order_material_id
-    }
-    metas[rowIdx] = meta
-    return next
-  })
-  while (metas.length < rows.length) metas.push({})
-  return { ...grid, rows, rowMeta: metas.slice(0, rows.length) }
-}
-
 function ReturnMaterialPanel({
-  order, editing, grid, returnDate, returnNumber, busy, error, onDate, onNumber, onGrid, onCancel, onSave,
+  order, editing, returnDate, returnNumber, busy, error, onDate, onNumber, onCancel, onSave,
 }) {
-  const preview = applyReturnCalcs(grid, order.order_materials || [])
-  const lines = rowsFromGrid(preview, 'material_description')
-  const qtyTotal = lines.reduce((s, r) => s + (parseSheetNum(r.quantity) || 0), 0)
+  const editingId = editing?.id ?? null
+  const editingType = editing?.return_type || null
+  const editingMaterialId = editing?.order_material_id ?? null
+  const isScrapEditing = !!editing && (editingType === 'scrap' || editingMaterialId == null)
+  const [mode, setMode] = useState(editing ? (isScrapEditing ? 'scrap' : 'original') : 'original')
+  const [originalQty, setOriginalQty] = useState(() => {
+    const init = {}
+    if (editing && editingMaterialId != null) init[editingMaterialId] = String(editing.quantity ?? '')
+    return init
+  })
+  const [originalRemarks, setOriginalRemarks] = useState(() => (editing && editingMaterialId != null ? (editing.remarks || '') : ''))
+  const [scrapRows, setScrapRows] = useState(() => (
+    isScrapEditing
+      ? [newScrapRow(editing.return_date || returnDate, {
+          return_category: editing.return_category || 'Scrap',
+          material_code: editing.material_code || '',
+          description: editing.description || '',
+          quantity: editing.quantity == null ? '' : String(editing.quantity),
+          unit: editing.unit || '',
+          material_condition: editing.material_condition || 'Not Specified',
+          return_date: editing.return_date || returnDate || '',
+          remarks: editing.remarks || '',
+        })]
+      : [newScrapRow(returnDate)]
+  ))
+  const [localError, setLocalError] = useState('')
+
+  useEffect(() => {
+    if (!editing) {
+      setMode('original')
+      setOriginalQty({})
+      setOriginalRemarks('')
+      setScrapRows([newScrapRow(returnDate)])
+      setLocalError('')
+      return
+    }
+    const scrap = editingType === 'scrap' || editingMaterialId == null
+    setMode(scrap ? 'scrap' : 'original')
+    setOriginalQty(editingMaterialId != null ? { [editingMaterialId]: String(editing.quantity ?? '') } : {})
+    setOriginalRemarks(editingMaterialId != null ? (editing.remarks || '') : '')
+    setScrapRows(scrap ? [newScrapRow(editing.return_date || returnDate, {
+      return_category: editing.return_category || 'Scrap',
+      material_code: editing.material_code || '',
+      description: editing.description || '',
+      quantity: editing.quantity == null ? '' : String(editing.quantity),
+      unit: editing.unit || '',
+      material_condition: editing.material_condition || 'Not Specified',
+      return_date: editing.return_date || returnDate || '',
+      remarks: editing.remarks || '',
+    })] : [newScrapRow(returnDate)])
+    setLocalError('')
+  }, [editingId, editingType, editingMaterialId, returnDate])
+
+  const descMaterials = (order.order_materials || []).filter((r) => (r.kind || '') === 'material_description')
+  const visibleMaterials = editing && !isScrapEditing
+    ? descMaterials.filter((r) => r.id === editingMaterialId)
+    : descMaterials
+  const categories = order.material_return_categories?.length ? order.material_return_categories : RETURN_CATEGORY_OPTIONS
+  const conditions = order.material_return_conditions?.length ? order.material_return_conditions : RETURN_CONDITION_OPTIONS
+
+  const availableFor = (m) => {
+    const received = Number(m.received_quantity) || 0
+    let returned = Number(m.returned_quantity) || 0
+    if (editing && editingMaterialId === m.id) {
+      returned = Math.max(0, returned - (Number(editing.quantity) || 0))
+    }
+    return roundQty(Math.max(0, received - returned))
+  }
+
+  const updateScrap = (idx, patch) => {
+    setScrapRows((rows) => rows.map((row, i) => (i === idx ? { ...row, ...patch } : row)))
+  }
+  const addScrap = () => setScrapRows((rows) => [...rows, newScrapRow(returnDate)])
+  const removeScrap = (idx) => setScrapRows((rows) => (rows.length > 1 ? rows.filter((_, i) => i !== idx) : rows))
+
+  const submit = () => {
+    if (!returnDate) { setLocalError('Return date is required'); return }
+    if (mode === 'original') {
+      const rows = []
+      for (const m of visibleMaterials) {
+        const raw = originalQty[m.id]
+        if (raw == null || String(raw).trim() === '') continue
+        const qty = Number(String(raw).replace(/,/g, ''))
+        if (Number.isNaN(qty) || qty <= 0) {
+          setLocalError(`Enter a valid return quantity greater than 0 for ${m.material_code || m.material_description || 'material'}`)
+          return
+        }
+        const available = availableFor(m)
+        if (qty - available > 0.0001) {
+          setLocalError(`Return quantity for ${m.material_code || m.material_description || 'material'} cannot exceed available return quantity ${available}`)
+          return
+        }
+        rows.push({
+          ...(editing && editing.id ? { id: editing.id } : {}),
+          return_type: 'original',
+          order_material_id: m.id,
+          material_code: m.material_code || '',
+          description: m.material_description || m.description || '',
+          unit: m.unit || '',
+          quantity: qty,
+          total_quantity: m.total_quantity,
+          remarks: originalRemarks || '',
+        })
+      }
+      if (!rows.length) { setLocalError('Enter a return quantity for at least one Description of Material row'); return }
+      setLocalError('')
+      onSave({ return_date: returnDate, return_number: returnNumber, rows })
+      return
+    }
+    const rows = []
+    for (let i = 0; i < scrapRows.length; i += 1) {
+      const r = scrapRows[i]
+      const desc = String(r.description || '').trim()
+      const code = String(r.material_code || '').trim()
+      const rawQty = String(r.quantity ?? '').trim()
+      if (!desc && !code && !rawQty) continue
+      if (!desc) { setLocalError(`Row ${i + 1}: description is required for other / scrap material`); return }
+      const qty = Number(rawQty.replace(/,/g, ''))
+      if (Number.isNaN(qty) || qty <= 0) { setLocalError(`Row ${i + 1}: quantity must be greater than 0`); return }
+      rows.push({
+        ...(editing && editing.id ? { id: editing.id } : {}),
+        return_type: 'scrap',
+        return_category: String(r.return_category || 'Scrap').trim() || 'Scrap',
+        material_code: code,
+        description: desc,
+        quantity: qty,
+        unit: String(r.unit || '').trim(),
+        material_condition: String(r.material_condition || 'Not Specified').trim() || 'Not Specified',
+        return_date: r.return_date || returnDate,
+        remarks: String(r.remarks || '').trim(),
+      })
+    }
+    if (!rows.length) { setLocalError('Add at least one other / scrap material row'); return }
+    setLocalError('')
+    onSave({ return_date: returnDate, return_number: returnNumber, rows })
+  }
+
+  const shownError = localError || error
+
   return (
     <Card className="no-print" style={{ marginBottom: 16 }}>
       <div className="card-head">
-        <h3>{editing ? 'Edit Return' : 'Return Material'}</h3>
-        <Badge tone="neutral">{lines.length} row{lines.length === 1 ? '' : 's'}</Badge>
+        <h3>{editing ? 'Edit Material Return' : 'Return Material'}</h3>
+        <Badge tone={mode === 'scrap' ? 'warn' : 'info'}>
+          {mode === 'scrap' ? 'Other / Scrap Material' : 'Original Order Material'}
+        </Badge>
       </div>
       <div className="card-body" style={{ paddingBottom: 12 }}>
         <p className="muted small" style={{ marginBottom: 10 }}>
-          Paste rows from Excel into the grid, or click Add Other Material for items not on the original order. Quantity for original-order materials cannot exceed received minus already returned.
+          Return original order material against issue quantity minus previously returned quantity, or record other / scrap material without linking it to the original Description of Material.
         </p>
-        {error && <div className="alert alert-danger mb-16">{error}</div>}
+        {shownError && <div className="alert alert-danger mb-16">{shownError}</div>}
         <div className="form-grid" style={{ marginBottom: 12 }}>
           <Field label="Return date" required>
             <input type="date" className="input" value={returnDate} onChange={(e) => onDate(e.target.value)} />
@@ -1112,28 +1214,143 @@ function ReturnMaterialPanel({
             <input className="input" value={returnNumber} onChange={(e) => onNumber(e.target.value)} placeholder="SRN-0001" />
           </Field>
         </div>
-        <SheetGrid
-          grid={preview}
-          onChange={(next) => onGrid(applyReturnCalcs(next, order.order_materials || []))}
-          emptyTitle="Return Material"
-          emptyMessage="Paste Description of Material rows from Excel, or add other material, then click Save Return."
-        />
-        <div className="flex-between" style={{ marginTop: 12, gap: 12, flexWrap: 'wrap' }}>
-          <div className="small muted">Returned qty {qtyTotal}</div>
-          <div className="page-actions">
-            <button type="button" className="btn btn-ghost" onClick={() => {
-              const headers = preview.headers || []
-              const pad = (row) => headers.map((_, i) => (row && row[i] != null ? row[i] : ''))
-              onGrid(applyReturnCalcs({
-                ...preview,
-                rows: [...(preview.rows || []).map(pad), headers.map(() => '')],
-                rowMeta: [...(preview.rowMeta || []), {}],
-              }, order.order_materials || []))
-            }} disabled={busy}>
-              <Plus size={14} /> Add Other Material
+
+        {!editing && (
+          <div className="page-actions" style={{ marginBottom: 12 }}>
+            <button type="button" className={`btn ${mode === 'original' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => { setMode('original'); setLocalError('') }} disabled={busy}>
+              Original Order Material
             </button>
+            <button type="button" className={`btn ${mode === 'scrap' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => { setMode('scrap'); setLocalError('') }} disabled={busy}>
+              Other / Scrap Material
+            </button>
+          </div>
+        )}
+
+        {mode === 'original' ? (
+          <>
+            <p className="muted small" style={{ marginBottom: 8 }}>
+              Available Return Quantity = Total Issue Qty − Previously Returned Quantity. Original approved quantities are never changed.
+            </p>
+            {visibleMaterials.length === 0 ? (
+              <Empty icon={Package} title="No Description of Material rows"
+                message="Save Description of Material rows on this work order before returning original material." />
+            ) : (
+              <div className="table-wrap extract-table">
+                <table className="data">
+                  <thead><tr>
+                    <th>Sl No</th><th>Material Code</th><th>Description</th><th>Unit</th>
+                    <th className="num">Approved Qty</th><th className="num">Issue Qty</th>
+                    <th className="num">Already Returned</th><th className="num">Available Return Qty</th>
+                    <th className="num">Return Qty</th>
+                  </tr></thead>
+                  <tbody>
+                    {visibleMaterials.map((m, i) => {
+                      const available = availableFor(m)
+                      return (
+                        <tr key={m.id || `ret-mat-${i}`}>
+                          <td>{m.serial_no || i + 1}</td>
+                          <td className="mono">{m.material_code || '—'}</td>
+                          <td style={{ maxWidth: 280, whiteSpace: 'normal' }}>{m.material_description || m.description || '—'}</td>
+                          <td>{m.unit || '—'}</td>
+                          <td className="num">{m.approved_quantity == null || m.approved_quantity === '' ? '—' : m.approved_quantity}</td>
+                          <td className="num">{roundQty(m.received_quantity)}</td>
+                          <td className="num">{roundQty(m.returned_quantity)}</td>
+                          <td className="num">{available}</td>
+                          <td className="num">
+                            <input
+                              className="input"
+                              style={{ width: 90, textAlign: 'right' }}
+                              value={originalQty[m.id] ?? ''}
+                              onChange={(e) => setOriginalQty((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                              inputMode="decimal"
+                              placeholder="0"
+                            />
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div className="form-grid" style={{ marginTop: 12 }}>
+              <Field label="Remarks" className="span-2">
+                <input className="input" value={originalRemarks} onChange={(e) => setOriginalRemarks(e.target.value)} placeholder="Optional return note" />
+              </Field>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="muted small" style={{ marginBottom: 8 }}>
+              Other / scrap materials are recorded as independent returns linked to this work order. They are not added to Description of Material and do not require an approved quantity.
+            </p>
+            <div className="table-wrap extract-table">
+              <table className="data">
+                <thead><tr>
+                  <th>Material Category</th><th>Material Code</th><th>Description</th>
+                  <th className="num">Quantity</th><th>Unit</th><th>Material Condition</th>
+                  <th>Return Date</th><th>Remarks</th><th></th>
+                </tr></thead>
+                <tbody>
+                  {scrapRows.map((r, i) => (
+                    <tr key={`scrap-${i}`}>
+                      <td>
+                        <select className="input" value={r.return_category} onChange={(e) => updateScrap(i, { return_category: e.target.value })} disabled={busy}>
+                          {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+                        </select>
+                      </td>
+                      <td>
+                        <input className="input" value={r.material_code} onChange={(e) => updateScrap(i, { material_code: e.target.value })} placeholder="Optional" disabled={busy} />
+                      </td>
+                      <td style={{ minWidth: 180 }}>
+                        <input className="input" value={r.description} onChange={(e) => updateScrap(i, { description: e.target.value })} placeholder="Material description" disabled={busy} />
+                      </td>
+                      <td className="num">
+                        <input className="input" style={{ width: 80, textAlign: 'right' }} value={r.quantity} onChange={(e) => updateScrap(i, { quantity: e.target.value })} inputMode="decimal" placeholder="0" disabled={busy} />
+                      </td>
+                      <td>
+                        <input className="input" style={{ width: 70 }} value={r.unit} onChange={(e) => updateScrap(i, { unit: e.target.value })} placeholder="Unit" disabled={busy} />
+                      </td>
+                      <td>
+                        <select className="input" value={r.material_condition} onChange={(e) => updateScrap(i, { material_condition: e.target.value })} disabled={busy}>
+                          {conditions.map((c) => <option key={c} value={c}>{c}</option>)}
+                        </select>
+                      </td>
+                      <td>
+                        <input type="date" className="input" value={r.return_date || returnDate} onChange={(e) => updateScrap(i, { return_date: e.target.value })} disabled={busy} />
+                      </td>
+                      <td>
+                        <input className="input" value={r.remarks} onChange={(e) => updateScrap(i, { remarks: e.target.value })} placeholder="Optional" disabled={busy} />
+                      </td>
+                      <td>
+                        {!editing && (
+                          <button type="button" className="icon-btn" title="Remove row" onClick={() => removeScrap(i)} disabled={busy || scrapRows.length <= 1}>
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {!editing && (
+              <div style={{ marginTop: 10 }}>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={addScrap} disabled={busy}>
+                  <Plus size={14} /> Add Material
+                </button>
+              </div>
+            )}
+          </>
+        )}
+
+        <div className="flex-between" style={{ marginTop: 12, gap: 12, flexWrap: 'wrap' }}>
+          <div className="small muted">
+            {mode === 'original' ? 'Original order material return' : `${scrapRows.length} other / scrap row${scrapRows.length === 1 ? '' : 's'}`}
+          </div>
+          <div className="page-actions">
             <button type="button" className="btn btn-ghost" onClick={onCancel} disabled={busy}>Cancel</button>
-            <button type="button" className="btn btn-primary" onClick={onSave} disabled={busy}>
+            <button type="button" className="btn btn-primary" onClick={submit} disabled={busy}>
               {busy ? <Spinner size={15} /> : null} {editing ? 'Save Changes' : 'Save Return'}
             </button>
           </div>
@@ -1143,111 +1360,80 @@ function ReturnMaterialPanel({
   )
 }
 
-function ReturnedMaterialTable({ orderId, orderMaterials, rows, totalQty, onSaved, onDelete }) {
+function ReturnedMaterialTable({ orderId, rows, totalQty, onEdit, onDelete }) {
   const toast = useToast()
-  const [editing, setEditing] = useState(false)
-  const [grid, setGrid] = useState(emptySheet('return'))
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
   const qty = (v) => (v == null || v === '' ? '—' : v)
-  const mapped = (rows || []).map((r) => ({ ...r, return_date: isoToDisplay(r.return_date) }))
-  const preview = applyReturnCalcs(grid, orderMaterials)
-  const startEdit = () => {
-    setGrid(applyReturnCalcs(gridFromMappedRows(mapped, 'return'), orderMaterials))
-    setError('')
-    setEditing(true)
-  }
-  const save = async () => {
-    if (busy) return
-    const next = applyReturnCalcs(grid, orderMaterials)
-    const payload = numericRowsFromGrid(next, 'material_description').map((r) => ({
-      ...r,
-      description: r.description || r.material_description,
-      return_date: displayToIso(r.return_date),
-    })).filter((r) => r.quantity != null && !Number.isNaN(r.quantity) && r.quantity > 0)
-    if (!payload.length) { setError('Enter at least one return row with quantity'); return }
-    const badDate = payload.find((r) => r.return_date && !/^\d{4}-\d{2}-\d{2}$/.test(r.return_date))
-    if (badDate) { setError('Return date must be dd-mm-yyyy'); return }
-    setBusy(true); setError('')
-    try {
-      await api.put(`/orders/${orderId}/returns`, { rows: payload })
-      toast.success('Return table saved')
-      setEditing(false)
-      onSaved?.()
-    } catch (e) { setError(e.message) } finally { setBusy(false) }
-  }
+  const typeLabel = (r) => r.return_type_label || (r.return_type === 'scrap' ? 'Other / Scrap Material' : 'Original Order Material')
+  const isScrap = (r) => (r.return_type || (r.order_material_id == null ? 'scrap' : 'original')) === 'scrap'
   return (
-    <EditableSheetCard
-      title="Returned Material"
-      count={`${rows.length} row${rows.length === 1 ? '' : 's'}`}
-      emptyTitle="No returned material"
-      emptyMessage="Click Return Material to record materials returned from this work order."
-      hint="Edit this table like Excel. Recorded By is kept. Dates use dd-mm-yyyy."
-      editing={editing}
-      busy={busy}
-      error={error}
-      grid={preview}
-      onGrid={(next) => setGrid(applyReturnCalcs(next, orderMaterials))}
-      onEdit={startEdit}
-      onCancel={() => { setEditing(false); setError('') }}
-      onSave={save}
-      readOnlyCols={[8]}
-      footer={rows.length > 0 && !editing ? (
-        <div className="card-body" style={{ paddingTop: 10, paddingBottom: 12 }}>
-          <div className="flex-between small">
-            <span className="muted">Total returned quantity {totalQty}</span>
-          </div>
-        </div>
-      ) : null}
-    >
+    <Card style={{ marginBottom: 16 }}>
+      <div className="card-head">
+        <h3>Material Return History</h3>
+        <Badge tone="neutral">{rows.length} row{rows.length === 1 ? '' : 's'}</Badge>
+      </div>
       {rows.length === 0 ? (
         <Empty icon={Undo2} title="No returned material"
-          message="Click Return Material to record materials returned from this work order." />
+          message="Click Return Material to record original order material or other / scrap material returned from this work order." />
       ) : (
-        <div className="table-wrap extract-table">
-          <table className="data">
-            <thead><tr>
-              <th>Sl No</th><th>SRN / Ref</th><th>Return Date</th><th>Material Code</th><th>Description</th>
-              <th>Unit</th><th className="num">Returned Quantity</th>
-              <th className="num">Total Quantity</th>
-              <th>Recorded By</th><th>Return Note</th><th></th>
-            </tr></thead>
-            <tbody>
-              {rows.map((m, i) => (
-                <tr key={m.id || `ret-${i}`}>
-                  <td>{m.serial_no || i + 1}</td>
-                  <td className="mono">{m.return_number || '—'}</td>
-                  <td className="nowrap">{fmtDate(m.return_date)}</td>
-                  <td className="mono">{m.material_code || '—'}</td>
-                  <td style={{ maxWidth: 280, whiteSpace: 'normal' }}>
-                    <div>{m.description || '—'}</div>
-                    {(m.not_on_original_order || m.order_material_id == null) ? (
-                      <Badge tone="warn">Not Part of Original Order</Badge>
-                    ) : null}
-                  </td>
-                  <td>{m.unit || '—'}</td>
-                  <td className="num">{qty(m.quantity)}</td>
-                  <td className="num">{qty(m.total_quantity)}</td>
-                  <td>{m.recorded_by || '—'}</td>
-                  <td style={{ maxWidth: 240, whiteSpace: 'normal' }}>{m.remarks || '—'}</td>
-                  <td>
-                    <div className="cell-actions">
-                      <button type="button" className="icon-btn" title="Remove return" onClick={() => onDelete(m)}>
-                        <Trash2 size={14} />
+        <>
+          <div className="table-wrap extract-table">
+            <table className="data">
+              <thead><tr>
+                <th>Sl No</th><th>SRN / Reference</th><th>Return Date</th><th>Material Code</th>
+                <th>Description</th><th>Return Type</th><th>Category</th><th>Unit</th>
+                <th className="num">Returned Quantity</th><th>Recorded By</th><th>Remarks</th>
+                <th>View / Print</th><th></th>
+              </tr></thead>
+              <tbody>
+                {rows.map((m, i) => (
+                  <tr key={m.id || `ret-${i}`}>
+                    <td>{m.serial_no || i + 1}</td>
+                    <td className="mono">{m.return_number || '—'}</td>
+                    <td className="nowrap">{fmtDate(m.return_date)}</td>
+                    <td className="mono">{m.material_code || '—'}</td>
+                    <td style={{ maxWidth: 260, whiteSpace: 'normal' }}>
+                      <div>{m.description || '—'}</div>
+                      {m.material_condition && isScrap(m) ? <small className="muted">Condition: {m.material_condition}</small> : null}
+                    </td>
+                    <td><Badge tone={isScrap(m) ? 'warn' : 'info'}>{typeLabel(m)}</Badge></td>
+                    <td>{isScrap(m) ? (m.return_category || 'Scrap') : '—'}</td>
+                    <td>{m.unit || '—'}</td>
+                    <td className="num">{qty(m.quantity)}</td>
+                    <td>{m.recorded_by || '—'}</td>
+                    <td style={{ maxWidth: 220, whiteSpace: 'normal' }}>{m.remarks || '—'}</td>
+                    <td>
+                      <button type="button" className="btn btn-ghost btn-sm" title="View / Print return slip PDF"
+                        onClick={() => openReturnSlipPdf(orderId, m.id).catch((e) => toast.error(e.message))}>
+                        <Printer size={14} /> View / Print
                       </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                    </td>
+                    <td>
+                      <div className="cell-actions">
+                        <button type="button" className="icon-btn" title="Edit return" onClick={() => onEdit(m)}>
+                          <Pencil size={14} />
+                        </button>
+                        <button type="button" className="icon-btn" title="Remove return" onClick={() => onDelete(m)}>
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="card-body" style={{ paddingTop: 10, paddingBottom: 12 }}>
+            <div className="flex-between small">
+              <span className="muted">Total returned quantity {totalQty}</span>
+            </div>
+          </div>
+        </>
       )}
-    </EditableSheetCard>
+    </Card>
   )
 }
 
-function OrderMaterialsView({ order, orderId, rows, onSaved }) {
+function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn }) {
   const toast = useToast()
   const { user } = useAuth()
   const isAdmin = (user?.role || '').toLowerCase() === 'admin'
@@ -1365,9 +1551,14 @@ function OrderMaterialsView({ order, orderId, rows, onSaved }) {
       <EditableSheetCard
         title="Description of Material"
         count={`${descRows.length} row${descRows.length === 1 ? '' : 's'}`}
+        headerAction={descEdit ? null : (
+          <button type="button" className="btn btn-primary btn-sm no-print" onClick={onReturn}>
+            <Plus size={14} /> Return Material
+          </button>
+        )}
         emptyTitle="No description rows"
         emptyMessage="Rows pasted or uploaded in Create Work Order appear here."
-        hint="Edit this table like Excel. Amount is Quantity x Rate. Consumption is admin-only and cannot exceed the approved quantity. Net Quantity is Approved Quantity minus Consumption and is calculated automatically. Remaining is Approved Quantity minus Received. Paste an Approved Quantity column onto matching rows. Req No, Project Id, Order No, Network No, PO No and Reservation No are editable per row. Received, Remaining, Returned and Status stay calculated."
+        hint="Edit this table like Excel. Amount is Quantity x Rate. Consumption is admin-only and cannot exceed the approved quantity. Net Quantity is Approved Quantity minus Consumption and is calculated automatically. Remaining is Approved Quantity minus Issue Qty. Paste an Approved Quantity column onto matching rows. Req No, Project Id, Order No, Network No, PO No and Reservation No are editable per row. Issue Qty, Remaining, Returned, Net and Status stay calculated."
         editing={descEdit}
         busy={descBusy}
         error={descError}
@@ -1405,10 +1596,12 @@ function OrderMaterialsView({ order, orderId, rows, onSaved }) {
                    <th>Req No</th><th>Project Id</th><th>Order No</th>
                    <th>Network No</th><th>PO No</th><th>Reservation No</th>
                    <th className="num">Approved Quantity</th>
+                   <th className="num">Issue Qty</th>
                    <th className="num">Consumption</th>
+                   <th className="num">Returned</th>
                    <th className="num">Net Quantity</th>
-                   <th className="num">Received</th><th className="num">Remaining</th>
-                  <th className="num">Returned</th><th className="num">Net</th><th>Status</th>
+                   <th className="num">Remaining</th>
+                   <th className="num">Net</th><th>Status</th>
                 </tr></thead>
                 <tbody>
                   {descRows.map((m, i) => (
@@ -1426,12 +1619,12 @@ function OrderMaterialsView({ order, orderId, rows, onSaved }) {
                        <td className="mono">{m.po_number || '—'}</td>
                        <td className="mono">{m.reservation_number || '—'}</td>
                        <td className="num">{qty(m.approved_quantity)}</td>
-                       <td className="num">{qty(m.consumption)}</td>
-                       <td className="num">{qty(m.net_quantity)}</td>
                        <td className="num">{qty(m.received_quantity)}</td>
-                      <td className="num">{qty(m.remaining_quantity)}</td>
-                      <td className="num">{qty(m.returned_quantity)}</td>
-                      <td className="num">{qty(m.net_retained_quantity)}</td>
+                       <td className="num">{qty(m.consumption)}</td>
+                       <td className="num">{qty(m.returned_quantity)}</td>
+                       <td className="num">{qty(m.net_quantity)}</td>
+                       <td className="num">{qty(m.remaining_quantity)}</td>
+                       <td className="num">{qty(m.net_retained_quantity)}</td>
                       <td><Badge tone={statusTone(m.receipt_status || 'Not Received')} dot>{m.receipt_status || 'Not Received'}</Badge></td>
                     </tr>
                   ))}

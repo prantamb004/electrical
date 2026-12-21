@@ -588,6 +588,131 @@ def build_pdf_report(title, headers, rows, meta):
     return buf
 
 
+
+def build_material_return_pdf(payload):
+    buf = io.BytesIO()
+    pagesize = A4
+    return_number = payload.get("return_number") or ""
+    doc = SimpleDocTemplate(
+        buf, pagesize=pagesize,
+        leftMargin=32, rightMargin=32, topMargin=28, bottomMargin=34,
+    )
+    styles = official_styles()
+    cell = ParagraphStyle("ReturnCell", parent=styles["cell"], fontSize=8, leading=10.5)
+    head = ParagraphStyle("ReturnHead", parent=styles["head"], fontSize=8, leading=10)
+    label = ParagraphStyle("ReturnLabel", parent=styles["label"], fontSize=8.5, leading=11)
+    value = ParagraphStyle("ReturnValue", parent=styles["value"], fontSize=8.5, leading=11)
+    small = ParagraphStyle("ReturnSmall", parent=styles["meta"], fontSize=7.5, leading=9.5)
+
+    elements = []
+    company = payload.get("company_name") or ""
+    if company:
+        elements.append(Paragraph(_mcs_xml(company), styles["party"]))
+    contact_line = "  |  ".join(x for x in [
+        payload.get("company_address"),
+        payload.get("company_phone"),
+        payload.get("company_email"),
+    ] if x)
+    if contact_line:
+        elements.append(Paragraph(_mcs_xml(contact_line), styles["subtitle"]))
+    if payload.get("gst_number"):
+        elements.append(Paragraph(_mcs_xml(f"GSTIN: {payload.get('gst_number')}"), styles["meta"]))
+    elements.append(HRFlowable(width="100%", thickness=0.8, color=OFFICIAL_RULE, spaceBefore=2, spaceAfter=6))
+    elements.append(Paragraph("MATERIAL RETURN SLIP", styles["title"]))
+    elements.append(Paragraph(
+        _mcs_xml(f"Return Reference: {return_number or '—'}   |   Return Date: {payload.get('return_date') or '—'}"),
+        styles["subtitle"],
+    ))
+    elements.append(Spacer(1, 4))
+
+    meta_pairs = [
+        [("Work Order Number", payload.get("order_number")), ("Project / Scheme", payload.get("project_name"))],
+        [("Division", payload.get("division_name")), ("Site / Supply", payload.get("site_label"))],
+        [("Client / Department", payload.get("client_name")), ("Recorded By", payload.get("recorded_by"))],
+    ]
+    meta_data = []
+    for left, right in meta_pairs:
+        meta_data.append([
+            Paragraph(_mcs_xml(f"{left[0]}:"), label), Paragraph(_mcs_xml(left[1] or "—"), value),
+            Paragraph(_mcs_xml(f"{right[0]}:"), label), Paragraph(_mcs_xml(right[1] or "—"), value),
+        ])
+    meta_table = Table(meta_data, colWidths=[78, 188, 84, 181])
+    meta_table.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("BOX", (0, 0), (-1, -1), 0.5, OFFICIAL_RULE),
+        ("INNERGRID", (0, 0), (-1, -1), 0.35, OFFICIAL_GRID),
+        ("BACKGROUND", (0, 0), (0, -1), OFFICIAL_HEAD_BG),
+        ("BACKGROUND", (2, 0), (2, -1), OFFICIAL_HEAD_BG),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    elements.append(meta_table)
+    elements.append(Spacer(1, 10))
+
+    headers = ["Sl. No.", "Material Code", "Description", "Unit", "Qty",
+               "Return Type", "Category", "Condition", "Remarks"]
+    widths = [30, 58, 110, 34, 36, 68, 58, 58, 73]
+    data = [[Paragraph(_mcs_xml(h), head) for h in headers]]
+    for idx, row in enumerate(payload.get("rows") or [], start=1):
+        data.append([
+            Paragraph(_mcs_xml(row.get("serial_no") or idx), cell),
+            Paragraph(_mcs_xml(row.get("material_code") or "—"), cell),
+            Paragraph(_mcs_xml(row.get("description") or "—"), cell),
+            Paragraph(_mcs_xml(row.get("unit") or "—"), cell),
+            Paragraph(_mcs_xml(_mcs_qty_text(row.get("quantity"))), cell),
+            Paragraph(_mcs_xml(row.get("return_type_label") or "—"), cell),
+            Paragraph(_mcs_xml(row.get("return_category") or "—"), cell),
+            Paragraph(_mcs_xml(row.get("material_condition") or "—"), cell),
+            Paragraph(_mcs_xml(row.get("remarks") or "—"), cell),
+        ])
+    total_qty = payload.get("total_qty")
+    if total_qty in (None, ""):
+        total_qty = sum(float(r.get("quantity") or 0) for r in (payload.get("rows") or []))
+    data.append([
+        Paragraph("<b>Total</b>", cell), Paragraph("", cell), Paragraph("", cell), Paragraph("", cell),
+        Paragraph(_mcs_xml(_mcs_qty_text(total_qty)), cell),
+        Paragraph("", cell), Paragraph("", cell), Paragraph("", cell),
+        Paragraph(_mcs_xml(f"{len(payload.get('rows') or [])} item(s)"), cell),
+    ])
+    table = Table(data, colWidths=widths, repeatRows=1)
+    table.setStyle(official_table_style(header_rows=1, font_size=8))
+    table.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("ALIGN", (4, 0), (4, -1), "RIGHT"),
+    ]))
+    elements.append(table)
+    elements.append(Spacer(1, 14))
+
+    notes = payload.get("notes") or ""
+    if notes:
+        elements.append(Paragraph(_mcs_xml(notes), small))
+        elements.append(Spacer(1, 8))
+    sig_table = Table([
+        [Paragraph("Recorded By", label), Paragraph("Received / Verified By", label)],
+        [Paragraph(" ", value), Paragraph(" ", value)],
+        [Paragraph(_mcs_xml(payload.get("recorded_by") or " "), small), Paragraph("Name / Signature & Date", small)],
+    ], colWidths=[265, 266])
+    sig_table.setStyle(TableStyle([
+        ("LINEBELOW", (0, 1), (0, 1), 0.5, OFFICIAL_RULE),
+        ("LINEBELOW", (1, 1), (1, 1), 0.5, OFFICIAL_RULE),
+        ("TOPPADDING", (0, 1), (-1, 1), 22),
+        ("BOTTOMPADDING", (0, 1), (-1, 1), 2),
+    ]))
+    elements.append(sig_table)
+
+    footer_meta = {
+        "generated": datetime.now().strftime("%d-%m-%Y %H:%M"),
+        "document": "Material Return Slip",
+        "order": payload.get("order_number") or "",
+        "left": 32,
+        "right_m": 32,
+    }
+    doc.build(elements, canvasmaker=official_canvasmaker(footer_meta, pagesize))
+    buf.seek(0)
+    return buf
+
 def build_payroll_workbook(payload, meta):
     wb = Workbook()
     totals = payload.get("totals") or {}
@@ -1305,20 +1430,19 @@ def build_work_order_workbook(payload):
     _wo_print(info_ws, company_name, order_number, generated, "Order Information")
 
     mat_ws = wb.create_sheet("Description of Material")
-    row = _sheet_title_block(mat_ws, company_name, "Description of Material", subtitle, 15, address=company_address)
+    row = _sheet_title_block(mat_ws, company_name, "Description of Material", subtitle, 16, address=company_address)
     mat_headers = [
         "Sl. No.", "Material Code", "Material Description", "Unit", "Rate (INR)",
-        "Ordered Quantity", "Total Quantity", "Amount (INR)", "Total Received Quantity",
-        "Remaining to Receive", "Total Returned Quantity", "Consumption", "Net Quantity",
-        "Net Retained Quantity", "Receipt Status",
+        "Ordered Quantity", "Total Quantity", "Amount (INR)", "Approved Quantity", "Issue Qty",
+        "Consumption", "Returned", "Net Quantity", "Remaining", "Net Retained Quantity", "Receipt Status",
     ]
     mat_rows = payload.get("materials") or []
     _write_wo_table(
         mat_ws, mat_headers, mat_rows, start=row,
-        money_cols={5, 8}, qty_cols={6, 7, 9, 10, 11, 12, 13, 14},
+        money_cols={5, 8}, qty_cols={6, 7, 9, 10, 11, 12, 13, 14, 15},
         empty_message="No description of material recorded for this work order.",
-        formula_total_cols={6, 7, 8, 9, 10, 11, 12, 13, 14} if mat_rows else None,
-        widths={1: 12, 2: 18, 3: 42, 4: 12, 5: 16, 15: 20},
+        formula_total_cols={6, 7, 8, 9, 10, 11, 12, 13, 14, 15} if mat_rows else None,
+        widths={1: 12, 2: 18, 3: 42, 4: 12, 5: 16, 16: 20},
     )
     _wo_print(mat_ws, company_name, order_number, generated, "Description of Material")
 
@@ -1344,10 +1468,12 @@ def build_work_order_workbook(payload):
     ret_headers = [
         "Sl. No.", "Return Reference", "Return Date", "Work Order Number",
         "Material Code", "Material Description", "Unit", "Returned Quantity",
-        "Return Reason / Remarks", "Recorded By",
+        "Return Type", "Category", "Material Condition", "Return Reason / Remarks", "Recorded By",
     ]
     ret_rows = [
-        [row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[8], row[10], row[11]]
+        [row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7],
+         row[13] if len(row) > 13 else "", row[14] if len(row) > 14 else "",
+         row[15] if len(row) > 15 else "", row[10], row[11]]
         for row in (payload.get("returns") or [])
     ]
     _write_wo_table(
@@ -1355,7 +1481,7 @@ def build_work_order_workbook(payload):
         qty_cols={8}, date_cols={3},
         empty_message="No returned material recorded",
         formula_total_cols={8} if ret_rows else None,
-        widths={2: 20, 5: 18, 6: 42, 9: 32},
+        widths={2: 20, 5: 18, 6: 42, 9: 24, 10: 22, 11: 20, 12: 32},
     )
     _wo_print(ret_ws, company_name, order_number, generated, "Returned Material")
 
@@ -1516,7 +1642,7 @@ def build_material_movement_workbook(groups, meta):
     order_ws = wb.create_sheet("Order Material")
     order_headers = [
         "Work Order", "Date", "Division", "Project", "Material Code", "Description", "Unit",
-        "Approved Qty", "Received", "Returned", "Net", "Consumed", "Available", "Rate", "Amount",
+        "Approved Qty", "Issue Qty", "Consumption", "Returned", "Net", "Available", "Rate", "Amount",
     ]
     order_data = []
     for lot in lots:

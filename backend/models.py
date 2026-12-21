@@ -954,6 +954,9 @@ class MaterialReturn(db.Model):
     order_material_id = db.Column(db.Integer, db.ForeignKey("order_materials.id"), nullable=True)
     return_number = db.Column(db.String(80), default="")
     return_date = db.Column(db.Date, nullable=False)
+    return_type = db.Column(db.String(30), default="original")
+    return_category = db.Column(db.String(80), default="")
+    material_condition = db.Column(db.String(80), default="")
     serial_no = db.Column(db.String(40), default="")
     material_code = db.Column(db.String(80), default="")
     description = db.Column(db.Text, default="")
@@ -970,6 +973,9 @@ class MaterialReturn(db.Model):
 
     def to_dict(self):
         o = self.order
+        return_type = self.return_type or ("original" if self.order_material_id else "scrap")
+        if self.order_material_id is None and return_type == "original" and not ((self.return_category or "").strip() or (self.material_condition or "").strip()):
+            return_type = "scrap"
         return {
             "id": self.id,
             "order_id": self.order_id,
@@ -979,6 +985,9 @@ class MaterialReturn(db.Model):
             "not_on_original_order": self.order_material_id is None,
             "return_number": self.return_number or "",
             "return_date": self.return_date.isoformat() if self.return_date else None,
+            "return_type": return_type,
+            "return_category": self.return_category or "",
+            "material_condition": self.material_condition or "",
             "serial_no": self.serial_no or "",
             "material_code": self.material_code or "",
             "description": self.description or "",

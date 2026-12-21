@@ -57,8 +57,8 @@ function OrderDetails({ lots, onOpen }) {
         <table className="data nested">
           <thead><tr>
             <th>Work Order</th><th>Division / Project</th><th>Material Code</th><th>Description</th>
-            <th>Unit</th><th className="num">Approved Qty</th><th className="num">Received</th>
-            <th className="num">Returned</th><th className="num">Net</th><th className="num">Consumed</th>
+            <th>Unit</th><th className="num">Approved Qty</th><th className="num">Issue Qty</th>
+            <th className="num">Consumption</th><th className="num">Returned</th><th className="num">Net</th>
             <th className="num">Available</th><th className="num">Rate</th><th className="num">Amount</th><th></th>
           </tr></thead>
           <tbody>
@@ -86,47 +86,9 @@ function OrderDetails({ lots, onOpen }) {
                 <td>{m.unit || '—'}</td>
                 <td className="num">{qty(m.approved_quantity)}</td>
                 <td className="num">{qty(m.received)}</td>
+                <td className="num">{qty(m.consumed)}</td>
                 <td className="num">{qty(m.returned)}</td>
                 <td className="num">{qty(m.net)}</td>
-                <td className="num">{qty(m.consumed)}</td>
-                <td className="num"><strong>{qty(m.available)}</strong></td>
-                <td className="num">{rate(m.rate)}</td>
-                <td className="num">{money(m.amount)}</td>
-                <td>
-                  {m.order_id ? (
-                    <button className="icon-btn" title="Open order" onClick={() => onOpen(m)}><Eye size={14} /></button>
-                  ) : null}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </SourceSection>
-  )
-}
-
-function PurchasedDetails({ lots, onOpen }) {
-  return (
-    <SourceSection title="Purchased Material Details" tone="success" count={lots.length} empty="No matching Purchased Material records.">
-      <div className="table-wrap">
-        <table className="data nested">
-          <thead><tr>
-            <th>Purchased Invoice No</th><th>Purchased Date</th><th>Order Number</th><th>Material Code</th>
-            <th>Description</th><th>Unit</th><th className="num">Purchased Qty</th><th className="num">Consumed</th>
-            <th className="num">Available</th><th className="num">Rate</th><th className="num">Amount</th><th>Remarks</th><th></th>
-          </tr></thead>
-          <tbody>
-            {lots.map((m) => (
-              <tr key={m.key}>
-                <td className="mono"><strong>{m.purchase_number || m.source_label || '—'}</strong></td>
-                <td className="nowrap">{fmtDate(m.purchase_date || m.date)}</td>
-                <td className="mono">{m.order_number || '—'}</td>
-                <td className="mono">{m.material_code || '—'}</td>
-                <td style={{ maxWidth: 240, whiteSpace: 'normal' }}>{m.name || '—'}</td>
-                <td>{m.unit || '—'}</td>
-                <td className="num">{qty(m.quantity)}</td>
-                <td className="num">{qty(m.consumed)}</td>
                 <td className="num"><strong>{qty(m.available)}</strong></td>
                 <td className="num">{rate(m.rate)}</td>
                 <td className="num">{money(m.amount)}</td>

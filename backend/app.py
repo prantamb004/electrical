@@ -30,7 +30,7 @@ import extract as extract_mod
 import payroll as payroll_mod
 import attendance as attendance_mod
 import mb_template as mb_template_mod
-from reports import build_excel_report, build_pdf_report, build_assignment_workbook, build_payroll_workbook, build_labour_wise_salary_workbook, build_work_order_workbook, build_material_movement_workbook, build_mcs_pdf, build_mb_bill_pdf, build_smb_pdf, build_abstract_pdf, build_certificate_pdf, build_details_of_measurement_pdf, build_tax_invoice_pdf, amount_in_words_inr
+from reports import build_excel_report, build_pdf_report, build_assignment_workbook, build_payroll_workbook, build_labour_wise_salary_workbook, build_work_order_workbook, build_material_movement_workbook, build_mcs_pdf, build_mb_bill_pdf, build_smb_pdf, build_abstract_pdf, build_certificate_pdf, build_details_of_measurement_pdf, build_tax_invoice_pdf, build_material_return_pdf, amount_in_words_inr
 
 BASE_DIR = Path(__file__).resolve().parent
 UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR") or (BASE_DIR / "uploads")).resolve()
@@ -302,9 +302,15 @@ def ensure_schema():
         db.session.commit()
     if "material_returns" in insp.get_table_names():
         cols = {c["name"] for c in insp.get_columns("material_returns")}
-        if "return_number" not in cols:
-            db.session.execute(text("ALTER TABLE material_returns ADD COLUMN return_number VARCHAR(80) DEFAULT ''"))
-            db.session.commit()
+        for name, ddl in {
+            "return_number": "ALTER TABLE material_returns ADD COLUMN return_number VARCHAR(80) DEFAULT ''",
+            "return_type": "ALTER TABLE material_returns ADD COLUMN return_type VARCHAR(30) DEFAULT 'original'",
+            "return_category": "ALTER TABLE material_returns ADD COLUMN return_category VARCHAR(80) DEFAULT ''",
+            "material_condition": "ALTER TABLE material_returns ADD COLUMN material_condition VARCHAR(80) DEFAULT ''",
+        }.items():
+            if name not in cols:
+                db.session.execute(text(ddl))
+        db.session.commit()
     if "stock_items" in insp.get_table_names():
         cols = {c["name"] for c in insp.get_columns("stock_items")}
         for name, ddl in {
@@ -3418,7 +3424,13 @@ def get_order(oid):
         "expenses": [x.to_dict() for x in expenses],
         "materials": materials,
         "order_materials": [apply_receipt_progress(x.to_dict(), received_map, returned_map) for x in order_materials],
-        "material_returns": [x.to_dict() for x in returns],
+        "material_returns": [{
+            **x.to_dict(),
+            "return_type_label": return_type_label(x),
+        } for x in returns],
+        "material_return_type_labels": RETURN_TYPE_LABELS,
+        "material_return_categories": RETURN_CATEGORY_OPTIONS,
+        "material_return_conditions": RETURN_CONDITION_OPTIONS,
         "material_return_qty": return_qty,
         "material_return_amount": return_amount,
         "material_receipts": [x.to_dict() for x in receipts],
@@ -3617,11 +3629,12 @@ def work_order_report_payload(o):
             round(float(ordered_qty(item)), 4),
             round(float(item["total_quantity"]), 4) if item.get("total_quantity") not in (None, "") else round(float(ordered_qty(item)), 4),
             round(float(item["total_amount"]), 2) if item.get("total_amount") not in (None, "") else 0,
+            round(float(approved_qty(item)), 4),
             round(float(item.get("received_quantity") or 0), 4),
-            round(max(0.0, float(item.get("remaining_quantity") or 0)), 4),
-            round(float(item.get("returned_quantity") or 0), 4),
             round(float(item.get("consumption") or 0), 4),
+            round(float(item.get("returned_quantity") or 0), 4),
             round(max(0.0, float(item.get("net_quantity") or 0)), 4),
+            round(max(0.0, float(item.get("remaining_quantity") or 0)), 4),
             round(max(0.0, float(item.get("net_retained_quantity") or 0)), 4),
             item.get("receipt_status") or "",
         ])
@@ -3660,6 +3673,9 @@ def work_order_report_payload(o):
             row.remarks or "",
             row.recorded_by or "Not recorded",
             "Returned from work order — not posted to usable stock",
+            return_type_label(row),
+            row.return_category or "",
+            row.material_condition or "",
         ])
 
     assignment_rows = []
@@ -4021,18 +4037,20 @@ def mb_bill_payload(o):
     bill_total = round(work_total + (extra_tax or 0), 2)
     division_name = o.division.name if o.division else ""
     sub_division = ""
-    if o.supply:
-        sub_division = o.supply.name or ""
-    elif o.substation:
-        sub_division = o.substation.name or ""
     agreement = (o.memo_number or o.reference_number or "").strip()
     if o.memo_number and o.reference_number and o.memo_number.strip() != o.reference_number.strip():
         agreement = f"{o.memo_number.strip()}  {o.reference_number.strip()}"
-    name_of_work = (o.description or o.project_name or "").strip()
+    latest_invoice = TaxInvoice.query.filter_by(order_id=o.id).order_by(
+        TaxInvoice.invoice_date.desc(), TaxInvoice.id.desc()
+    ).first()
+    invoice_no = latest_invoice.invoice_number if latest_invoice else ""
+    invoice_date = latest_invoice.invoice_date.strftime("%d.%m.%Y") if latest_invoice else ""
+    invoice_subject = (latest_invoice.subject or "").strip() if latest_invoice else ""
+    name_of_work = invoice_subject or _invoice_default_subject(o)
     safe_number = (o.order_number or f"order-{o.id}").replace("/", "-").replace("\\", "-")
     return {
-        "invoice_no": "",
-        "invoice_date": "",
+        "invoice_no": invoice_no,
+        "invoice_date": invoice_date,
         "po_number": o.po_number or "",
         "vendor_code": order_vendor_code(o),
         "division": division_name,
@@ -6749,9 +6767,35 @@ def allocate_return_number(value, exclude_ids=None):
     return number
 
 
+def _return_type(value, linked=None):
+    raw = str(value or "").strip().lower()
+    if raw in ("scrap", "other", "scrap_other", "scrap-other", "other_material"):
+        return "scrap"
+    if linked is not None:
+        return "original"
+    if raw in ("original", "order", "original_order"):
+        return "original"
+    return "scrap"
+
+
+def _return_number_conflict(order, number, exclude_ids=None):
+    key = str(number or "").strip().lower()
+    if not key:
+        return False
+    exclude = {int(x) for x in (exclude_ids or []) if x}
+    query = MaterialReturn.query.filter(
+        db.func.lower(MaterialReturn.return_number) == key,
+        MaterialReturn.return_number != "",
+    )
+    if exclude:
+        query = query.filter(~MaterialReturn.id.in_(exclude))
+    return query.first() is not None
+
+
 def persist_material_returns(order, rows, return_date, recorded_by, replace=False, existing_ids=None, return_number=None):
     created = []
     batch_qty = {}
+    checked_numbers = set()
     keep_ids = set()
     existing_by_id = {}
     if existing_ids:
@@ -6777,14 +6821,26 @@ def persist_material_returns(order, rows, return_date, recorded_by, replace=Fals
             abort(400, description=f"Row {idx + 1}: returned quantity is required")
         if qty <= 0:
             abort(400, description=f"Row {idx + 1}: returned quantity must be greater than 0")
+        row_id = optional_int(raw.get("id"))
+        existing_row = existing_by_id.get(row_id) if row_id else None
+        requested_type = raw.get("return_type")
+        if not str(requested_type or "").strip() and existing_row is not None:
+            requested_type = existing_row.return_type
         linked = None
-        if raw.get("order_material_id"):
+        if raw.get("order_material_id") not in (None, ""):
             linked = db.session.get(OrderMaterial, int(raw["order_material_id"]))
             if not linked or linked.order_id != order.id:
                 abort(400, description=f"Row {idx + 1}: material line does not belong to this order")
-        if linked is None:
-            linked = _match_order_material(order.id, code, desc)
-        extra_material = False
+            if (linked.kind or "") != "material_description":
+                abort(400, description=f"Row {idx + 1}: selected material is not in this order Description of Material")
+        return_type = _return_type(requested_type, linked)
+        if return_type == "original":
+            if linked is None:
+                linked = _match_order_material(order.id, code, desc)
+            if linked is None or (linked.kind or "") != "material_description":
+                abort(400, description=f"Row {idx + 1}: select a material from this order Description of Material")
+        else:
+            linked = None
         if linked:
             if not code:
                 code = linked.material_code or ""
@@ -6795,31 +6851,50 @@ def persist_material_returns(order, rows, return_date, recorded_by, replace=Fals
             if total_qty is None and linked.total_quantity is not None:
                 total_qty = linked.total_quantity
         else:
-            extra_material = True
             if not code and not desc:
                 abort(400, description=f"Row {idx + 1}: material code or description is required")
-        rate = effective_unit_rate(rate, linked, raw)
+        rate = effective_unit_rate(rate, linked, raw) if linked else rate
         amount = None if rate is None else round(float(qty) * float(rate), 2)
         match_code = code or (linked.material_code if linked else "")
-        batch_key = f"id:{linked.id}" if linked else (f"code:{_normalize_code(match_code)}" if match_code else f"row:{idx}")
-        row_id = optional_int(raw.get("id"))
-        existing_row = existing_by_id.get(row_id) if row_id else None
+        if return_type == "original":
+            batch_key = f"original:{linked.id}"
+        else:
+            normalized = _normalize_code(match_code)
+            batch_key = f"scrap:{normalized}" if normalized else f"scrap-desc:{_normalize_desc(desc)}"
         extra_returned = batch_qty.get(batch_key, 0)
-        if not extra_material:
+        prior_for_row = 0.0
+        if existing_row is not None:
+            prior_for_row = float(existing_row.quantity or 0)
+        if return_type == "original":
             received, already, _eligible = _eligible_return_qty(
                 order.id, match_code, linked.id if linked else None,
             )
             if replace:
-                already = 0
-            elif existing_row:
-                already = round(max(0.0, already - float(existing_row.quantity or 0)), 4)
+                already = 0.0
+            elif existing_row is not None:
+                already = round(max(0.0, already - prior_for_row), 4)
             eligible = round(max(0.0, received - already - extra_returned), 4)
             if eligible <= 0:
                 continue
             if qty - eligible > 0.0001:
-                qty = eligible
-                amount = None if rate is None else round(float(qty) * float(rate), 2)
-        if existing_row:
+                abort(400, description=(
+                    f"Row {idx + 1}: returned quantity {qty} exceeds available return quantity {eligible} "
+                    f"for {code or desc or 'this material'} (received {received}, already returned {already})"
+                ))
+        number_for_row = return_number
+        raw_number = str(raw.get("return_number") or "").strip()
+        if not number_for_row and raw_number:
+            number_for_row = raw_number
+        if not number_for_row and existing_row is not None:
+            number_for_row = existing_row.return_number or ""
+        if number_for_row:
+            number_key = number_for_row.strip().lower()
+            if number_key not in checked_numbers:
+                exclude = list(existing_by_id.keys()) + ([existing_row.id] if existing_row is not None else [])
+                if _return_number_conflict(order, number_for_row, exclude_ids=exclude):
+                    abort(400, description=f"Return number {number_for_row} already exists")
+                checked_numbers.add(number_key)
+        if existing_row is not None:
             row = existing_row
             keep_ids.add(row.id)
         else:
@@ -6828,13 +6903,21 @@ def persist_material_returns(order, rows, return_date, recorded_by, replace=Fals
         row.order_material_id = linked.id if linked else None
         row_date = parse_date(raw.get("return_date"), "Return date") if raw.get("return_date") else None
         row.return_date = row_date or return_date
-        raw_number = str(raw.get("return_number") or "").strip()
-        if return_number:
-            row.return_number = return_number
-        elif raw_number:
-            row.return_number = raw_number
-        elif not (row.return_number or "").strip():
-            row.return_number = ""
+        if number_for_row:
+            row.return_number = number_for_row
+        elif not (row.return_number or "").strip() and return_type == "original":
+            row.return_number = return_number or ""
+        row.return_type = return_type
+        if return_type == "scrap":
+            category = str(raw.get("return_category") or raw.get("category") or "").strip()
+            if not category:
+                abort(400, description=f"Row {idx + 1}: material category is required for other / scrap material")
+            condition = str(raw.get("material_condition") or raw.get("condition") or "").strip() or "Not Specified"
+            row.return_category = category
+            row.material_condition = condition
+        else:
+            row.return_category = ""
+            row.material_condition = ""
         row.serial_no = str(raw.get("serial_no") or "").strip() or str(idx + 1)
         row.material_code = code
         row.description = desc
@@ -6847,7 +6930,7 @@ def persist_material_returns(order, rows, return_date, recorded_by, replace=Fals
         if not row.recorded_by:
             row.recorded_by = recorded_by or ""
         created.append(row)
-        batch_qty[batch_key] = batch_qty.get(batch_key, 0) + qty
+        batch_qty[batch_key] = batch_qty.get(batch_key, 0) + qty - (prior_for_row if existing_row is not None else 0.0)
     if replace:
         for row in list(existing_by_id.values()):
             if row.id not in keep_ids:
@@ -6855,6 +6938,53 @@ def persist_material_returns(order, rows, return_date, recorded_by, replace=Fals
     if not created and not replace:
         abort(400, description="Enter at least one return row with a quantity")
     return created
+
+
+RETURN_TYPE_LABELS = {"original": "Original Order Material", "scrap": "Other / Scrap Material"}
+RETURN_CATEGORY_OPTIONS = ["Scrap", "Damaged Material", "Recovered Material", "Unused Material", "Other"]
+RETURN_CONDITION_OPTIONS = ["Good", "Usable", "Damaged", "Scrap", "Not Specified"]
+
+
+def _row_return_type(row):
+    kind = row.return_type or ("original" if row.order_material_id else "scrap")
+    if row.order_material_id is None and kind == "original" and not ((row.return_category or "").strip() or (row.material_condition or "").strip()):
+        return "scrap"
+    return kind
+
+
+def return_type_label(row):
+    return RETURN_TYPE_LABELS.get(_row_return_type(row), "Other / Scrap Material")
+
+
+def material_return_slip_payload(o, rows, return_number=None):
+    company = company_meta()
+    rows = sorted(rows or [], key=lambda r: (r.id or 0))
+    if not return_number:
+        return_number = next((r.return_number for r in rows if (r.return_number or "").strip()), "")
+    return {
+        **company,
+        "return_number": return_number,
+        "return_date": rows[0].return_date.isoformat() if rows and rows[0].return_date else "",
+        "order_number": o.order_number or "",
+        "project_name": o.project_name or "",
+        "client_name": order_client_name(o),
+        "division_name": o.division.name if o.division else "",
+        "site_label": org_site_label(o),
+        "recorded_by": next((r.recorded_by for r in rows if (r.recorded_by or "").strip()), ""),
+        "total_qty": round(sum(float(r.quantity or 0) for r in rows), 4),
+        "rows": [{
+            "serial_no": r.serial_no or str(idx),
+            "material_code": r.material_code or "",
+            "description": r.description or "",
+            "unit": r.unit or "",
+            "quantity": r.quantity,
+            "return_type_label": return_type_label(r),
+            "return_category": r.return_category or "",
+            "material_condition": r.material_condition or "",
+            "remarks": r.remarks or "",
+        } for idx, r in enumerate(rows, start=1)],
+        "notes": "Original order materials are validated against received quantity minus previously returned quantity. Other / scrap materials are recorded as independent returns and are not added to Description of Material.",
+    }
 
 
 @app.get("/api/orders/<int:oid>/returns")
@@ -6866,10 +6996,36 @@ def list_order_returns(oid):
     return jsonify([r.to_dict() for r in rows])
 
 
+@app.get("/api/orders/<int:oid>/returns/<int:rid>/pdf")
+@auth_required
+def download_order_return_pdf(oid, rid):
+    o = db.get_or_404(WorkOrder, oid)
+    row = db.get_or_404(MaterialReturn, rid)
+    if row.order_id != oid:
+        abort(404)
+    same = []
+    if (row.return_number or "").strip():
+        same = MaterialReturn.query.filter_by(order_id=oid).filter(
+            db.func.lower(MaterialReturn.return_number) == row.return_number.lower()
+        ).order_by(MaterialReturn.id.asc()).all()
+    payload = material_return_slip_payload(o, same or [row], row.return_number or "")
+    buf = build_material_return_pdf(payload)
+    stamp = (row.return_date.isoformat() if row.return_date else date.today().isoformat())
+    name = f"Material-Return-Slip-{payload['return_number'] or row.id}-{stamp}.pdf"
+    return send_file(buf, as_attachment=True, download_name=name, mimetype="application/pdf")
+
+
+def _lock_order_for_update(order_id):
+    order = db.session.query(WorkOrder).filter_by(id=order_id).with_for_update().first()
+    if not order:
+        abort(404, description="Record not found")
+    return order
+
+
 @app.post("/api/orders/<int:oid>/returns")
 @auth_required
 def create_order_returns(oid):
-    o = db.get_or_404(WorkOrder, oid)
+    o = _lock_order_for_update(oid)
     data = request.get_json(silent=True) or {}
     rows = data.get("rows")
     if not isinstance(rows, list):
@@ -6894,7 +7050,7 @@ def create_order_returns(oid):
 @app.put("/api/orders/<int:oid>/returns/<int:rid>")
 @auth_required
 def update_order_return(oid, rid):
-    o = db.get_or_404(WorkOrder, oid)
+    o = _lock_order_for_update(oid)
     row = db.get_or_404(MaterialReturn, rid)
     if row.order_id != oid:
         abort(404)
@@ -6922,7 +7078,7 @@ def update_order_return(oid, rid):
 @app.put("/api/orders/<int:oid>/returns")
 @auth_required
 def replace_order_returns(oid):
-    o = db.get_or_404(WorkOrder, oid)
+    o = _lock_order_for_update(oid)
     data = request.get_json(silent=True) or {}
     rows = data.get("rows")
     if not isinstance(rows, list):

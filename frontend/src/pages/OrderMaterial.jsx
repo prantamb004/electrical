@@ -140,7 +140,7 @@ export default function OrderMaterial() {
     if (quantity == null || Number.isNaN(quantity) || quantity < 0) { setEditError('Quantity must be a valid number'); return }
     if (unit_rate == null || Number.isNaN(unit_rate) || unit_rate < 0) { setEditError('Rate must be a valid non-negative number'); return }
     const received = Number(editing.received_quantity || 0)
-    if (quantity + 0.0001 < received) { setEditError(`Quantity cannot be less than already received ${received}`); return }
+    if (quantity + 0.0001 < received) { setEditError(`Quantity cannot be less than already issued ${received}`); return }
     const approved = parseNum(editForm.approved_quantity)
     if (approved != null && (Number.isNaN(approved) || approved < 0)) { setEditError('Approved quantity must be a valid non-negative number'); return }
     const consumption = parseNum(editForm.consumption)
@@ -195,7 +195,7 @@ export default function OrderMaterial() {
         <div className="stat-card stat-info">
           <div className="stat-top"><span className="stat-label">Quantity</span><span className="stat-icon"><ClipboardList size={17} /></span></div>
           <div className="stat-value">{totals.qty}</div>
-          <div className="stat-foot"><span className="stat-sub">Consumption {totals.consumption} · Net Qty {totals.netQty} · Received {totals.received} · Returned {totals.returned} · Net {totals.net}</span></div>
+          <div className="stat-foot"><span className="stat-sub">Consumption {totals.consumption} · Net Qty {totals.netQty} · Issue Qty {totals.received} · Returned {totals.returned} · Net {totals.net}</span></div>
         </div>
         <div className="stat-card stat-accent">
           <div className="stat-top"><span className="stat-label">Amount</span><span className="stat-icon"><IndianRupee size={17} /></span></div>
@@ -226,12 +226,14 @@ export default function OrderMaterial() {
                   <th>Unit</th>
                   <th className="sortable num" onClick={() => toggleSort('unit_rate')}>Rate</th>
                   <th className="sortable num" onClick={() => toggleSort('quantity')}>Quantity</th>
+                  <th className="num">Approved Qty</th>
+                  <th className="sortable num" onClick={() => toggleSort('received_quantity')}>Issue Qty</th>
                   <th className="num">Consumption</th>
-                  <th className="sortable num" onClick={() => toggleSort('net_quantity')}>Net Quantity</th>
-                  <th className="sortable num" onClick={() => toggleSort('total_amount')}>Amount</th>
-                  <th className="sortable num" onClick={() => toggleSort('received_quantity')}>Received</th>
-                  <th className="sortable num" onClick={() => toggleSort('remaining_quantity')}>Remaining</th>
                   <th className="sortable num" onClick={() => toggleSort('returned_quantity')}>Returned</th>
+                  <th className="num">Net Quantity</th>
+                  <th className="sortable num" onClick={() => toggleSort('net_quantity')}>Net Qty</th>
+                  <th className="sortable num" onClick={() => toggleSort('total_amount')}>Amount</th>
+                  <th className="sortable num" onClick={() => toggleSort('remaining_quantity')}>Remaining</th>
                   <th className="sortable num" onClick={() => toggleSort('net_retained_quantity')}>Net</th>
                   <th className="sortable" onClick={() => toggleSort('receipt_status')}>Status</th>
                   <th className="sortable" onClick={() => toggleSort('order_number')}>Order Number <ArrowUpDown size={11} style={{ display: 'inline', opacity: 0.5 }} /></th>
@@ -247,13 +249,14 @@ export default function OrderMaterial() {
                       <td>{m.unit || '—'}</td>
                       <td className="num">{rate(m.unit_rate)}</td>
                       <td className="num">{qty(m.quantity)}</td>
-                      <td className="num">{qty(m.consumption)}</td>
-                      <td className="num">{qty(m.net_quantity)}</td>
-                      <td className="num"><strong>{money(m.total_amount)}</strong></td>
+                      <td className="num">{qty(m.approved_quantity)}</td>
                       <td className="num">{qty(m.received_quantity)}</td>
-                      <td className="num">{qty(m.remaining_quantity)}</td>
+                      <td className="num">{qty(m.consumption)}</td>
                       <td className="num">{qty(m.returned_quantity)}</td>
+                      <td className="num">{qty(m.net_quantity)}</td>
                       <td className="num">{qty(m.net_retained_quantity)}</td>
+                      <td className="num"><strong>{money(m.total_amount)}</strong></td>
+                      <td className="num">{qty(m.remaining_quantity)}</td>
                       <td><Badge tone={statusTone(m.receipt_status || 'Not Received')} dot>{m.receipt_status || 'Not Received'}</Badge></td>
                       <td>
                         <div className="cell-main">
@@ -286,7 +289,7 @@ export default function OrderMaterial() {
 
       <Modal open={!!editing} onClose={() => { if (!editBusy) { setEditing(null); setEditForm(null); setEditError('') } }}
         title={editing ? `Edit ${editing.material_code || 'order material'}` : 'Edit'}
-        subtitle={editing ? `${editing.order_number || ''} · received ${editing.received_quantity || 0} · remaining ${editing.remaining_quantity || 0}` : ''}
+        subtitle={editing ? `${editing.order_number || ''} · issued ${editing.received_quantity || 0} · remaining ${editing.remaining_quantity || 0}` : ''}
         footer={<>
           <button className="btn btn-ghost" onClick={() => { setEditing(null); setEditForm(null); setEditError('') }} disabled={editBusy}>Cancel</button>
           <button className="btn btn-primary" onClick={saveEdit} disabled={editBusy}>

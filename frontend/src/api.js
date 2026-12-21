@@ -98,6 +98,23 @@ export function openAttachmentPreview(id) {
   })
 }
 
+export function openReturnSlipPdf(orderId, returnId, downloadName) {
+  return api.blob(`/orders/${orderId}/returns/${returnId}/pdf`).then((res) => res.blob()).then((blob) => {
+    const url = URL.createObjectURL(blob)
+    if (downloadName) {
+      const a = document.createElement('a')
+      a.href = url
+      a.download = downloadName
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+    } else {
+      window.open(url, '_blank', 'noopener')
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 60000)
+  })
+}
+
 export function openOrderPdf(orderId) {
   return api.blob(`/orders/${orderId}/pdf`).then((res) => res.blob()).then((blob) => {
     const url = URL.createObjectURL(blob)
