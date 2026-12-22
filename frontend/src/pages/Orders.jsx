@@ -1645,7 +1645,7 @@ function OrderRegisterDrawer({
 
   const editField = (key, opts = {}) => {
     const col = DRAWER_FIELD_BY_KEY[key]
-    const label = col?.label || key
+    const label = opts.label || col?.label || key
     const value = form[key] ?? ''
     const err = errors[key]
     return (
@@ -1680,7 +1680,7 @@ function OrderRegisterDrawer({
                 </button>
               )}
             </div>
-            <p>{editing ? (form.subject || 'No sub entered') : (reg.subject || o.project_name || 'No project name')}{o.client_name ? ` · ${o.client_name}` : ''}</p>
+            <p>{editing ? (form.subject || 'No sub entered') : (reg.subject || o.project_name || 'No project name')}</p>
             <div className="reg-drawer-tags">
               <span className={`reg-state-pill ${pillTone(editing ? form.status : o.status)}`}>
                 <i /> {editing ? form.status : o.status}
@@ -1695,137 +1695,147 @@ function OrderRegisterDrawer({
         <div className="reg-drawer-body">
           {editing ? (
             <>
-              <div className="reg-section-head">
+              <div className="reg-edit-section">
                 <h4>Overview &amp; Assignment</h4>
-              </div>
-              <div className="reg-drawer-meta reg-drawer-meta-edit">
-                <DrawerField label="Order date">
-                  <input type="date" className={`input input-sm ${errors.order_date ? 'invalid' : ''}`} value={form.order_date || ''}
-                    onChange={(e) => set('order_date', e.target.value)} />
-                  {errors.order_date && <em className="reg-edit-error">{errors.order_date}</em>}
-                </DrawerField>
-                <DrawerField label="Division">
-                  <select className="select input-sm" value={form.division_id || ''}
-                    onChange={(e) => set('division_id', e.target.value)}>
-                    <option value="">No division</option>
-                    {(divisions || []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                  </select>
-                </DrawerField>
-                <DrawerField label="Supply / Substation">
-                  <div className="reg-org-pair">
+                <div className="reg-edit-grid cols-3">
+                  <DrawerField label="Order Date">
+                    <input type="date" className={`input input-sm ${errors.order_date ? 'invalid' : ''}`} value={form.order_date || ''}
+                      onChange={(e) => set('order_date', e.target.value)} />
+                    {errors.order_date && <em className="reg-edit-error">{errors.order_date}</em>}
+                  </DrawerField>
+                  <DrawerField label="Division">
+                    <select className="select input-sm" value={form.division_id || ''}
+                      onChange={(e) => set('division_id', e.target.value)}>
+                      <option value="">No division</option>
+                      {(divisions || []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                    </select>
+                  </DrawerField>
+                  <DrawerField label="Supply / Substation">
                     <select className="select input-sm" value={form.supply_id || ''}
                       disabled={!form.division_id}
                       onChange={(e) => set('supply_id', e.target.value)}>
-                      <option value="">Supply: Not Applicable</option>
+                      <option value="">Not Applicable</option>
                       {units.supplies.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                     </select>
+                  </DrawerField>
+                  <DrawerField label="Substation">
                     <select className="select input-sm" value={form.substation_id || ''}
                       disabled={!form.division_id}
                       onChange={(e) => set('substation_id', e.target.value)}>
-                      <option value="">Substation: Not Applicable</option>
+                      <option value="">Not Applicable</option>
                       {units.substations.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                     </select>
-                  </div>
-                </DrawerField>
-                <DrawerField label="Scheme value (₹)">
-                  <input type="number" min="0" step="0.01" className={`input input-sm ${errors.scheme_value ? 'invalid' : ''}`}
-                    value={form.scheme_value} onChange={(e) => set('scheme_value', e.target.value)} />
-                  {errors.scheme_value && <em className="reg-edit-error">{errors.scheme_value}</em>}
-                </DrawerField>
-                <div className="reg-meta-readonly">
-                  <span>Actual cost</span><strong>{inr(o.actual_cost)}</strong>
+                  </DrawerField>
+                  <DrawerField label="Scheme Value (₹)">
+                    <input type="number" min="0" step="0.01" className={`input input-sm ${errors.scheme_value ? 'invalid' : ''}`}
+                      value={form.scheme_value} onChange={(e) => set('scheme_value', e.target.value)} />
+                    {errors.scheme_value && <em className="reg-edit-error">{errors.scheme_value}</em>}
+                  </DrawerField>
+                  <DrawerField label="Actual Cost">
+                    <input type="text" className="input input-sm reg-readonly-input" value={inr(o.actual_cost)} readOnly
+                      aria-label="Actual cost" />
+                  </DrawerField>
                 </div>
-                <div className="reg-meta-readonly">
-                  <span>Progress</span><strong>{o.progress}% ({o.completed_count}/{o.assignment_count})</strong>
+                <div className="reg-progress-field">
+                  <div className="reg-progress-field-top">
+                    <span>Progress</span>
+                    <strong>{o.progress}% ({o.completed_count}/{o.assignment_count})</strong>
+                  </div>
                   <div className="reg-mini-progress"><Progress value={o.progress || 0} tone="success" /></div>
                 </div>
               </div>
-              <div className="smart-cards reg-edit-cards">
-                <div className="reg-card" style={groupVars(GROUP_BY_KEY.identity)}>
-                  <h5>Identity &amp; Office</h5>
-                  <div className="reg-edit-grid">
-                    <div className="reg-edit-static"><span>Order ID</span><strong>{o.order_number || '—'}</strong></div>
-                    <label className="reg-edit-field wide">
-                      <span>Name of C.C.C</span>
-                      <select className="select input-sm" value={form.company_client_id || ''}
-                        onChange={(e) => set('company_client_id', e.target.value)}>
-                        <option value="">No company / client</option>
-                        {(clients || []).filter((c) => c.active || String(c.id) === String(form.company_client_id)).map((c) => (
-                          <option key={c.id} value={c.id}>{c.short_name || c.name}</option>
-                        ))}
-                      </select>
-                      <em className="reg-edit-preview">{cccLabel || 'No C.C.C selected'}</em>
-                    </label>
-                    {editField('po_number', { placeholder: 'P.O No.' })}
-                    <label className="reg-edit-field wide">
-                      <span>Sub</span>
-                      <textarea className={`textarea input-sm ${errors.subject ? 'invalid' : ''}`} rows={2}
-                        value={form.subject} onChange={(e) => set('subject', e.target.value)}
-                        placeholder="Scope / subject of the work" />
-                      {errors.subject && <em className="reg-edit-error">{errors.subject}</em>}
-                    </label>
-                    {editField('eoffice', { placeholder: 'E-Office No' })}
-                    {editField('asset_id', { placeholder: 'Asset ID' })}
-                    {editField('network', { placeholder: 'Network No' })}
-                  </div>
+
+              <div className="reg-edit-section">
+                <h4>Identity &amp; Office</h4>
+                <div className="reg-edit-grid cols-3">
+                  <DrawerField label="Order ID">
+                    <input type="text" className="input input-sm reg-readonly-input" value={o.order_number || '—'} readOnly
+                      aria-label="Order ID" />
+                  </DrawerField>
+                  <DrawerField label="Name of C.C.C.">
+                    <select className="select input-sm" value={form.company_client_id || ''}
+                      onChange={(e) => set('company_client_id', e.target.value)}>
+                      <option value="">No company / client</option>
+                      {(clients || []).filter((c) => c.active || String(c.id) === String(form.company_client_id)).map((c) => (
+                        <option key={c.id} value={c.id}>{c.short_name || c.name}</option>
+                      ))}
+                    </select>
+                    <em className="reg-edit-preview">{cccLabel || 'No C.C.C selected'}</em>
+                  </DrawerField>
+                  {editField('po_number', { label: 'P.O. Number', placeholder: 'Enter P.O. Number' })}
+                  <label className="reg-edit-field wide">
+                    <span>Subject / Work Description</span>
+                    <textarea className={`textarea input-sm ${errors.subject ? 'invalid' : ''}`} rows={2}
+                      value={form.subject} onChange={(e) => set('subject', e.target.value)}
+                      placeholder="Scope / subject of the work" />
+                    {errors.subject && <em className="reg-edit-error">{errors.subject}</em>}
+                  </label>
+                  {editField('eoffice', { label: 'E-Office No.', placeholder: 'Enter E-Office No.' })}
+                  {editField('asset_id', { label: 'Asset ID', placeholder: 'Enter Asset ID' })}
+                  {editField('network', { label: 'Network No.', placeholder: 'Enter Network No.' })}
                 </div>
-                <div className="reg-card" style={groupVars(GROUP_BY_KEY.loi)}>
-                  <h5>LOI &amp; Schedule</h5>
-                  <div className="reg-edit-grid">
-                    {editField('loi_no', { placeholder: 'L.O.I. No' })}
-                    {editField('loi_date', { type: 'date' })}
-                    {editField('commencement', { type: 'date' })}
-                    {editField('completion', { type: 'date' })}
-                    {errors.completion && <em className="reg-edit-error wide">{errors.completion}</em>}
-                  </div>
+              </div>
+
+              <div className="reg-edit-section">
+                <h4>LOI &amp; Schedule</h4>
+                <div className="reg-edit-grid cols-2">
+                  {editField('loi_no', { label: 'L.O.I. No.', placeholder: 'Enter L.O.I. No.' })}
+                  {editField('loi_date', { label: 'L.O.I. Date', type: 'date' })}
+                  {editField('commencement', { label: 'Commencement Date', type: 'date' })}
+                  {editField('completion', { label: 'Completion Date', type: 'date' })}
+                  {errors.completion && <em className="reg-edit-error wide">{errors.completion}</em>}
                 </div>
-                <div className="reg-card" style={groupVars(GROUP_BY_KEY.po)}>
-                  <h5>PO &amp; Work Info</h5>
-                  <div className="reg-edit-grid">
-                    {editField('note_sheet_no', { placeholder: 'Note Sheet No' })}
-                    {editField('note_sheet_date', { type: 'date' })}
-                    {editField('memo_number', { placeholder: 'Memo No' })}
-                    {editField('memo_date', { type: 'date' })}
-                    {editField('req_no', { placeholder: 'REQ No.' })}
-                  </div>
+              </div>
+
+              <div className="reg-edit-section">
+                <h4>PO &amp; Work Info</h4>
+                <div className="reg-edit-grid cols-2">
+                  {editField('note_sheet_no', { placeholder: 'Note Sheet No' })}
+                  {editField('note_sheet_date', { type: 'date' })}
+                  {editField('memo_number', { placeholder: 'Memo No' })}
+                  {editField('memo_date', { type: 'date' })}
+                  {editField('req_no', { placeholder: 'REQ No.' })}
                 </div>
-                <div className="reg-card" style={groupVars(GROUP_BY_KEY.labour)}>
-                  <h5>Labour Value</h5>
-                  <div className="reg-edit-grid">
-                    <label className="reg-edit-field wide">
-                      <span>Labour Amount (₹)</span>
-                      <input type="number" min="0" step="0.01" className={`input input-sm ${errors.labour ? 'invalid' : ''}`}
-                        value={form.labour} onChange={(e) => set('labour', e.target.value)} />
-                      {errors.labour && <em className="reg-edit-error">{errors.labour}</em>}
-                    </label>
-                  </div>
+              </div>
+
+              <div className="reg-edit-section">
+                <h4>Labour Value</h4>
+                <div className="reg-edit-grid cols-2">
+                  <label className="reg-edit-field">
+                    <span>Labour Amount (₹)</span>
+                    <input type="number" min="0" step="0.01" className={`input input-sm ${errors.labour ? 'invalid' : ''}`}
+                      value={form.labour} onChange={(e) => set('labour', e.target.value)} />
+                    {errors.labour && <em className="reg-edit-error">{errors.labour}</em>}
+                  </label>
                 </div>
-                <div className="reg-card" style={groupVars(GROUP_BY_KEY.billing)}>
-                  <h5>Billing / MB / Remarks</h5>
-                  <div className="reg-edit-grid">
-                    {editField('bill_sent_co_memo', { placeholder: 'Bill Sent Co. Memo' })}
-                    {editField('bill_sent_memo_no', { placeholder: 'Bill Sent & Memo No' })}
-                    {editField('division_memo_no', { placeholder: 'Division Memo No' })}
-                    {editField('mb_no', { placeholder: 'M B No.' })}
-                    {editField('br_no', { placeholder: 'BR No.' })}
-                    <label className="reg-edit-field wide">
-                      <span>Remarks</span>
-                      <textarea className="textarea input-sm" rows={2} value={form.remarks}
-                        onChange={(e) => set('remarks', e.target.value)} />
-                    </label>
-                  </div>
+              </div>
+
+              <div className="reg-edit-section">
+                <h4>Billing / MB / Remarks</h4>
+                <div className="reg-edit-grid cols-2">
+                  {editField('bill_sent_co_memo', { placeholder: 'Bill Sent Co. Memo' })}
+                  {editField('bill_sent_memo_no', { placeholder: 'Bill Sent & Memo No' })}
+                  {editField('division_memo_no', { placeholder: 'Division Memo No' })}
+                  {editField('mb_no', { placeholder: 'M B No.' })}
+                  {editField('br_no', { placeholder: 'BR No.' })}
+                  <label className="reg-edit-field wide">
+                    <span>Remarks</span>
+                    <textarea className="textarea input-sm" rows={2} value={form.remarks}
+                      onChange={(e) => set('remarks', e.target.value)} />
+                  </label>
                 </div>
-                <div className="reg-card" style={groupVars(GROUP_BY_KEY.identity)}>
-                  <h5>Status</h5>
-                  <div className="reg-edit-grid">
-                    <label className="reg-edit-field wide">
-                      <span>Order status</span>
-                      <select className="select input-sm" value={form.status}
-                        onChange={(e) => set('status', e.target.value)}>
-                        {STATUSES.map((s) => <option key={s}>{s}</option>)}
-                      </select>
-                    </label>
-                  </div>
+              </div>
+
+              <div className="reg-edit-section">
+                <h4>Status</h4>
+                <div className="reg-edit-grid cols-2">
+                  <label className="reg-edit-field">
+                    <span>Order status</span>
+                    <select className="select input-sm" value={form.status}
+                      onChange={(e) => set('status', e.target.value)}>
+                      {STATUSES.map((s) => <option key={s}>{s}</option>)}
+                    </select>
+                  </label>
                 </div>
               </div>
             </>
@@ -1834,13 +1844,16 @@ function OrderRegisterDrawer({
               <div className="reg-section-head">
                 <h4>Overview &amp; Assignment</h4>
               </div>
-              <div className="reg-drawer-meta">
-                <div><span>Order date</span><strong>{fmtDate(o.order_date)}</strong></div>
-                <div><span>Division</span><strong>{o.division_name || '—'}</strong></div>
-                <div><span>Supply / Substation</span><strong>{siteLabel(o)}</strong></div>
-                <div><span>Scheme value</span><strong>{inr(o.scheme_value)}</strong></div>
-                <div><span>Actual cost</span><strong>{inr(o.actual_cost)}</strong></div>
-                <div className="reg-progress-cell">
+              <div className="reg-view-overview">
+                <div className="reg-view-overview-grid">
+                  <div><span>Order date</span><strong>{fmtDate(o.order_date)}</strong></div>
+                  <div><span>Division</span><strong>{o.division_name || '—'}</strong></div>
+                  <div><span>Supply / Substation</span><strong>{o.supply_name || siteLabel(o)}</strong></div>
+                  <div><span>Substation</span><strong>{o.substation_name || 'Not Applicable'}</strong></div>
+                  <div><span>Scheme value (₹)</span><strong>{inr(o.scheme_value)}</strong></div>
+                  <div><span>Actual cost</span><strong>{inr(o.actual_cost)}</strong></div>
+                </div>
+                <div className="reg-progress-row">
                   <span>Progress</span>
                   <strong>{o.progress}% ({o.completed_count}/{o.assignment_count})</strong>
                   <div className="reg-mini-progress"><Progress value={o.progress || 0} tone="success" /></div>
@@ -1848,18 +1861,18 @@ function OrderRegisterDrawer({
               </div>
               <div className="reg-view-sections">
                 <RegSection title="Identity & Office" tone="identity">
-                  <div className="reg-view-grid">
+                  <div className="reg-view-grid cols-3">
                     <div><span>Order ID</span><strong>{reg.order_number || '—'}</strong></div>
                     <div><span>Name of C.C.C.</span><strong>{reg.ccc || '—'}</strong></div>
                     <div><span>P.O. Number</span><strong>{reg.po_number || '—'}</strong></div>
-                    <div className="wide"><span>Sub</span><strong>{reg.subject || '—'}</strong></div>
+                    <div className="wide"><span>Subject / Work Description</span><strong>{reg.subject || '—'}</strong></div>
                     <div><span>E-Office No.</span><strong>{reg.eoffice || '—'}</strong></div>
                     <div><span>Asset ID</span><strong>{reg.asset_id || '—'}</strong></div>
                     <div><span>Network No.</span><strong>{reg.network || '—'}</strong></div>
                   </div>
                 </RegSection>
                 <RegSection title="LOI & Schedule" tone="loi">
-                  <div className="reg-view-grid">
+                  <div className="reg-view-grid cols-2">
                     <div><span>L.O.I. No.</span><strong>{reg.loi_no || '—'}</strong></div>
                     <div><span>L.O.I. Date</span><strong>{reg.loi_date || '—'}</strong></div>
                     <div><span>Commencement Date</span><strong>{reg.commencement || '—'}</strong></div>
