@@ -2218,3 +2218,28 @@ body { background: var(--bg); font-family: 'Inter', 'Geist', -apple-system, Blin
   .reg-edit-note { flex: 1 0 100%; }
   .reg-drawer-foot .btn { flex: 1 1 auto; }
 }
+
+/* Colored section tones in work order drawer */
+.reg-edit-section,
+.reg-view-overview,
+.reg-view-section {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--grp-soft, #f8fafc) 82%, #fff), #fff 88px);
+  border-color: color-mix(in srgb, var(--grp-ink, #64748b) 20%, var(--line));
+}
+.reg-edit-section > h4,
+.reg-view-overview > h4,
+.reg-view-section h5 {
+  display: flex; align-items: center; gap: 8px;
+  color: var(--grp-ink, var(--ink));
+  border-bottom: 1px solid color-mix(in srgb, var(--grp-ink, #64748b) 16%, #fff);
+  padding-bottom: 9px; margin-bottom: 14px;
+}
+.reg-edit-section > h4::before,
+.reg-view-section h5::before {
+  content: ''; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--grp-ink, #64748b); flex: 0 0 7px;
+}
+.reg-edit-section .reg-progress-field { background: color-mix(in srgb, var(--grp-soft, #f8fafc) 60%, #fff); border-color: color-mix(in srgb, var(--grp-ink, #64748b) 16%, var(--line)); }
+.reg-edit-section .input.reg-readonly-input { background: color-mix(in srgb, var(--grp-soft, #f8fafc) 66%, #fff); }
+.reg-view-overview-grid span, .reg-view-grid span { color: color-mix(in srgb, var(--grp-ink, #64748b) 58%, var(--ink-3)); }
+.reg-view-overview > h4 { font-size: 13px; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 14px; }

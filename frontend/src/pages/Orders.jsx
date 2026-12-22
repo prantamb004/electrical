@@ -1695,7 +1695,7 @@ function OrderRegisterDrawer({
         <div className="reg-drawer-body">
           {editing ? (
             <>
-              <div className="reg-edit-section">
+              <div className="reg-edit-section" style={groupVars(GROUP_BY_KEY.identity)}>
                 <h4>Overview &amp; Assignment</h4>
                 <div className="reg-edit-grid cols-3">
                   <DrawerField label="Order Date">
@@ -1745,7 +1745,7 @@ function OrderRegisterDrawer({
                 </div>
               </div>
 
-              <div className="reg-edit-section">
+              <div className="reg-edit-section" style={groupVars(GROUP_BY_KEY.identity)}>
                 <h4>Identity &amp; Office</h4>
                 <div className="reg-edit-grid cols-3">
                   <DrawerField label="Order ID">
@@ -1776,7 +1776,7 @@ function OrderRegisterDrawer({
                 </div>
               </div>
 
-              <div className="reg-edit-section">
+              <div className="reg-edit-section" style={groupVars(GROUP_BY_KEY.loi)}>
                 <h4>LOI &amp; Schedule</h4>
                 <div className="reg-edit-grid cols-2">
                   {editField('loi_no', { label: 'L.O.I. No.', placeholder: 'Enter L.O.I. No.' })}
@@ -1787,7 +1787,7 @@ function OrderRegisterDrawer({
                 </div>
               </div>
 
-              <div className="reg-edit-section">
+              <div className="reg-edit-section" style={groupVars(GROUP_BY_KEY.po)}>
                 <h4>PO &amp; Work Info</h4>
                 <div className="reg-edit-grid cols-2">
                   {editField('note_sheet_no', { placeholder: 'Note Sheet No' })}
@@ -1798,7 +1798,7 @@ function OrderRegisterDrawer({
                 </div>
               </div>
 
-              <div className="reg-edit-section">
+              <div className="reg-edit-section" style={groupVars(GROUP_BY_KEY.labour)}>
                 <h4>Labour Value</h4>
                 <div className="reg-edit-grid cols-2">
                   <label className="reg-edit-field">
@@ -1810,7 +1810,7 @@ function OrderRegisterDrawer({
                 </div>
               </div>
 
-              <div className="reg-edit-section">
+              <div className="reg-edit-section" style={groupVars(GROUP_BY_KEY.billing)}>
                 <h4>Billing / MB / Remarks</h4>
                 <div className="reg-edit-grid cols-2">
                   {editField('bill_sent_co_memo', { placeholder: 'Bill Sent Co. Memo' })}
@@ -1826,7 +1826,7 @@ function OrderRegisterDrawer({
                 </div>
               </div>
 
-              <div className="reg-edit-section">
+              <div className="reg-edit-section" style={groupVars(GROUP_BY_KEY.identity)}>
                 <h4>Status</h4>
                 <div className="reg-edit-grid cols-2">
                   <label className="reg-edit-field">
@@ -1841,10 +1841,8 @@ function OrderRegisterDrawer({
             </>
           ) : (
             <>
-              <div className="reg-section-head">
+              <div className="reg-view-overview" style={groupVars(GROUP_BY_KEY.identity)}>
                 <h4>Overview &amp; Assignment</h4>
-              </div>
-              <div className="reg-view-overview">
                 <div className="reg-view-overview-grid">
                   <div><span>Order date</span><strong>{fmtDate(o.order_date)}</strong></div>
                   <div><span>Division</span><strong>{o.division_name || '—'}</strong></div>
