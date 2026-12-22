@@ -3860,11 +3860,8 @@ def work_order_report_payload(o):
             round(float(approved_qty(item)), 4),
             round(float(item.get("received_quantity") or 0), 4),
             round(float(item.get("consumption") or 0), 4),
-            round(max(0.0, float(item.get("available_return_quantity") or 0)), 4),
             round(float(item.get("returned_quantity") or 0), 4),
-            round(max(0.0, float(item.get("net_quantity") or 0)), 4),
-            round(max(0.0, float(item.get("remaining_quantity") or 0)), 4),
-            round(max(0.0, float(item.get("net_retained_quantity") or 0)), 4),
+            round(max(0.0, float(item.get("available_return_quantity") or 0)), 4),
             ", ".join(item.get("asset_ids") or []) or "—",
             item.get("receipt_status") or "",
         ])

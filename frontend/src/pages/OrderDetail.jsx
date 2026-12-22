@@ -1077,20 +1077,21 @@ function applyLineCalcs(grid) {
   const consumptionIdx = gridFieldIndex(grid, 'consumption')
   const netQtyIdx = gridFieldIndex(grid, 'net_quantity')
   const receivedIdx = gridFieldIndex(grid, 'received_quantity')
-  const remainingIdx = gridFieldIndex(grid, 'remaining_quantity')
+  const returnedIdx = gridFieldIndex(grid, 'returned_quantity')
+  const availableIdx = gridFieldIndex(grid, 'available_return_quantity')
   const qtyIdx = gridFieldIndex(grid, 'quantity')
   const headers = grid?.headers || []
   const rows = (applied.rows || []).map((row) => {
     const next = headers.map((_, i) => (row && row[i] != null ? row[i] : ''))
-    if (remainingIdx >= 0) {
-      const approved = approvedIdx >= 0 ? (parseSheetNum(next[approvedIdx]) ?? 0) : 0
+    const consumption = consumptionIdx >= 0 ? (parseSheetNum(next[consumptionIdx]) ?? 0) : 0
+    if (availableIdx >= 0) {
       const received = receivedIdx >= 0 ? (parseSheetNum(next[receivedIdx]) || 0) : 0
-      next[remainingIdx] = Math.round((approved - received) * 10000) / 10000
+      const returned = returnedIdx >= 0 ? (parseSheetNum(next[returnedIdx]) || 0) : 0
+      next[availableIdx] = Math.max(0, Math.round((received - consumption - returned) * 10000) / 10000)
     }
     if (netQtyIdx >= 0) {
       let approved = approvedIdx >= 0 ? parseSheetNum(next[approvedIdx]) : null
       if (approved == null && qtyIdx >= 0) approved = parseSheetNum(next[qtyIdx])
-      const consumption = consumptionIdx >= 0 ? (parseSheetNum(next[consumptionIdx]) ?? 0) : 0
       if (approved != null) next[netQtyIdx] = Math.round((approved - consumption) * 10000) / 10000
     }
     return next
@@ -1777,7 +1778,7 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn, section =
         )}
         emptyTitle="No description rows"
         emptyMessage="Rows pasted or uploaded in Create Work Order appear here."
-        hint="Edit this table like Excel. Amount is Quantity x Rate. Consumption is admin-only and cannot exceed the approved quantity. Asset IDs appear when Consumption is above zero: add up to one Asset ID per consumed unit; they are optional and can be filled in later, but excess IDs must be removed before saving if consumption is reduced. Net Quantity is Approved Quantity minus Consumption and is calculated automatically. Remaining is Approved Quantity minus Issue Qty. Paste an Approved Quantity column onto matching rows. Req No, Project Id, Order No, Network No, PO No and Reservation No are editable per row. Issue Qty, Remaining, Returned, Net and Status stay calculated."
+        hint="Edit this table like Excel. Amount is Quantity x Rate. Consumption is admin-only and cannot exceed the approved quantity. Asset IDs appear when Consumption is above zero: add up to one Asset ID per consumed unit; they are optional and can be filled in later, but excess IDs must be removed before saving if consumption is reduced. Available Return Qty is Issue Qty minus Consumption minus Returned Quantity and is calculated automatically. Paste an Approved Quantity column onto matching rows. Req No, Project Id, Order No, Network No, PO No and Reservation No are editable per row. Issue Qty, Returned, Available Return Qty and Status stay calculated."
         editing={descEdit}
         busy={descBusy}
         error={descError}
@@ -1790,7 +1791,7 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn, section =
         }}
         onCancel={() => { setDescEdit(false); setDescError('') }}
         onSave={() => saveKind('material_description', descGrid, setDescBusy, setDescError, setDescEdit)}
-        readOnlyCols={isAdmin ? [5, 16, 17, 18, 19, 20] : [5, 13, 14, 15, 16, 17, 18, 19, 20]}
+        readOnlyCols={isAdmin ? [5, 16, 17, 18] : [5, 13, 14, 15, 16, 17, 18]}
         onCellInvalid={(msg) => setDescError(msg || '')}
         showSundry
         sundryPercent={sundryPercent}
@@ -1820,9 +1821,8 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn, section =
                    <th className="num">Consumption</th>
                    <th>Asset IDs</th>
                    <th className="num">Returned</th>
-                   <th className="num">Net Quantity</th>
-                   <th className="num">Remaining</th>
-                   <th className="num">Net</th><th>Status</th>
+                   <th className="num">Available Return Qty</th>
+                   <th>Status</th>
                 </tr></thead>
                 <tbody>
                   {descRows.map((m, i) => (
@@ -1844,9 +1844,7 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn, section =
                        <td className="num">{qty(m.consumption)}</td>
                        <td className="asset-view-cell"><AssetIdsView material={m} /></td>
                        <td className="num">{qty(m.returned_quantity)}</td>
-                       <td className="num">{qty(m.net_quantity)}</td>
-                       <td className="num">{qty(m.remaining_quantity)}</td>
-                       <td className="num">{qty(m.net_retained_quantity)}</td>
+                       <td className="num">{qty(m.available_return_quantity)}</td>
                       <td><Badge tone={statusTone(m.receipt_status || 'Not Received')} dot>{m.receipt_status || 'Not Received'}</Badge></td>
                     </tr>
                   ))}

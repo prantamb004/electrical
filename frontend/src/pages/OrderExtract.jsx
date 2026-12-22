@@ -338,8 +338,8 @@ export const DESC_SHEET_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate
 export const DESC_SHEET_KEYS = ['material_code', 'material_description', 'unit', 'unit_rate', 'quantity', 'total_quantity', 'total_amount', 'consumption', 'asset_ids', 'net_quantity']
 export const DESC_REF_HEADERS = ['Req No', 'Project Id', 'Order No', 'Network No', 'PO No', 'Reservation No']
 export const DESC_REF_KEYS = ['req_no', 'project_id', 'order_no', 'network_number', 'po_number', 'reservation_number']
-export const DESC_ORDER_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Amount', ...DESC_REF_HEADERS, 'Approved Quantity', 'Issue Qty', 'Consumption', 'Asset IDs', 'Returned', 'Net Quantity', 'Remaining', 'Net', 'Status']
-export const DESC_ORDER_KEYS = ['material_code', 'material_description', 'unit', 'unit_rate', 'quantity', 'total_amount', ...DESC_REF_KEYS, 'approved_quantity', 'received_quantity', 'consumption', 'asset_ids', 'returned_quantity', 'net_quantity', 'remaining_quantity', 'net_retained_quantity', 'receipt_status']
+export const DESC_ORDER_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Amount', ...DESC_REF_HEADERS, 'Approved Quantity', 'Issue Qty', 'Consumption', 'Asset IDs', 'Returned', 'Available Return Qty', 'Status']
+export const DESC_ORDER_KEYS = ['material_code', 'material_description', 'unit', 'unit_rate', 'quantity', 'total_amount', ...DESC_REF_KEYS, 'approved_quantity', 'received_quantity', 'consumption', 'asset_ids', 'returned_quantity', 'available_return_quantity', 'receipt_status']
 export const RECEIPT_SHEET_HEADERS = ['SIN / Ref', 'Date', 'Material Code', 'Description', 'Unit', 'Rate', 'Issue Qty', 'Amount', 'Recorded By', 'Remarks']
 export const RECEIPT_SHEET_KEYS = ['receipt_number', 'receipt_date', 'material_code', 'description', 'unit', 'unit_rate', 'quantity', 'total_amount', 'recorded_by', 'note_remarks']
 export const RETURN_SHEET_HEADERS = ['Sl No', 'SRN / Ref', 'Return Date', 'Material Code', 'Description', 'Unit', 'Returned Quantity', 'Total Quantity', 'Recorded By', 'Return Note']
@@ -348,8 +348,8 @@ export const RETURN_CREATE_HEADERS = ['Material Code', 'Description', 'Unit', 'Q
 export const RETURN_CREATE_KEYS = ['material_code', 'material_description', 'unit', 'quantity', 'total_quantity', 'remarks']
 export const STOCK_SHEET_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Amount', 'Remarks']
 export const STOCK_SHEET_KEYS = ['material_code', 'description', 'unit', 'unit_rate', 'quantity', 'total_amount', 'remarks']
-export const DESC_DETAIL_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Total Quantity', 'Amount', 'Approved Quantity', 'Issue Qty', 'Consumption', 'Asset IDs', 'Returned', 'Net Quantity', 'Remaining', 'Net', 'Status']
-export const DESC_DETAIL_KEYS = ['material_code', 'material_description', 'unit', 'unit_rate', 'quantity', 'total_quantity', 'total_amount', 'approved_quantity', 'received_quantity', 'consumption', 'asset_ids', 'returned_quantity', 'net_quantity', 'remaining_quantity', 'net_retained_quantity', 'receipt_status']
+export const DESC_DETAIL_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Total Quantity', 'Amount', 'Approved Quantity', 'Issue Qty', 'Consumption', 'Asset IDs', 'Returned', 'Available Return Qty', 'Status']
+export const DESC_DETAIL_KEYS = ['material_code', 'material_description', 'unit', 'unit_rate', 'quantity', 'total_quantity', 'total_amount', 'approved_quantity', 'received_quantity', 'consumption', 'asset_ids', 'returned_quantity', 'available_return_quantity', 'receipt_status']
 const SHEET_EMPTY_ROWS = 8
 const SHEET_MODES = {
   description: { headers: DESC_SHEET_HEADERS, keys: DESC_SHEET_KEYS },
@@ -397,6 +397,7 @@ const HEADER_FIELD_ALIASES = [
   ['consumption', ['consumption', 'consumed', 'consumed quantity', 'consumed qty']],
   ['asset_ids', ['asset id', 'asset ids', 'asset id(s)', 'asset ids (s)', 'asset']],
   ['net_quantity', ['net quantity', 'net qty']],
+  ['available_return_quantity', ['available return qty', 'available return quantity', 'available qty']],
 ]
 
 function blankSheetRows(headers) {

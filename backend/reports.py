@@ -1434,15 +1434,15 @@ def build_work_order_workbook(payload):
     mat_headers = [
         "Sl. No.", "Material Code", "Material Description", "Unit", "Rate (INR)",
         "Ordered Quantity", "Total Quantity", "Amount (INR)", "Approved Quantity", "Issue Qty",
-        "Consumption", "Available Return Quantity", "Returned", "Net Quantity", "Remaining", "Net Retained Quantity", "Asset IDs", "Receipt Status",
+        "Consumption", "Returned", "Available Return Quantity", "Asset IDs", "Receipt Status",
     ]
     mat_rows = payload.get("materials") or []
     _write_wo_table(
         mat_ws, mat_headers, mat_rows, start=row,
-        money_cols={5, 8}, qty_cols={6, 7, 9, 10, 11, 12, 13, 14, 15, 16},
+        money_cols={5, 8}, qty_cols={6, 7, 9, 10, 11, 12, 13},
         empty_message="No description of material recorded for this work order.",
-        formula_total_cols={6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16} if mat_rows else None,
-        widths={1: 12, 2: 18, 3: 42, 4: 12, 5: 16, 17: 24, 18: 20},
+        formula_total_cols={6, 7, 8, 9, 10, 11, 12, 13} if mat_rows else None,
+        widths={1: 12, 2: 18, 3: 42, 4: 12, 5: 16, 14: 24, 15: 20},
     )
     _wo_print(mat_ws, company_name, order_number, generated, "Description of Material")
 
