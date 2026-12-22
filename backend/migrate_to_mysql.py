@@ -55,6 +55,7 @@ TABLE_ORDER = [
     "attachments",
     "order_extract_jobs",
     "order_materials",
+    "order_material_assets",
     "material_returns",
     "material_receipt_lines",
     "material_purchase_lines",

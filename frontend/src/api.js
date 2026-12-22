@@ -213,6 +213,29 @@ function filenameFromDisposition(header, fallback) {
   return fallback
 }
 
+export function downloadOrdersRegister(filters, columns, format = 'excel') {
+  const params = new URLSearchParams()
+  Object.entries(filters || {}).forEach(([k, v]) => { if (v) params.set(k, v) })
+  if (columns && columns.length) params.set('columns', columns.join(','))
+  params.set('format', format)
+  const stamp = new Date().toISOString().slice(0, 10)
+  const engine = format === 'csv' ? 'csv' : 'xlsx'
+  const fallback = `Work_Orders_Register_${stamp}.${engine}`
+  return api.blob(`/orders/export?${params.toString()}`).then((res) => {
+    const name = filenameFromDisposition(res.headers.get('Content-Disposition'), fallback)
+    return res.blob().then((blob) => {
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = name
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 4000)
+    })
+  })
+}
+
 export function downloadMaterialMovementReport(filters) {
   const params = new URLSearchParams()
   Object.entries(filters || {}).forEach(([k, v]) => { if (v) params.set(k, v) })

@@ -15,7 +15,7 @@ from app import app, db
 from models import (
     AdvanceRecovery, Assignment, AssignmentPayment, Attachment, AuditLog,
     Division, Expense, LabourAdvance, LabourAttendance, Labourer, Material,
-    MaterialCatalog, OrderExtractJob, OrderMaterial, SalaryPayment,
+    MaterialCatalog, OrderExtractJob, OrderMaterial, OrderMaterialAsset, SalaryPayment,
     SalarySettlement, SalarySettlementLine, StockItem, Substation, Supply,
     WageHistory, WorkOrder, assignment_labourers,
 )
@@ -46,7 +46,7 @@ def reset():
         models = (
             AdvanceRecovery, SalaryPayment, SalarySettlementLine, SalarySettlement,
             LabourAttendance, LabourAdvance, WageHistory, AssignmentPayment,
-            OrderMaterial, OrderExtractJob, Attachment, Expense, Material,
+            OrderMaterialAsset, OrderMaterial, OrderExtractJob, Attachment, Expense, Material,
             Assignment, WorkOrder, Labourer, Supply, Substation, Division,
             StockItem, AuditLog,
         )

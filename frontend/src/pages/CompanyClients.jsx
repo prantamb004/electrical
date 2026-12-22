@@ -6,7 +6,7 @@ import {
   Card, Badge, Loading, SearchBox, Pagination, Empty, Modal, Field, Spinner, ConfirmDialog, Tabs,
 } from '../components/ui'
 
-const blank = { name: '', vendor_code: '', active: true }
+const blank = { name: '', short_name: '', vendor_code: '', active: true }
 
 export default function CompanyClients() {
   const [rows, setRows] = useState([])
@@ -34,7 +34,7 @@ export default function CompanyClients() {
   const openForm = (row) => {
     setEditing(row || null)
     setErrors({}); setServerError('')
-    setForm(row ? { name: row.name, vendor_code: row.vendor_code || '', active: row.active !== false } : blank)
+    setForm(row ? { name: row.name, short_name: row.short_name || '', vendor_code: row.vendor_code || '', active: row.active !== false } : blank)
     setOpen(true)
   }
 
@@ -45,7 +45,7 @@ export default function CompanyClients() {
     if (Object.keys(e).length) return
     setBusy(true); setServerError('')
     try {
-      const payload = { name: form.name.trim(), vendor_code: form.vendor_code.trim(), active: form.active }
+      const payload = { name: form.name.trim(), short_name: form.short_name.trim().toUpperCase(), vendor_code: form.vendor_code.trim(), active: form.active }
       if (editing) await api.put(`/company-clients/${editing.id}`, payload)
       else await api.post('/company-clients', payload)
       toast.success(editing ? 'Company / Client updated' : 'Company / Client added')
@@ -74,7 +74,7 @@ export default function CompanyClients() {
     if (activeTab === 'inactive' && r.active) return false
     if (search) {
       const t = search.toLowerCase()
-      if (!`${r.name} ${r.vendor_code}`.toLowerCase().includes(t)) return false
+      if (!`${r.name} ${r.short_name} ${r.vendor_code}`.toLowerCase().includes(t)) return false
     }
     return true
   }), [rows, activeTab, search])
@@ -128,6 +128,7 @@ export default function CompanyClients() {
               <table className="data">
                 <thead>
                   <tr>
+                    <th>Short form</th>
                     <th>Company / Client</th>
                     <th>Vendor Code</th>
                     <th className="num">Orders</th>
@@ -138,6 +139,7 @@ export default function CompanyClients() {
                 <tbody>
                   {paged.map((r) => (
                     <tr key={r.id}>
+                      <td className="mono">{r.short_name || '—'}</td>
                       <td>
                         <div className="cell-main">
                           <strong>{r.name}</strong>
@@ -182,6 +184,10 @@ export default function CompanyClients() {
           <Field label="Company / Client name" required error={errors.name} className="span-2">
             <input className={`input ${errors.name ? 'invalid' : ''}`} value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. WBSEDCL" />
+          </Field>
+          <Field label="Short form" hint="Shown in the C.C.C register column, e.g. WBSEDCL. Leave blank to derive from initials." className="span-2">
+            <input className="input" value={form.short_name}
+              onChange={(e) => setForm({ ...form, short_name: e.target.value.toUpperCase() })} placeholder="e.g. WBSEDCL" />
           </Field>
           <Field label="Vendor Code" className="span-2">
             <input className="input" value={form.vendor_code}

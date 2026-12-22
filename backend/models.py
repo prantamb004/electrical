@@ -75,10 +75,25 @@ class Division(db.Model):
         return data
 
 
+CLIENT_SHORT_STOPWORDS = {"of", "and", "the", "&"}
+
+
+def derive_client_short_name(name):
+    text = "".join(ch if ch.isalnum() else " " for ch in (name or ""))
+    words = [w for w in text.split() if w]
+    if not words:
+        return ""
+    if len(words) == 1:
+        return words[0][:20].upper()
+    letters = [w[0].upper() for w in words if w.lower() not in CLIENT_SHORT_STOPWORDS]
+    return "".join(letters)[:20]
+
+
 class CompanyClient(db.Model):
     __tablename__ = "company_clients"
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(200), unique=True, nullable=False)
+    short_name = db.Column(db.String(40), default="")
     vendor_code = db.Column(db.String(80), default="")
     active = db.Column(db.Boolean, default=True)
     created_at = db.Column(DateTime, default=datetime.utcnow)
@@ -91,6 +106,7 @@ class CompanyClient(db.Model):
             "id": self.id,
             "name": self.name,
             "company_client_name": self.name,
+            "short_name": (self.short_name or "").strip() or derive_client_short_name(self.name),
             "vendor_code": self.vendor_code or "",
             "active": self.active,
             "status": "Active" if self.active else "Inactive",
@@ -254,10 +270,21 @@ class WorkOrder(db.Model):
     plant = db.Column(db.String(160), default="")
     store_name = db.Column(db.String(200), default="")
     memo_number = db.Column(db.String(80), default="")
+    memo_date = db.Column(db.Date, nullable=True)
     po_number = db.Column(db.String(80), default="")
     po_date = db.Column(db.Date, nullable=True)
     due_date = db.Column(db.Date, nullable=True)
     completion_date = db.Column(db.Date, nullable=True)
+    asset_id = db.Column(db.String(160), default="")
+    loi_number = db.Column(db.String(80), default="")
+    loi_date = db.Column(db.Date, nullable=True)
+    note_sheet_no = db.Column(db.String(160), default="")
+    note_sheet_date = db.Column(db.Date, nullable=True)
+    bill_sent_company_memo = db.Column(db.String(200), default="")
+    bill_sent_memo_no = db.Column(db.String(200), default="")
+    division_memo_no = db.Column(db.String(160), default="")
+    mb_no = db.Column(db.String(80), default="")
+    br_no = db.Column(db.String(80), default="")
     project_id = db.Column(db.String(80), default="")
     wbs_number = db.Column(db.String(80), default="")
     network_number = db.Column(db.String(80), default="")
@@ -317,9 +344,20 @@ class WorkOrder(db.Model):
             "plant": self.plant or "",
             "store_name": self.store_name or "",
             "memo_number": self.memo_number or "",
+            "memo_date": self.memo_date.isoformat() if self.memo_date else None,
             "po_number": self.po_number or "",
             "po_date": self.po_date.isoformat() if self.po_date else None,
             "due_date": self.due_date.isoformat() if self.due_date else None,
+            "asset_id": self.asset_id or "",
+            "loi_number": self.loi_number or "",
+            "loi_date": self.loi_date.isoformat() if self.loi_date else None,
+            "note_sheet_no": self.note_sheet_no or "",
+            "note_sheet_date": self.note_sheet_date.isoformat() if self.note_sheet_date else None,
+            "bill_sent_company_memo": self.bill_sent_company_memo or "",
+            "bill_sent_memo_no": self.bill_sent_memo_no or "",
+            "division_memo_no": self.division_memo_no or "",
+            "mb_no": self.mb_no or "",
+            "br_no": self.br_no or "",
             "commencement_date": self.due_date.isoformat() if self.due_date else None,
             "completion_date": self.completion_date.isoformat() if self.completion_date else None,
             "project_id": self.project_id or "",
@@ -890,6 +928,10 @@ class OrderMaterial(db.Model):
 
     catalog = db.relationship("MaterialCatalog", foreign_keys=[catalog_id])
     extract_job = db.relationship("OrderExtractJob", foreign_keys=[extract_job_id])
+    assets = db.relationship(
+        "OrderMaterialAsset", backref="order_material", lazy="select",
+        foreign_keys="OrderMaterialAsset.order_material_id", order_by="OrderMaterialAsset.id",
+    )
 
     def to_dict(self):
         flags = []
@@ -940,10 +982,56 @@ class OrderMaterial(db.Model):
             "approved_quantity": self.approved_quantity,
             "consumption": round(consumption_value, 4),
             "net_quantity": net_quantity,
+            "asset_ids": [a.asset_id for a in (self.assets or []) if a.active],
+            "assets": [a.to_dict() for a in (self.assets or []) if a.active],
             "source": self.source or "Extracted",
             "confidence": self.confidence or "medium",
             "flags": flags,
             "dedupe_key": self.dedupe_key or "",
+        }
+
+
+class OrderMaterialAsset(db.Model):
+    """Individual Asset ID linked to a Description of Material consumption entry."""
+    __tablename__ = "order_material_assets"
+    id = db.Column(db.Integer, primary_key=True)
+    order_id = db.Column(db.Integer, db.ForeignKey("work_orders.id"), nullable=False)
+    order_material_id = db.Column(db.Integer, db.ForeignKey("order_materials.id"), nullable=False)
+    material_id = db.Column(db.Integer, nullable=True)
+    material_code = db.Column(db.String(80), default="")
+    asset_id = db.Column(db.String(160), nullable=False)
+    consumption_reference = db.Column(db.String(160), default="")
+    consumption_quantity = db.Column(db.Double, default=0)
+    active = db.Column(db.Boolean, default=True)
+    created_at = db.Column(DateTime, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), default="admin")
+    updated_at = db.Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_by = db.Column(db.String(80), default="admin")
+    removed_at = db.Column(DateTime, nullable=True)
+    removed_by = db.Column(db.String(80), default="")
+
+    __table_args__ = (
+        db.Index("ix_order_material_assets_order_id", "order_id"),
+        db.Index("ix_order_material_assets_material_row", "order_material_id"),
+    )
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "order_id": self.order_id,
+            "work_order_id": self.order_id,
+            "order_material_id": self.order_material_id,
+            "material_row_id": self.order_material_id,
+            "material_id": self.material_id,
+            "material_code": self.material_code or "",
+            "asset_id": self.asset_id,
+            "consumption_reference": self.consumption_reference or "",
+            "consumption_quantity": self.consumption_quantity,
+            "active": bool(self.active),
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "created_by": self.created_by or "",
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+            "updated_by": self.updated_by or "",
         }
 
 

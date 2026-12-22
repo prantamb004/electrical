@@ -17,6 +17,7 @@ const FIELD_DEFS = [
   ['po_number', 'PO number', false],
   ['po_date', 'PO date', false],
   ['memo_number', 'Memo number', false],
+  ['memo_date', 'Memo date', false],
   ['due_date', 'Date of commencement', true],
   ['completion_date', 'Date of completion', true],
   ['division', 'Division', false],
@@ -31,6 +32,16 @@ const FIELD_DEFS = [
   ['reservation_number', 'Reservation number', false],
   ['req_no', 'Req No', false],
   ['reference_number', 'Reference number', false],
+  ['asset_id', 'Asset ID', false],
+  ['loi_number', 'L.O.I. No', false],
+  ['loi_date', 'L.O.I. Date', false],
+  ['note_sheet_no', 'Note Sheet No', false],
+  ['note_sheet_date', 'Note Sheet date', false],
+  ['bill_sent_company_memo', 'Bill Sent Co. Memo', false],
+  ['bill_sent_memo_no', 'Bill Sent & Memo No', false],
+  ['division_memo_no', 'Division Memo No', false],
+  ['mb_no', 'M B No.', false],
+  ['br_no', 'BR No.', false],
   ['work_location', 'Work location', false],
   ['labour_value', 'Total labour value (₹)', false],
   ['scheme_value', 'Total scheme value (₹)', false],
@@ -39,7 +50,7 @@ const FIELD_DEFS = [
 ]
 
 const MONEY_KEYS = new Set(['labour_value', 'scheme_value', 'tax_amount', 'document_total'])
-const DATE_KEYS = new Set(['order_date', 'po_date', 'due_date', 'completion_date'])
+const DATE_KEYS = new Set(['order_date', 'po_date', 'due_date', 'completion_date', 'memo_date', 'loi_date', 'note_sheet_date'])
 export const blankRow = (kind = 'material_service') => ({
   table_index: 0, row_index: 0, serial_no: '', material_code: '',
   description: '', material_description: '', hsn_sac: '', unit: '',
@@ -48,7 +59,7 @@ export const blankRow = (kind = 'material_service') => ({
   confidence: 'high', flags: [], catalog_id: null, catalog_name: '',
   kind, extract_job_id: null, id: null, order_material_id: null,
   name: '', category: '', supplier_name: '', reorder_level: '', unit_price: '',
-  approved_quantity: '', consumption: '', net_quantity: '',
+  approved_quantity: '', consumption: '', asset_ids: [], net_quantity: '',
 })
 
 export function flattenFields(extracted) {
@@ -323,12 +334,12 @@ export const SERVICE_SHEET_HEADERS = ['HSN/SAC', 'Description', 'UoM', 'Rate', '
 export const SERVICE_SHEET_KEYS = ['hsn_sac', 'description', 'unit', 'unit_rate', 'quantity', 'total_quantity', 'total_amount', 'consumption', 'net_quantity']
 export const SERVICE_ORDER_HEADERS = ['HSN/SAC', 'Description', 'UoM', 'Rate', 'Qnty', 'Amount', 'Consumption', 'Net Quantity']
 export const SERVICE_ORDER_KEYS = ['hsn_sac', 'description', 'unit', 'unit_rate', 'quantity', 'total_amount', 'consumption', 'net_quantity']
-export const DESC_SHEET_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Total Quantity', 'Amount', 'Consumption', 'Net Quantity']
-export const DESC_SHEET_KEYS = ['material_code', 'material_description', 'unit', 'unit_rate', 'quantity', 'total_quantity', 'total_amount', 'consumption', 'net_quantity']
+export const DESC_SHEET_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Total Quantity', 'Amount', 'Consumption', 'Asset IDs', 'Net Quantity']
+export const DESC_SHEET_KEYS = ['material_code', 'material_description', 'unit', 'unit_rate', 'quantity', 'total_quantity', 'total_amount', 'consumption', 'asset_ids', 'net_quantity']
 export const DESC_REF_HEADERS = ['Req No', 'Project Id', 'Order No', 'Network No', 'PO No', 'Reservation No']
 export const DESC_REF_KEYS = ['req_no', 'project_id', 'order_no', 'network_number', 'po_number', 'reservation_number']
-export const DESC_ORDER_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Amount', ...DESC_REF_HEADERS, 'Approved Quantity', 'Issue Qty', 'Consumption', 'Returned', 'Net Quantity', 'Remaining', 'Net', 'Status']
-export const DESC_ORDER_KEYS = ['material_code', 'material_description', 'unit', 'unit_rate', 'quantity', 'total_amount', ...DESC_REF_KEYS, 'approved_quantity', 'received_quantity', 'consumption', 'returned_quantity', 'net_quantity', 'remaining_quantity', 'net_retained_quantity', 'receipt_status']
+export const DESC_ORDER_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Amount', ...DESC_REF_HEADERS, 'Approved Quantity', 'Issue Qty', 'Consumption', 'Asset IDs', 'Returned', 'Net Quantity', 'Remaining', 'Net', 'Status']
+export const DESC_ORDER_KEYS = ['material_code', 'material_description', 'unit', 'unit_rate', 'quantity', 'total_amount', ...DESC_REF_KEYS, 'approved_quantity', 'received_quantity', 'consumption', 'asset_ids', 'returned_quantity', 'net_quantity', 'remaining_quantity', 'net_retained_quantity', 'receipt_status']
 export const RECEIPT_SHEET_HEADERS = ['SIN / Ref', 'Date', 'Material Code', 'Description', 'Unit', 'Rate', 'Issue Qty', 'Amount', 'Recorded By', 'Remarks']
 export const RECEIPT_SHEET_KEYS = ['receipt_number', 'receipt_date', 'material_code', 'description', 'unit', 'unit_rate', 'quantity', 'total_amount', 'recorded_by', 'note_remarks']
 export const RETURN_SHEET_HEADERS = ['Sl No', 'SRN / Ref', 'Return Date', 'Material Code', 'Description', 'Unit', 'Returned Quantity', 'Total Quantity', 'Recorded By', 'Return Note']
@@ -337,8 +348,8 @@ export const RETURN_CREATE_HEADERS = ['Material Code', 'Description', 'Unit', 'Q
 export const RETURN_CREATE_KEYS = ['material_code', 'material_description', 'unit', 'quantity', 'total_quantity', 'remarks']
 export const STOCK_SHEET_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Amount', 'Remarks']
 export const STOCK_SHEET_KEYS = ['material_code', 'description', 'unit', 'unit_rate', 'quantity', 'total_amount', 'remarks']
-export const DESC_DETAIL_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Total Quantity', 'Amount', 'Approved Quantity', 'Issue Qty', 'Consumption', 'Returned', 'Net Quantity', 'Remaining', 'Net', 'Status']
-export const DESC_DETAIL_KEYS = ['material_code', 'material_description', 'unit', 'unit_rate', 'quantity', 'total_quantity', 'total_amount', 'approved_quantity', 'received_quantity', 'consumption', 'returned_quantity', 'net_quantity', 'remaining_quantity', 'net_retained_quantity', 'receipt_status']
+export const DESC_DETAIL_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Total Quantity', 'Amount', 'Approved Quantity', 'Issue Qty', 'Consumption', 'Asset IDs', 'Returned', 'Net Quantity', 'Remaining', 'Net', 'Status']
+export const DESC_DETAIL_KEYS = ['material_code', 'material_description', 'unit', 'unit_rate', 'quantity', 'total_quantity', 'total_amount', 'approved_quantity', 'received_quantity', 'consumption', 'asset_ids', 'returned_quantity', 'net_quantity', 'remaining_quantity', 'net_retained_quantity', 'receipt_status']
 const SHEET_EMPTY_ROWS = 8
 const SHEET_MODES = {
   description: { headers: DESC_SHEET_HEADERS, keys: DESC_SHEET_KEYS },
@@ -384,6 +395,7 @@ const HEADER_FIELD_ALIASES = [
   ['reservation_number', ['reservation no', 'reservation number', 'reservation']],
   ['approved_quantity', ['approved quantity', 'approved qty', 'approved qnty', 'approved']],
   ['consumption', ['consumption', 'consumed', 'consumed quantity', 'consumed qty']],
+  ['asset_ids', ['asset id', 'asset ids', 'asset id(s)', 'asset ids (s)', 'asset']],
   ['net_quantity', ['net quantity', 'net qty']],
 ]
 
@@ -403,7 +415,135 @@ function rowMetaFrom(row) {
     'serial_no', 'total_quantity'].forEach((key) => {
     if (row[key] != null && row[key] !== '') meta[key] = row[key]
   })
+  if (Array.isArray(row.asset_ids) && row.asset_ids.length) meta.asset_ids = [...row.asset_ids]
   return meta
+}
+
+export function assetIdsFromCell(value) {
+  if (Array.isArray(value)) {
+    return value.map((v) => String(v == null ? '' : v).trim()).filter(Boolean)
+  }
+  const text = String(value == null ? '' : value).trim()
+  if (!text) return []
+  return text.split(',').map((v) => v.trim()).filter(Boolean)
+}
+
+export function formatAssetIdsForCell(value) {
+  const ids = assetIdsFromCell(value)
+  return ids.join(', ')
+}
+
+export function requiredAssetCount(consumptionValue) {
+  const value = Number(consumptionValue)
+  if (!Number.isFinite(value) || value <= 0.0001) return 0
+  if (Math.abs(value - Math.round(value)) <= 0.0001) return Math.round(value)
+  return Math.ceil(value)
+}
+
+export function mergeAssetIds(existing, incoming) {
+  const out = []
+  const seen = new Set()
+  ;[...assetIdsFromCell(existing), ...assetIdsFromCell(incoming)].forEach((id) => {
+    const key = id.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push(id)
+  })
+  return out
+}
+
+export function assetIdsIssue(assetIds, consumptionValue, label = 'this material') {
+  const ids = assetIdsFromCell(assetIds)
+  const required = requiredAssetCount(consumptionValue)
+  if (required === 0) {
+    if (ids.length) return `Asset IDs cannot be recorded when consumption is zero for ${label}. Remove all Asset IDs before saving.`
+    return ''
+  }
+  if (ids.length > required) {
+    const excess = ids.length - required
+    return `Consumption ${Number(consumptionValue)} allows only ${required} Asset ID${required === 1 ? '' : 's'} for ${label}; remove ${excess} excess Asset ID${excess === 1 ? '' : 's'} before saving`
+  }
+  return ''
+}
+
+function AssetIdsEditor({ ids, required, materialCode, onCommit, onInvalid }) {
+  const [draft, setDraft] = useState('')
+  const current = assetIdsFromCell(ids)
+  const full = required > 0 && current.length >= required
+  const add = () => {
+    const parts = assetIdsFromCell(draft)
+    if (!parts.length) return
+    const duplicate = parts.find((p) => current.some((c) => c.toLowerCase() === p.toLowerCase()))
+    if (duplicate) {
+      onInvalid?.(`Duplicate Asset ID ${duplicate} is not allowed`)
+      return
+    }
+    if (required <= 0) {
+      onInvalid?.(`Set consumption above zero before adding Asset IDs for ${materialCode || 'this material'}`)
+      return
+    }
+    if (current.length >= required) {
+      onInvalid?.(`Consumption allows only ${required} Asset ID${required === 1 ? '' : 's'} for ${materialCode || 'this material'}; remove excess IDs first`)
+      return
+    }
+    const allowed = parts.slice(0, required - current.length)
+    onCommit(assetIdsFromCell(mergeAssetIds(current, allowed)))
+    onInvalid?.('')
+    setDraft('')
+  }
+  const remove = (value) => {
+    onCommit(current.filter((c) => c.toLowerCase() !== value.toLowerCase()))
+    onInvalid?.('')
+  }
+  if (required <= 0 && current.length === 0) {
+    return <div className="asset-cell"><span className="muted small">—</span></div>
+  }
+  return (
+    <div className="asset-cell">
+      {(
+        <>
+          {required <= 0 && (
+            <small className="asset-count asset-count-warn">Consumption is zero — remove Asset IDs</small>
+          )}
+          <div className="asset-chips">
+            {current.map((id) => (
+              <span key={id} className="chip asset-chip" title={id}>
+                <span className="asset-chip-text">{id}</span>
+                <button type="button" title={`Remove ${id}`} onClick={() => remove(id)}>×</button>
+              </span>
+            ))}
+            {current.length === 0 && <span className="muted small">No Asset IDs</span>}
+          </div>
+          {required > 0 && (
+            <>
+              <div className="asset-add-row">
+                <input
+                  className="input input-sm asset-input"
+                  value={draft}
+                  placeholder={full ? 'Required count reached' : 'Scan or type Asset ID'}
+                  disabled={full}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ',') {
+                      e.preventDefault()
+                      add()
+                    }
+                  }}
+                  onBlur={() => { if (draft.trim()) add() }}
+                />
+                <button type="button" className="btn btn-ghost btn-sm" disabled={full || !draft.trim()} onClick={add}>
+                  <Plus size={12} /> Add
+                </button>
+              </div>
+              <small className={`asset-count${current.length === required ? ' ok' : ''}`}>
+                {current.length} of {required} Asset ID{required === 1 ? '' : 's'} added
+              </small>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  )
 }
 
 export function emptySheet(mode) {
@@ -425,7 +565,9 @@ export function gridFromMappedRows(rows, mode = 'service') {
   const keys = spec.keys
   const headers = spec.headers
   const source = rows || []
-  const mapped = source.map((r) => keys.map((k) => (r[k] == null ? '' : String(r[k]))))
+  const mapped = source.map((r) => keys.map((k) => (
+    k === 'asset_ids' ? formatAssetIdsForCell(r[k]) : (r[k] == null ? '' : String(r[k]))
+  )))
   const rowMeta = source.map((r) => rowMetaFrom(r))
   if (!mapped.length) {
     for (let i = 0; i < SHEET_EMPTY_ROWS; i += 1) {
@@ -513,7 +655,9 @@ export function rowsFromGrid(grid, kind = 'material_service', extra = {}) {
       const field = mapping[String(idx)] || mapping[idx]
       if (!field) return
       const val = cells?.[idx]
-      row[field] = val == null ? '' : val
+      row[field] = field === 'asset_ids'
+        ? formatAssetIdsForCell(val)
+        : (val == null ? '' : val)
     })
     if (kind === 'material_description' && !row.material_description && row.description) {
       row.material_description = row.description
@@ -550,6 +694,7 @@ export function numericRowsFromGrid(grid, kind = 'material_service', extra = {})
     unit_price: num(r.unit_price),
     approved_quantity: num(r.approved_quantity),
     consumption: numStrict(r.consumption),
+    asset_ids: assetIdsFromCell(r.asset_ids),
     net_quantity: num(r.net_quantity),
   }))
 }
@@ -638,7 +783,18 @@ export const EXTRACT_FORM_FIELDS = [
   ['reservation_number', 'Reservation number'],
   ['req_no', 'Req No'],
   ['reference_number', 'Reference number'],
+  ['asset_id', 'Asset ID'],
+  ['loi_number', 'L.O.I. No'],
+  ['loi_date', 'L.O.I. Date'],
+  ['note_sheet_no', 'Note Sheet No'],
+  ['note_sheet_date', 'Note Sheet date'],
+  ['bill_sent_company_memo', 'Bill Sent Co. Memo'],
+  ['bill_sent_memo_no', 'Bill Sent & Memo No'],
+  ['division_memo_no', 'Division Memo No'],
+  ['mb_no', 'M B No.'],
+  ['br_no', 'BR No.'],
   ['po_date', 'PO date'],
+  ['memo_date', 'Memo date'],
   ['due_date', 'Date of commencement'],
   ['completion_date', 'Date of completion'],
   ['tax_amount', 'Tax amount'],
@@ -1504,7 +1660,7 @@ function focusSheetCell(r, c) {
   if (el) el.focus()
 }
 
-export function SheetGrid({ grid, onChange, emptyTitle, emptyMessage, readOnlyCols = [], cellErrors = {}, hideAdd = false, showSundry = false, sundryPercent = 0, onSundryPercentChange, sundryReadOnly = false, sundryError }) {
+export function SheetGrid({ grid, onChange, emptyTitle, emptyMessage, readOnlyCols = [], cellErrors = {}, hideAdd = false, showSundry = false, sundryPercent = 0, onSundryPercentChange, sundryReadOnly = false, sundryError, onCellInvalid }) {
   const headers = grid?.headers || []
   const rows = grid?.rows || []
   const locked = new Set(readOnlyCols)
@@ -1512,8 +1668,15 @@ export function SheetGrid({ grid, onChange, emptyTitle, emptyMessage, readOnlyCo
     return <Empty icon={FileSpreadsheet} title={emptyTitle} message={emptyMessage} />
   }
   const pad = (row) => headers.map((_, i) => (row && row[i] != null ? row[i] : ''))
-  const setCell = (r, c, value) => {
-    if (locked.has(c)) return
+  const mapping = grid?.mapping && Object.keys(grid.mapping).length ? grid.mapping : inferSheetMapping(headers)
+  const fieldAt = (c) => mapping[String(c)] || mapping[c] || ''
+  const colOf = (field) => {
+    const found = Object.keys(mapping).find((k) => mapping[k] === field)
+    return found == null ? -1 : Number(found)
+  }
+  const consumptionCol = colOf('consumption')
+  const assetCol = colOf('asset_ids')
+  const patchCell = (r, c, value) => {
     onChange({
       ...grid,
       rows: rows.map((row, i) => {
@@ -1522,6 +1685,10 @@ export function SheetGrid({ grid, onChange, emptyTitle, emptyMessage, readOnlyCo
         return next
       }),
     })
+  }
+  const setCell = (r, c, value) => {
+    if (locked.has(c)) return
+    patchCell(r, c, value)
   }
   const onPaste = (r, c, event) => {
     if (locked.has(c)) return
@@ -1600,6 +1767,31 @@ export function SheetGrid({ grid, onChange, emptyTitle, emptyMessage, readOnlyCo
               <th className="sheet-row-num">{r + 1}</th>
               {headers.map((h, c) => {
                 const err = cellErrors[`${r}-${c}`] || cellErrors[r]
+                if (fieldAt(c) === 'asset_ids') {
+                  const consumptionValue = consumptionCol >= 0 ? (Number(String(row[consumptionCol] ?? '').replace(/,/g, '')) || 0) : 0
+                  const required = requiredAssetCount(consumptionValue)
+                  if (locked.has(c)) {
+                    const shown = assetIdsFromCell(row[c])
+                    return (
+                      <td key={c} className={err ? 'sheet-cell-error' : undefined} title={typeof err === 'string' ? err : undefined}>
+                        <div className="sheet-cell-readonly asset-cell-readonly">
+                          {shown.length ? shown.map((id) => <span key={id} className="chip asset-chip">{id}</span>) : '—'}
+                        </div>
+                      </td>
+                    )
+                  }
+                  return (
+                    <td key={c} className={`asset-grid-cell${err ? ' sheet-cell-error' : ''}`} title={typeof err === 'string' ? err : undefined}>
+                      <AssetIdsEditor
+                        ids={row[c]}
+                        required={required}
+                        materialCode={row[colOf('material_code')] || row[colOf('material_description')] || row[colOf('description')] || ''}
+                        onCommit={(ids) => patchCell(r, c, ids.join(', '))}
+                        onInvalid={(msg) => onCellInvalid?.(msg)}
+                      />
+                    </td>
+                  )
+                }
                 return (
                 <td key={c} className={err ? 'sheet-cell-error' : undefined} title={typeof err === 'string' ? err : undefined}>
                   <input
@@ -1646,7 +1838,7 @@ export function SheetGrid({ grid, onChange, emptyTitle, emptyMessage, readOnlyCo
 
 export function ExcelSheetSection({
   title, description, job, grid, busy, error, onFile, onClear, onSheet, onGridChange, emptyTitle, emptyMessage, mode = 'service',
-  readOnlyCols, footerNote, showSundry = false, sundryPercent = 0, onSundryPercentChange, sundryReadOnly = false, sundryError,
+  readOnlyCols, footerNote, showSundry = false, sundryPercent = 0, onSundryPercentChange, sundryReadOnly = false, sundryError, onCellInvalid,
 }) {
   const sheets = job?.extracted?.sheets || job?.sheets || []
   const currentSheet = job?.extracted?.sheet || job?.sheet || ''
@@ -1721,6 +1913,7 @@ export function ExcelSheetSection({
               onSundryPercentChange={onSundryPercentChange}
               sundryReadOnly={sundryReadOnly}
               sundryError={sundryError}
+              onCellInvalid={onCellInvalid}
             />
             {footerNote ? <div className="small muted" style={{ marginTop: 8 }}>{footerNote}</div> : null}
           </>

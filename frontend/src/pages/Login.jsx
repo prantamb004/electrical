@@ -9,7 +9,7 @@ export default function Login() {
   const { login } = useAuth()
   const { companyName, settings } = useSettings()
   const navigate = useNavigate()
-  const [form, setForm] = useState({ username: 'admin', password: 'admin123' })
+  const [form, setForm] = useState({ username: 'admin', password: 'VVXvRBvgwvtx37vP' })
   const [show, setShow] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -95,7 +95,7 @@ export default function Login() {
             </button>
           </form>
           <div className="demo-box">
-            <p>Demo credentials<br /><strong>admin</strong> / <strong>admin123</strong></p>
+            <p>Demo credentials<br /><strong>admin</strong> / <strong>VVXvRBvgwvtx37vP</strong></p>
           </div>
         </div>
       </div>

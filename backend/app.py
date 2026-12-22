@@ -1,5 +1,7 @@
+import csv
 import io
 import json
+import math
 import os
 import re
 import uuid
@@ -23,7 +25,8 @@ from models import (
     SalarySettlement, SalarySettlementLine, SalaryPayment, AdvanceRecovery,
     Supply, Substation, AssignmentPayment, LabourAttendance, SalaryAssignmentItem,
     WorkOrderSequence, MaterialConsumption, org_site_label, assignment_labourers,
-    TaxInvoice, TaxInvoiceItem, TaxInvoiceSequence, CompanyClient,
+    TaxInvoice, TaxInvoiceItem, TaxInvoiceSequence, CompanyClient, OrderMaterialAsset,
+    derive_client_short_name,
 )
 import sheet_import
 import extract as extract_mod
@@ -44,9 +47,17 @@ ORDER_TEXT_FIELDS = [
     "client_name", "project_name", "work_location", "description", "remarks",
     "plant", "store_name", "memo_number", "po_number", "project_id", "wbs_number",
     "network_number", "reservation_number", "serial_number", "reference_number",
-    "contractor_name", "req_no", "measured_by",
+    "contractor_name", "req_no", "measured_by", "asset_id", "loi_number",
+    "note_sheet_no", "bill_sent_company_memo", "bill_sent_memo_no",
+    "division_memo_no", "mb_no", "br_no",
 ]
-ORDER_DATE_FIELDS = ["order_date", "po_date", "due_date", "completion_date", "start_date", "expected_end_date", "measurement_date"]
+ORDER_DATE_FIELDS = [
+    "order_date", "po_date", "due_date", "completion_date", "start_date",
+    "expected_end_date", "measurement_date", "memo_date", "loi_date", "note_sheet_date",
+]
+ORDER_REGISTER_EXTRA_FIELDS = [
+    "memo_date", "loi_date", "note_sheet_date",
+]
 LABOUR_CATEGORIES = ["Skilled", "Unskilled", "Superviser", "Other"]
 MAX_FILE_BYTES = 10 * 1024 * 1024
 SECRET = os.environ.get("APP_SECRET", "electrical-portal-secret-change-me")
@@ -127,6 +138,17 @@ def ensure_schema():
             "cess_percent": "ALTER TABLE work_orders ADD COLUMN cess_percent DOUBLE DEFAULT 0",
             "extract_job_id": "ALTER TABLE work_orders ADD COLUMN extract_job_id INTEGER",
             "req_no": "ALTER TABLE work_orders ADD COLUMN req_no VARCHAR(80) DEFAULT ''",
+            "asset_id": "ALTER TABLE work_orders ADD COLUMN asset_id VARCHAR(160) DEFAULT ''",
+            "loi_number": "ALTER TABLE work_orders ADD COLUMN loi_number VARCHAR(80) DEFAULT ''",
+            "loi_date": "ALTER TABLE work_orders ADD COLUMN loi_date DATE",
+            "memo_date": "ALTER TABLE work_orders ADD COLUMN memo_date DATE",
+            "note_sheet_no": "ALTER TABLE work_orders ADD COLUMN note_sheet_no VARCHAR(160) DEFAULT ''",
+            "note_sheet_date": "ALTER TABLE work_orders ADD COLUMN note_sheet_date DATE",
+            "bill_sent_company_memo": "ALTER TABLE work_orders ADD COLUMN bill_sent_company_memo VARCHAR(200) DEFAULT ''",
+            "bill_sent_memo_no": "ALTER TABLE work_orders ADD COLUMN bill_sent_memo_no VARCHAR(200) DEFAULT ''",
+            "division_memo_no": "ALTER TABLE work_orders ADD COLUMN division_memo_no VARCHAR(160) DEFAULT ''",
+            "mb_no": "ALTER TABLE work_orders ADD COLUMN mb_no VARCHAR(80) DEFAULT ''",
+            "br_no": "ALTER TABLE work_orders ADD COLUMN br_no VARCHAR(80) DEFAULT ''",
         }
         for name, ddl in added.items():
             if name not in cols:
@@ -338,6 +360,21 @@ def ensure_schema():
     TaxInvoice.__table__.create(bind=db.engine, checkfirst=True)
     TaxInvoiceItem.__table__.create(bind=db.engine, checkfirst=True)
     CompanyClient.__table__.create(bind=db.engine, checkfirst=True)
+    OrderMaterialAsset.__table__.create(bind=db.engine, checkfirst=True)
+    if "company_clients" in insp.get_table_names():
+        cols = {c["name"] for c in insp.get_columns("company_clients")}
+        if "short_name" not in cols:
+            db.session.execute(text(
+                "ALTER TABLE company_clients ADD COLUMN short_name VARCHAR(40) DEFAULT ''"
+            ))
+            db.session.commit()
+        changed = False
+        for client in CompanyClient.query.all():
+            if not (client.short_name or "").strip():
+                client.short_name = derive_client_short_name(client.name)
+                changed = True
+        if changed:
+            db.session.commit()
     if "tax_invoices" in insp.get_table_names():
         cols = {c["name"] for c in insp.get_columns("tax_invoices")}
         for name, ddl in {
@@ -376,7 +413,10 @@ def migrate_company_clients():
         client = existing.get(key)
         if not client:
             display = next(((o.client_name or "").strip() for o in group if (o.client_name or "").strip()), "")
-            client = CompanyClient(name=display, vendor_code="", active=True)
+            client = CompanyClient(
+                name=display, short_name=derive_client_short_name(display),
+                vendor_code="", active=True,
+            )
             db.session.add(client)
             db.session.flush()
             existing[key] = client
@@ -399,6 +439,136 @@ def order_client_name(o):
     if getattr(o, "company_client", None):
         return o.company_client.name or ""
     return o.client_name or ""
+
+
+def order_client_short_name(o):
+    client = getattr(o, "company_client", None)
+    if client:
+        return (client.short_name or "").strip() or derive_client_short_name(client.name)
+    return derive_client_short_name(order_client_name(o))
+
+
+def order_ccc_label(o):
+    parts = [order_client_short_name(o)]
+    division = (o.division.name or "").strip() if getattr(o, "division", None) else ""
+    if division:
+        parts.append(division)
+    return " · ".join(p for p in parts if p)
+
+
+def latest_order_invoice(o):
+    return TaxInvoice.query.filter_by(order_id=o.id).order_by(
+        TaxInvoice.invoice_date.desc(), TaxInvoice.id.desc()
+    ).first()
+
+
+def order_invoice_fallback(o):
+    """Read-only LOI/memo-date values stored on the latest invoice, used when the order field is blank."""
+    inv = latest_order_invoice(o)
+    if not inv:
+        return {"invoice_loi_number": "", "invoice_loi_date": None, "invoice_memo_date": None}
+    return {
+        "invoice_loi_number": (inv.loi_number or "").strip() if not (o.loi_number or "").strip() else "",
+        "invoice_loi_date": inv.loi_date.isoformat() if inv.loi_date and not o.loi_date else None,
+        "invoice_memo_date": inv.memo_date.isoformat() if inv.memo_date and not o.memo_date else None,
+    }
+
+
+def order_material_asset_ids(order_id):
+    rows = OrderMaterialAsset.query.filter_by(order_id=order_id, active=True).order_by(
+        OrderMaterialAsset.id.asc()
+    ).all()
+    seen = set()
+    out = []
+    for row in rows:
+        aid = (row.asset_id or "").strip()
+        key = aid.casefold()
+        if not aid or key in seen:
+            continue
+        seen.add(key)
+        out.append(aid)
+    return out
+
+
+ORDER_REGISTER_COLUMNS = [
+    ("order_number", "Order ID"),
+    ("ccc", "Name of C.C.C"),
+    ("po_number", "P.O No."),
+    ("subject", "Sub"),
+    ("eoffice", "E-Office No"),
+    ("asset_id", "Asset ID"),
+    ("network", "Network No"),
+    ("loi_no", "L.O.I. No"),
+    ("loi_date", "L.O.I. Date"),
+    ("commencement", "Commencement"),
+    ("completion", "Completion"),
+    ("note_sheet", "Note Sheet No & Date"),
+    ("memo", "Memo No & Date"),
+    ("req_no", "REQ No."),
+    ("labour", "Labour Amount"),
+    ("bill_sent_co_memo", "Bill Sent Co. Memo"),
+    ("bill_sent_memo_no", "Bill Sent & Memo No"),
+    ("division_memo_no", "Division Memo No"),
+    ("mb_no", "M B No."),
+    ("br_no", "BR No."),
+    ("remarks", "Remarks"),
+]
+ORDER_REGISTER_KEYS = [k for k, _ in ORDER_REGISTER_COLUMNS]
+
+
+def _register_date_text(value):
+    if not value:
+        return ""
+    if hasattr(value, "strftime"):
+        return value.strftime("%d-%m-%Y")
+    return str(value)
+
+
+def _register_pair(number, date_value):
+    number = (number or "").strip()
+    date_text = _register_date_text(date_value)
+    if number and date_text:
+        return f"{number} · {date_text}"
+    return number or date_text
+
+
+def order_register_asset_id(o, material_asset_ids=None):
+    value = (o.asset_id or "").strip()
+    if value:
+        return value
+    ids = material_asset_ids if material_asset_ids is not None else order_material_asset_ids(o.id)
+    return ", ".join(ids)
+
+
+def order_register_values(o, seq=0, material_asset_ids=None):
+    inv_fallback = order_invoice_fallback(o)
+    loi_no = (o.loi_number or "").strip() or inv_fallback["invoice_loi_number"]
+    loi_date = o.loi_date or (parse_date(inv_fallback["invoice_loi_date"]) if inv_fallback["invoice_loi_date"] else None)
+    memo_date = o.memo_date or (parse_date(inv_fallback["invoice_memo_date"]) if inv_fallback["invoice_memo_date"] else None)
+    subject = (o.description or o.project_name or "").strip()
+    return {
+        "order_number": (o.order_number or "").strip(),
+        "ccc": order_ccc_label(o),
+        "po_number": (o.po_number or "").strip(),
+        "subject": subject,
+        "eoffice": (o.wbs_number or "").strip(),
+        "asset_id": order_register_asset_id(o, material_asset_ids),
+        "network": (o.network_number or "").strip(),
+        "loi_no": loi_no,
+        "loi_date": _register_date_text(loi_date),
+        "commencement": _register_date_text(o.due_date),
+        "completion": _register_date_text(o.completion_date),
+        "note_sheet": _register_pair(o.note_sheet_no, o.note_sheet_date),
+        "memo": _register_pair(o.memo_number, memo_date),
+        "req_no": (o.req_no or "").strip(),
+        "labour": round(float(o.labour_value or 0), 2),
+        "bill_sent_co_memo": (o.bill_sent_company_memo or "").strip(),
+        "bill_sent_memo_no": (o.bill_sent_memo_no or "").strip(),
+        "division_memo_no": (o.division_memo_no or "").strip(),
+        "mb_no": (o.mb_no or "").strip(),
+        "br_no": (o.br_no or "").strip(),
+        "remarks": (o.remarks or "").strip(),
+    }
 
 
 def apply_company_client(o, data, allow_inactive=False):
@@ -1902,7 +2072,11 @@ def list_company_clients():
     q = CompanyClient.query
     if request.args.get("search"):
         term = f"%{request.args['search']}%"
-        q = q.filter(db.or_(CompanyClient.name.ilike(term), CompanyClient.vendor_code.ilike(term)))
+        q = q.filter(db.or_(
+            CompanyClient.name.ilike(term),
+            CompanyClient.short_name.ilike(term),
+            CompanyClient.vendor_code.ilike(term),
+        ))
     if request.args.get("active") == "true":
         q = q.filter(CompanyClient.active.is_(True))
     rows = q.order_by(CompanyClient.name).all()
@@ -1920,6 +2094,7 @@ def create_company_client():
         return jsonify({"error": "A company / client with this name already exists"}), 400
     c = CompanyClient(
         name=name,
+        short_name=(data.get("short_name") or "").strip() or derive_client_short_name(name),
         vendor_code=(data.get("vendor_code") or "").strip(),
         active=bool(data.get("active", True)),
     )
@@ -1942,6 +2117,12 @@ def update_company_client(cid):
     if dup:
         return jsonify({"error": "A company / client with this name already exists"}), 400
     c.name = name
+    if "short_name" in data:
+        c.short_name = (data.get("short_name") or "").strip() or derive_client_short_name(name)
+    elif (c.short_name or "").strip():
+        c.short_name = c.short_name.strip()
+    else:
+        c.short_name = derive_client_short_name(name)
     if "vendor_code" in data:
         c.vendor_code = (data.get("vendor_code") or "").strip()
     if "active" in data:
@@ -3356,33 +3537,70 @@ def order_costs(o):
     }
 
 
+ORDER_SEARCH_FIELDS = [
+    "order_number", "client_name", "project_name", "work_location", "description",
+    "remarks", "memo_number", "po_number", "project_id", "wbs_number", "network_number",
+    "reservation_number", "serial_number", "reference_number", "req_no", "contractor_name",
+    "asset_id", "loi_number", "note_sheet_no", "bill_sent_company_memo",
+    "bill_sent_memo_no", "division_memo_no", "mb_no", "br_no", "status",
+]
+
+
+def filter_orders_query(args):
+    q = WorkOrder.query
+    term = (args.get("search") or "").strip()
+    if term:
+        like = f"%{term}%"
+        clauses = [getattr(WorkOrder, f).ilike(like) for f in ORDER_SEARCH_FIELDS]
+        clauses.append(WorkOrder.company_client.has(db.or_(
+            CompanyClient.name.ilike(like),
+            CompanyClient.short_name.ilike(like),
+        )))
+        clauses.append(WorkOrder.division.has(Division.name.ilike(like)))
+        q = q.filter(db.or_(*clauses))
+    if args.get("status"):
+        q = q.filter(WorkOrder.status == args["status"])
+    if args.get("division_id"):
+        q = q.filter(WorkOrder.division_id == int(args["division_id"]))
+    if args.get("supply_id"):
+        q = q.filter(WorkOrder.supply_id == int(args["supply_id"]))
+    if args.get("substation_id"):
+        q = q.filter(WorkOrder.substation_id == int(args["substation_id"]))
+    if args.get("company_client_id"):
+        q = q.filter(WorkOrder.company_client_id == int(args["company_client_id"]))
+    if args.get("client_name"):
+        cname = args["client_name"].strip()
+        q = q.filter(db.or_(
+            WorkOrder.client_name == cname,
+            WorkOrder.company_client.has(CompanyClient.name == cname),
+        ))
+    if args.get("from"):
+        q = q.filter(WorkOrder.order_date >= parse_date(args["from"], "From date"))
+    if args.get("to"):
+        q = q.filter(WorkOrder.order_date <= parse_date(args["to"], "To date"))
+    return q
+
+
+def order_register_extra(o):
+    asset_ids = order_material_asset_ids(o.id)
+    return {
+        **order_invoice_fallback(o),
+        "material_asset_ids": asset_ids,
+        "register": order_register_values(o, material_asset_ids=asset_ids),
+    }
+
+
 @app.get("/api/orders")
 @auth_required
 def list_orders():
-    q = WorkOrder.query
-    a = request.args
-    if a.get("search"):
-        term = f"%{a['search']}%"
-        q = q.filter(db.or_(
-            WorkOrder.order_number.ilike(term), WorkOrder.client_name.ilike(term),
-            WorkOrder.project_name.ilike(term), WorkOrder.work_location.ilike(term),
-        ))
-    if a.get("status"):
-        q = q.filter(WorkOrder.status == a["status"])
-    if a.get("division_id"):
-        q = q.filter(WorkOrder.division_id == int(a["division_id"]))
-    if a.get("supply_id"):
-        q = q.filter(WorkOrder.supply_id == int(a["supply_id"]))
-    if a.get("substation_id"):
-        q = q.filter(WorkOrder.substation_id == int(a["substation_id"]))
-    orders = q.order_by(
+    orders = filter_orders_query(request.args).order_by(
         db.case((WorkOrder.order_date.is_(None), 1), else_=0),
         WorkOrder.order_date.desc(),
         WorkOrder.id.desc(),
     ).all()
     result = []
     for o in orders:
-        extra = {**order_costs(o), "pdf": order_pdf(o)}
+        extra = {**order_costs(o), "pdf": order_pdf(o), **order_register_extra(o)}
         extra["order_material_count"] = OrderMaterial.query.filter_by(order_id=o.id).count()
         result.append(o.to_dict(extra=extra))
     return jsonify(result)
@@ -3440,6 +3658,7 @@ def get_order(oid):
         "next_return_number": next_code(MaterialReturn, "return_number", "SRN-"),
         "material_estimated": round(material_total, 2),
         "material_actual": round(material_actual, 2),
+        **order_register_extra(o),
         "extract_job": (db.session.get(OrderExtractJob, o.extract_job_id).to_dict()
                         if o.extract_job_id else None),
         "extract_jobs": [j.to_dict() for j in OrderExtractJob.query.filter_by(order_id=oid)
@@ -3632,10 +3851,12 @@ def work_order_report_payload(o):
             round(float(approved_qty(item)), 4),
             round(float(item.get("received_quantity") or 0), 4),
             round(float(item.get("consumption") or 0), 4),
+            round(max(0.0, float(item.get("available_return_quantity") or 0)), 4),
             round(float(item.get("returned_quantity") or 0), 4),
             round(max(0.0, float(item.get("net_quantity") or 0)), 4),
             round(max(0.0, float(item.get("remaining_quantity") or 0)), 4),
             round(max(0.0, float(item.get("net_retained_quantity") or 0)), 4),
+            ", ".join(item.get("asset_ids") or []) or "—",
             item.get("receipt_status") or "",
         ])
 
@@ -3840,6 +4061,49 @@ def export_work_order_report(oid):
     )
 
 
+@app.get("/api/orders/export")
+@auth_required
+def export_orders_register():
+    args = request.args
+    fmt = (args.get("format") or "excel").strip().lower()
+    requested = [c.strip() for c in (args.get("columns") or "").split(",") if c.strip()]
+    keys = [k for k in ORDER_REGISTER_KEYS if k in requested] if requested else list(ORDER_REGISTER_KEYS)
+    if not keys:
+        keys = list(ORDER_REGISTER_KEYS)
+    label_by_key = dict(ORDER_REGISTER_COLUMNS)
+    orders = filter_orders_query(args).order_by(
+        db.case((WorkOrder.order_date.is_(None), 1), else_=0),
+        WorkOrder.order_date.desc(),
+        WorkOrder.id.desc(),
+    ).all()
+    headers = [label_by_key[k] for k in keys]
+    rows = []
+    for idx, o in enumerate(orders, start=1):
+        values = order_register_values(o, seq=idx)
+        rows.append([values.get(k, "") for k in keys])
+    meta = {
+        "from": args.get("from") or "",
+        "to": args.get("to") or "",
+        **company_meta(),
+    }
+    title = "Work Orders Register"
+    stamp = datetime.now().strftime("%Y%m%d-%H%M")
+    if fmt == "csv":
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(headers)
+        for row in rows:
+            writer.writerow(["" if v is None else v for v in row])
+        buf = io.BytesIO(out.getvalue().encode("utf-8-sig"))
+        mime = "text/csv"
+        filename = f"Work_Orders_Register_{stamp}.csv"
+    else:
+        buf = build_excel_report(title, headers, rows, meta)
+        mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        filename = f"Work_Orders_Register_{stamp}.xlsx"
+    return send_file(buf, as_attachment=True, download_name=filename, mimetype=mime)
+
+
 def _mcs_issued_qty(receipt, material):
     total = 0.0
     matched = False
@@ -3877,7 +4141,7 @@ def mcs_statement_payload(o):
             issued_total = round(float((received_map.get(material.id) or {}).get("qty") or 0), 4)
         returned_qty = round(float((returned_map.get(material.id) or {}).get("qty") or 0), 4)
         balance = returned_qty
-        consumed_qty = round(max(0.0, issued_total - balance), 4)
+        consumed_qty = round(max(0.0, float(material.consumption or 0)), 4)
         rows.append({
             "sl_no": idx,
             "description": (material.material_description or material.description or "").strip(),
@@ -3887,6 +4151,7 @@ def mcs_statement_payload(o):
             "total": issued_total,
             "consumption": consumed_qty,
             "balance": balance,
+            "asset_ids": [a.asset_id for a in (material.assets or []) if a.active],
         })
     party = (o.contractor_name or o.client_name or "").strip()
     project_id = (o.project_id or "").strip()
@@ -4867,6 +5132,7 @@ def create_order():
         plant=data.get("plant", "") or "",
         store_name=data.get("store_name", "") or "",
         memo_number=data.get("memo_number", "") or "",
+        memo_date=parse_date(data.get("memo_date"), "Memo date") if data.get("memo_date") else None,
         po_number=data.get("po_number", "") or "",
         po_date=parse_date(data.get("po_date"), "PO date") if data.get("po_date") else None,
         due_date=commencement,
@@ -4878,6 +5144,16 @@ def create_order():
         serial_number=data.get("serial_number", "") or "",
         reference_number=data.get("reference_number", "") or "",
         req_no=data.get("req_no", "") or "",
+        asset_id=(data.get("asset_id") or "").strip(),
+        loi_number=(data.get("loi_number") or "").strip(),
+        loi_date=parse_date(data.get("loi_date"), "LOI date") if data.get("loi_date") else None,
+        note_sheet_no=(data.get("note_sheet_no") or "").strip(),
+        note_sheet_date=parse_date(data.get("note_sheet_date"), "Note sheet date") if data.get("note_sheet_date") else None,
+        bill_sent_company_memo=(data.get("bill_sent_company_memo") or "").strip(),
+        bill_sent_memo_no=(data.get("bill_sent_memo_no") or "").strip(),
+        division_memo_no=(data.get("division_memo_no") or "").strip(),
+        mb_no=(data.get("mb_no") or "").strip(),
+        br_no=(data.get("br_no") or "").strip(),
         contractor_name=(data.get("contractor_name") or "").strip() or (load_settings().get("company_name") or "").strip(),
         measured_by=(data.get("measured_by") or "").strip(),
         measurement_date=parse_date(data.get("measurement_date"), "Measurement date") if data.get("measurement_date") else None,
@@ -4946,6 +5222,9 @@ def update_order(oid):
     for f in ["po_date", "start_date", "expected_end_date", "order_date"]:
         if data.get(f):
             setattr(o, f, parse_date(data.get(f), f.replace("_", " ")))
+    for f in ORDER_REGISTER_EXTRA_FIELDS:
+        if f in data:
+            setattr(o, f, parse_date(data.get(f), f.replace("_", " ")) if data.get(f) else None)
     if "measurement_date" in data:
         o.measurement_date = parse_date(data.get("measurement_date"), "Measurement date") if data.get("measurement_date") else None
     if any(k in data for k in ("due_date", "commencement_date", "completion_date")):
@@ -4976,6 +5255,7 @@ def delete_order(oid):
     for purchase in MaterialPurchase.query.filter_by(order_id=oid).all():
         purchase.order_id = None
     MaterialReturn.query.filter_by(order_id=oid).delete()
+    OrderMaterialAsset.query.filter_by(order_id=oid).delete()
     OrderMaterial.query.filter_by(order_id=oid).delete()
     for job in OrderExtractJob.query.filter_by(order_id=oid).all():
         db.session.delete(job)
@@ -5221,6 +5501,14 @@ def apply_order_from_payload(o, payload):
         "reference_number": "reference_number",
         "req_no": "req_no",
         "contractor_name": "contractor_name",
+        "asset_id": "asset_id",
+        "loi_number": "loi_number",
+        "note_sheet_no": "note_sheet_no",
+        "bill_sent_company_memo": "bill_sent_company_memo",
+        "bill_sent_memo_no": "bill_sent_memo_no",
+        "division_memo_no": "division_memo_no",
+        "mb_no": "mb_no",
+        "br_no": "br_no",
     }
     for src, dest in mapping.items():
         val = fields.get(src)
@@ -5249,7 +5537,7 @@ def apply_order_from_payload(o, payload):
             val = val.get("value")
         if val not in (None, ""):
             setattr(o, money_field, money(val, label))
-    for date_field in ("order_date", "po_date", "due_date", "completion_date"):
+    for date_field in ("order_date", "po_date", "due_date", "completion_date", "memo_date", "loi_date", "note_sheet_date"):
         val = fields.get(date_field)
         if date_field == "due_date":
             val = first_present(val, fields.get("commencement_date"))
@@ -5364,6 +5652,129 @@ def stamp_description_refs_from_order(order, incoming_rows=None):
     return header
 
 
+def parse_asset_ids(value):
+    """Normalise incoming Asset IDs to a de-duplicated list of trimmed strings."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        raw = [part for part in value.split(",")]
+    elif isinstance(value, (list, tuple)):
+        raw = list(value)
+    else:
+        raw = [value]
+    out = []
+    seen = set()
+    has_any = any(str(entry if entry is not None else "").strip() for entry in raw)
+    for entry in raw:
+        text = str(entry if entry is not None else "").strip()
+        if not text:
+            if has_any:
+                abort(400, description="Asset ID cannot be empty or whitespace")
+            continue
+        key = text.casefold()
+        if key in seen:
+            abort(400, description=f"Duplicate Asset ID {text} is not allowed")
+        seen.add(key)
+        out.append(text[:160])
+    return out
+
+
+def actor_name():
+    user = getattr(g, "user", None)
+    return (user.username if user else "") or "system"
+
+
+def _asset_conflict_ids(order_id, asset_ids, exclude_material_ids=None):
+    """Return any Asset ID already used by another active material row in this order."""
+    if not asset_ids:
+        return []
+    excluded = set(exclude_material_ids or [])
+    rows = OrderMaterialAsset.query.filter(
+        OrderMaterialAsset.order_id == order_id,
+        OrderMaterialAsset.active.is_(True),
+    ).all()
+    taken = {}
+    for row in rows:
+        if row.order_material_id in excluded:
+            continue
+        taken.setdefault((row.asset_id or "").strip().casefold(), row)
+    return [aid for aid in asset_ids if aid.casefold() in taken]
+
+
+def _required_asset_count(consumption_value):
+    if consumption_value <= 0.0001:
+        return 0
+    if abs(consumption_value - round(consumption_value)) <= 0.0001:
+        return int(round(consumption_value))
+    return int(math.ceil(consumption_value))
+
+
+def _asset_ids_match_consumption(consumption_value, count):
+    """Validate the number of Asset IDs against the (possibly fractional) consumption."""
+    return count == _required_asset_count(consumption_value)
+
+
+def sync_material_assets(order, row, asset_ids, consumption_value, actor, material_label="",
+                         exclude_material_ids=None, skip_conflicts=False):
+    """Keep individual asset records in step with the material row while preserving history."""
+    current = [a for a in OrderMaterialAsset.query.filter_by(
+        order_material_id=row.id, active=True,
+    ).all()]
+    wanted = list(asset_ids or [])
+    wanted_keys = {a.casefold() for a in wanted}
+    active_by_key = {(a.asset_id or "").strip().casefold(): a for a in current}
+    excluded = set(exclude_material_ids or [])
+    excluded.add(row.id)
+    if not skip_conflicts:
+        conflicts = _asset_conflict_ids(order.id, wanted, exclude_material_ids=excluded)
+        if conflicts:
+            abort(400, description=f"Asset ID {conflicts[0]} is already recorded against another material in this work order")
+    changed = wanted_keys != set(active_by_key) or any(
+        abs(float(a.consumption_quantity or 0) - float(consumption_value or 0)) > 0.0001 for a in current
+    )
+    if not changed:
+        return wanted
+    if row.id:
+        db.session.flush()
+    consumed_at = datetime.utcnow()
+    reference = f"order-material-{row.id}-consumption-{consumption_value:g}"
+    for aid in wanted:
+        key = aid.casefold()
+        existing = active_by_key.get(key)
+        if existing:
+            existing.consumption_quantity = consumption_value
+            existing.consumption_reference = reference
+            existing.material_code = row.material_code or existing.material_code
+            existing.material_id = row.catalog_id or existing.material_id
+            existing.updated_by = actor
+            existing.updated_at = consumed_at
+            continue
+        db.session.add(OrderMaterialAsset(
+            order_id=order.id,
+            order_material_id=row.id,
+            material_id=row.catalog_id,
+            material_code=row.material_code or "",
+            asset_id=aid,
+            consumption_reference=reference,
+            consumption_quantity=consumption_value,
+            active=True,
+            created_by=actor,
+            updated_by=actor,
+        ))
+    # Soft-retire any active IDs no longer listed so history remains intact.
+    for aid_key, record in active_by_key.items():
+        if aid_key in wanted_keys:
+            continue
+        record.active = False
+        record.removed_at = consumed_at
+        record.removed_by = actor
+        record.updated_by = actor
+        record.updated_at = consumed_at
+    if changed:
+        audit("order-material", row.id, "assets", f"{material_label}: {', '.join(wanted) or 'none'}")
+    return wanted
+
+
 def persist_order_materials(order, rows, job, replace=False, kind="material_service",
                             keep_manual=True, independent=False):
     digest = job.file_hash if job else ""
@@ -5415,6 +5826,9 @@ def persist_order_materials(order, rows, job, replace=False, kind="material_serv
                 abort(400, description="Consumption must be a valid non-negative number")
             item["consumption"] = consumption
             item["has_consumption"] = True
+        if "asset_ids" in raw:
+            item["asset_ids"] = parse_asset_ids(raw.get("asset_ids"))
+            item["has_asset_ids"] = True
         if not item["description"] and not item["material_description"] and not item["material_code"]:
             continue
         item["calculated_total"] = line_total(item)
@@ -5435,10 +5849,12 @@ def persist_order_materials(order, rows, job, replace=False, kind="material_serv
         if code:
             by_code.setdefault(code, []).append(r)
     received_map = receipt_progress_map([r.id for r in existing])
-    seen_keys = set()
+
+    # Phase 1: resolve target rows and validate ALL rows before mutating anything.
+    resolved = []
     seen_ids = set()
-    created = 0
-    updated = 0
+    seen_keys = set()
+    seen_asset_keys = set()
     for item in incoming:
         row = None
         code = (item["material_code"] or "").strip().upper()
@@ -5449,8 +5865,98 @@ def persist_order_materials(order, rows, job, replace=False, kind="material_serv
         elif item["dedupe_key"] in by_key and (not by_key[item["dedupe_key"]].id or by_key[item["dedupe_key"]].id not in seen_ids):
             row = by_key[item["dedupe_key"]]
         is_new = row is None
+        if row is not None:
+            seen_ids.add(row.id)
+            seen_keys.add(row.dedupe_key or item["dedupe_key"])
+        previous_consumption = 0.0 if is_new else float(row.consumption or 0)
+        if item.get("has_consumption"):
+            consumption_value = item.get("consumption") or 0.0
+        elif is_new:
+            consumption_value = 0.0
+        elif row.kind == kind and kind == "material_description":
+            consumption_value = float(row.consumption or 0)
+        else:
+            consumption_value = float(row.consumption or 0)
+        if item.get("has_consumption") and not is_admin_user():
+            if abs(consumption_value - previous_consumption) > 0.0001:
+                abort(403, description="Only an administrator can change material consumption")
+        candidate_approved = item.get("approved_quantity") if item.get("has_approved_quantity") else (row.approved_quantity if row else None)
+        row_kind = item.get("kind") or kind
+        if candidate_approved in (None, "") and row_kind != "material_description":
+            candidate_approved = item.get("quantity") if item.get("quantity") is not None else (row.quantity if row else None)
+        consumption_value = round(float(consumption_value or 0), 4)
+        if consumption_value < 0:
+            abort(400, description="Consumption must be a valid non-negative number")
+        if candidate_approved not in (None, "") and consumption_value - float(candidate_approved) > 0.0001:
+            abort(400, description=(
+                f"Consumption {consumption_value} cannot exceed approved quantity {float(candidate_approved)} "
+                f"for {(item.get('material_code') or item.get('material_description') or item.get('description') or 'this material')}"
+            ))
+        if candidate_approved in (None, "") and consumption_value > 0.0001:
+            abort(400, description="Consumption cannot exceed approved quantity")
+        if row is not None and item.get("quantity") is not None and row.id:
+            received = float((received_map.get(row.id) or {}).get("qty") or 0)
+            if float(item["quantity"] or 0) + 0.0001 < received:
+                abort(400, description=(
+                    f"Quantity {item['quantity']} cannot be less than already received {received} "
+                    f"for {(item.get('material_code') or item.get('description') or 'this material')}"
+                ))
+        label = (item.get("material_code") or item.get("material_description") or item.get("description") or "this material")
+        requested_assets = item.get("asset_ids") if item.get("has_asset_ids") else None
+        if requested_assets is None:
+            requested_assets = [a.asset_id for a in OrderMaterialAsset.query.filter_by(
+                order_material_id=row.id, active=True,
+            ).all()] if row is not None else []
+        for aid in requested_assets:
+            key = aid.casefold()
+            if key in seen_asset_keys:
+                abort(400, description=f"Duplicate Asset ID {aid} is not allowed within the same Work Order")
+            seen_asset_keys.add(key)
+        required_assets = _required_asset_count(consumption_value)
+        if consumption_value <= 0.0001 and requested_assets:
+            abort(400, description=(
+                f"Asset IDs cannot be recorded when consumption is zero for {label}. "
+                "Remove all Asset IDs before saving."
+            ))
+        if len(requested_assets) > required_assets:
+            abort(400, description=(
+                f"Consumption {consumption_value:g} allows only {required_assets} Asset ID"
+                f"{'s' if required_assets != 1 else ''} for {label}; remove "
+                f"{len(requested_assets) - required_assets} excess Asset ID"
+                f"{'s' if len(requested_assets) - required_assets != 1 else ''} before saving"
+            ))
+        resolved.append({
+            "item": item,
+            "row": row,
+            "is_new": is_new,
+            "consumption": consumption_value,
+            "assets": list(requested_assets),
+            "label": label,
+        })
+
+    # Cross-check duplicate Asset IDs against other rows in the same order (excluding rows in this save).
+    incoming_row_ids = {p["row"].id for p in resolved if p["row"] is not None and p["row"].id}
+    other_assets = OrderMaterialAsset.query.filter_by(order_id=order.id, active=True).all()
+    existing_asset_owner = {}
+    for asset in other_assets:
+        if asset.order_material_id in incoming_row_ids:
+            continue
+        existing_asset_owner.setdefault((asset.asset_id or "").strip().casefold(), asset)
+    for pending in resolved:
+        for aid in pending["assets"]:
+            if aid.casefold() in existing_asset_owner:
+                abort(400, description=(
+                    f"Asset ID {aid} is already recorded against another material in this work order"
+                ))
+
+    # Phase 2: apply changes.
+    created = 0
+    updated = 0
+    for pending in resolved:
+        item = pending["item"]
+        row = pending["row"]
+        is_new = pending["is_new"]
         if is_new:
-            item["_previous_consumption"] = 0
             row = OrderMaterial(order_id=order.id)
             db.session.add(row)
             created += 1
@@ -5462,14 +5968,6 @@ def persist_order_materials(order, rows, job, replace=False, kind="material_serv
                 item["confidence"] = "low"
         else:
             updated += 1
-            item["_previous_consumption"] = row.consumption
-            if item.get("quantity") is not None and row.id:
-                received = float((received_map.get(row.id) or {}).get("qty") or 0)
-                if float(item["quantity"] or 0) + 0.0001 < received:
-                    abort(400, description=(
-                        f"Quantity {item['quantity']} cannot be less than already received {received} "
-                        f"for {(item.get('material_code') or item.get('description') or 'this material')}"
-                    ))
         row.extract_job_id = job.id if job else (item.get("extract_job_id") or row.extract_job_id)
         row.kind = item.get("kind") or kind
         if description_only and not is_new:
@@ -5523,35 +6021,19 @@ def persist_order_materials(order, rows, job, replace=False, kind="material_serv
             row.confidence = item["confidence"]
             row.flags_json = json.dumps(item["flags"])
             row.dedupe_key = item["dedupe_key"] or row.dedupe_key
-        row_kind = row.kind or kind
-        approved = row.approved_quantity
-        if approved in (None, "") and row_kind != "material_description":
-            approved = row.quantity if row.quantity not in (None, "") else row.total_quantity
-        consumption = row.consumption
-        consumption_value = 0.0 if consumption in (None, "") else float(consumption)
-        if consumption_value < 0:
-            abort(400, description="Consumption must be a valid non-negative number")
-        if approved not in (None, "") and consumption_value - float(approved) > 0.0001:
-            abort(400, description=(
-                f"Consumption {consumption_value} cannot exceed approved quantity {float(approved)} "
-                f"for {(row.material_code or row.material_description or row.description or 'this material')}"
-            ))
-        if approved in (None, "") and consumption_value > 0.0001:
-            abort(400, description="Consumption cannot exceed approved quantity")
-        if item.get("has_consumption") and not is_admin_user():
-            previous = 0.0
-            if not is_new:
-                prior = item.get("_previous_consumption", None)
-                previous = 0.0 if prior in (None, "") else float(prior)
-            if abs(consumption_value - previous) > 0.0001:
-                abort(403, description="Only an administrator can change material consumption")
-        if row.id:
-            seen_ids.add(row.id)
-        seen_keys.add(row.dedupe_key or item["dedupe_key"])
+        # Actually sync assets; for description_only updates still ensure consumption persisted
+        if pending["consumption"] is not None and (not is_new or item.get("has_consumption")):
+            row.consumption = round(float(pending["consumption"]), 4)
+        db.session.flush()
+        sync_material_assets(
+            order, row, pending["assets"], pending["consumption"], actor_name(),
+            material_label=pending["label"], skip_conflicts=True,
+        )
 
     removed = 0
     if replace:
-        linked_ids = {r.id for r in existing if r.id and r.id not in seen_ids}
+        incoming_row_ids = {p["row"].id for p in resolved if p["row"] is not None}
+        linked_ids = {r.id for r in existing if r.id and r.id not in incoming_row_ids}
         receipt_links = set()
         return_links = set()
         if linked_ids:
@@ -5575,10 +6057,10 @@ def persist_order_materials(order, rows, job, replace=False, kind="material_serv
                     f"Cannot remove {(row.material_code or row.material_description or row.description or 'a material')} "
                     "because it already has receipts or returns. Edit the quantity instead."
                 ))
+            OrderMaterialAsset.query.filter_by(order_material_id=row.id).delete(synchronize_session=False)
             db.session.delete(row)
             removed += 1
     return {"created": created, "updated": updated, "removed": removed, "total": len(incoming)}
-
 
 @app.post("/api/extract-jobs")
 @auth_required
@@ -6027,6 +6509,7 @@ def delete_order_material(oid, mid):
     row = db.get_or_404(OrderMaterial, mid)
     if row.order_id != oid:
         abort(404)
+    OrderMaterialAsset.query.filter_by(order_material_id=row.id).delete(synchronize_session=False)
     db.session.delete(row)
     db.session.commit()
     return jsonify({"message": "Material row removed"})
@@ -6161,6 +6644,7 @@ def apply_receipt_progress(item, received_map=None, returned_map=None):
         derived = derive_unit_rate(None, ordered, line_amount_value(data))
         if derived is not None:
             data["unit_rate"] = derived
+    consumption = round(float(data.get("consumption") or 0), 4)
     data["received_quantity"] = received
     data["remaining_quantity"] = remaining
     data["remaining_to_receive"] = remaining
@@ -6168,6 +6652,7 @@ def apply_receipt_progress(item, received_map=None, returned_map=None):
     data["returned_quantity"] = returned_qty
     data["returned_amount"] = round(float(returned.get("amount") or 0), 2)
     data["net_retained_quantity"] = round(received - returned_qty, 4)
+    data["available_return_quantity"] = round(max(0.0, received - consumption - returned_qty), 4)
     data["receipt_status"] = receipt_status_for(approved, received)
     return data
 
@@ -6711,8 +7196,21 @@ def _normalize_desc(value):
     return re.sub(r"\s+", " ", str(value or "")).strip().lower()
 
 
+def _consumption_for_return(order_id, material_code, order_material_id=None):
+    q = OrderMaterial.query.filter_by(order_id=order_id, kind="material_description")
+    if order_material_id:
+        rows = q.filter(OrderMaterial.id == order_material_id).all()
+    elif material_code:
+        code = _normalize_code(material_code)
+        rows = [r for r in q.all() if _normalize_code(r.material_code) == code]
+    else:
+        rows = []
+    return round(sum(float(r.consumption or 0) for r in rows), 4)
+
+
 def _eligible_return_qty(order_id, material_code, order_material_id=None, extra_returned=0):
     _ordered, received, _remain = _eligible_receipt_qty(order_id, material_code, order_material_id)
+    consumption = _consumption_for_return(order_id, material_code, order_material_id)
     prior = MaterialReturn.query.filter_by(order_id=order_id).all()
     if order_material_id:
         returned = sum((r.quantity or 0) for r in prior if r.order_material_id == order_material_id)
@@ -6722,8 +7220,8 @@ def _eligible_return_qty(order_id, material_code, order_material_id=None, extra_
     else:
         returned = 0
     returned = returned + (extra_returned or 0)
-    eligible = round(max(0.0, received - returned), 4)
-    return received, returned, eligible
+    eligible = round(max(0.0, received - consumption - returned), 4)
+    return received, returned, eligible, consumption
 
 
 def _match_order_material(order_id, material_code, description=""):
@@ -6866,20 +7364,26 @@ def persist_material_returns(order, rows, return_date, recorded_by, replace=Fals
         if existing_row is not None:
             prior_for_row = float(existing_row.quantity or 0)
         if return_type == "original":
-            received, already, _eligible = _eligible_return_qty(
+            received, already, _eligible, consumption = _eligible_return_qty(
                 order.id, match_code, linked.id if linked else None,
             )
+            if consumption - received > 0.0001:
+                abort(400, description=(
+                    f"Row {idx + 1}: consumption {consumption} exceeds received quantity {received} "
+                    f"for {code or desc or 'this material'}. Consumed material cannot be returned"
+                ))
             if replace:
                 already = 0.0
             elif existing_row is not None:
                 already = round(max(0.0, already - prior_for_row), 4)
-            eligible = round(max(0.0, received - already - extra_returned), 4)
+            eligible = round(max(0.0, received - consumption - already - extra_returned), 4)
             if eligible <= 0:
                 continue
             if qty - eligible > 0.0001:
                 abort(400, description=(
                     f"Row {idx + 1}: returned quantity {qty} exceeds available return quantity {eligible} "
-                    f"for {code or desc or 'this material'} (received {received}, already returned {already})"
+                    f"for {code or desc or 'this material'} (received {received}, consumption {consumption}, "
+                    f"already returned {already})"
                 ))
         number_for_row = return_number
         raw_number = str(raw.get("return_number") or "").strip()
@@ -6956,6 +7460,15 @@ def return_type_label(row):
     return RETURN_TYPE_LABELS.get(_row_return_type(row), "Other / Scrap Material")
 
 
+def _row_consumption(row):
+    if not row or not row.order_material_id:
+        return 0.0
+    material = db.session.get(OrderMaterial, row.order_material_id)
+    if not material:
+        return 0.0
+    return round(float(material.consumption or 0), 4)
+
+
 def material_return_slip_payload(o, rows, return_number=None):
     company = company_meta()
     rows = sorted(rows or [], key=lambda r: (r.id or 0))
@@ -6978,12 +7491,13 @@ def material_return_slip_payload(o, rows, return_number=None):
             "description": r.description or "",
             "unit": r.unit or "",
             "quantity": r.quantity,
+            "consumption": _row_consumption(r),
             "return_type_label": return_type_label(r),
             "return_category": r.return_category or "",
             "material_condition": r.material_condition or "",
             "remarks": r.remarks or "",
         } for idx, r in enumerate(rows, start=1)],
-        "notes": "Original order materials are validated against received quantity minus previously returned quantity. Other / scrap materials are recorded as independent returns and are not added to Description of Material.",
+        "notes": "Original order materials are validated against received quantity minus consumption and previously returned quantity. Other / scrap materials are recorded as independent returns and are not added to Description of Material.",
     }
 
 

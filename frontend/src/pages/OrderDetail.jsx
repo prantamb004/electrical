@@ -17,7 +17,7 @@ import FileUpload from '../components/FileUpload'
 import PersonAvatar from '../components/PersonAvatar'
 import { useSettings } from '../settings'
 import { inr, inr2, fmtDate, todayISO, statusTone, isOverdue, fileSize, siteLabel } from '../utils'
-import { previewExtractJob, emptySheet, SheetGrid, rowsFromGrid, gridFromMappedRows, numericRowsFromGrid, SundryChargesFooter, parseSundryPercent, applyAmountCalcs } from './OrderExtract'
+import { previewExtractJob, emptySheet, SheetGrid, rowsFromGrid, gridFromMappedRows, numericRowsFromGrid, SundryChargesFooter, parseSundryPercent, applyAmountCalcs, assetIdsFromCell, assetIdsIssue, requiredAssetCount } from './OrderExtract'
 import { useAuth } from '../auth'
 
 const RETURN_CATEGORY_OPTIONS = ['Scrap', 'Damaged Material', 'Recovered Material', 'Unused Material', 'Other']
@@ -370,8 +370,22 @@ export default function OrderDetail() {
               {o.store_name && <div className="kv"><span className="kv-label">Store</span><span className="kv-value">{o.store_name}</span></div>}
               {o.req_no && <div className="kv"><span className="kv-label">Req No</span><span className="kv-value">{o.req_no}</span></div>}
               {o.po_number && <div className="kv"><span className="kv-label">PO number</span><span className="kv-value">{o.po_number}{o.po_date ? ` · ${fmtDate(o.po_date)}` : ''}</span></div>}
-              {o.memo_number && <div className="kv"><span className="kv-label">Memo number</span><span className="kv-value">{o.memo_number}</span></div>}
+              {o.memo_number && <div className="kv"><span className="kv-label">Memo number</span><span className="kv-value">{o.memo_number}{o.memo_date ? ` · ${fmtDate(o.memo_date)}` : ''}</span></div>}
               {o.wbs_number && <div className="kv"><span className="kv-label">E Office Number</span><span className="kv-value">{o.wbs_number}</span></div>}
+              {(o.asset_id || (o.material_asset_ids || []).length > 0) && (
+                <div className="kv"><span className="kv-label">Asset ID</span><span className="kv-value">{(o.asset_id || (o.material_asset_ids || []).join(', '))}</span></div>
+              )}
+              {(o.loi_number || o.invoice_loi_number) && (
+                <div className="kv"><span className="kv-label">L.O.I. No</span><span className="kv-value">{o.loi_number || o.invoice_loi_number}{(o.loi_date || o.invoice_loi_date) ? ` · ${fmtDate(o.loi_date || o.invoice_loi_date)}` : ''}</span></div>
+              )}
+              {(o.note_sheet_no || o.note_sheet_date) && (
+                <div className="kv"><span className="kv-label">Note Sheet No &amp; Date</span><span className="kv-value">{o.note_sheet_no || ''}{o.note_sheet_no && o.note_sheet_date ? ' · ' : ''}{o.note_sheet_date ? fmtDate(o.note_sheet_date) : ''}</span></div>
+              )}
+              {o.bill_sent_company_memo && <div className="kv"><span className="kv-label">Bill Sent Co. Memo</span><span className="kv-value">{o.bill_sent_company_memo}</span></div>}
+              {o.bill_sent_memo_no && <div className="kv"><span className="kv-label">Bill Sent &amp; Memo No</span><span className="kv-value">{o.bill_sent_memo_no}</span></div>}
+              {o.division_memo_no && <div className="kv"><span className="kv-label">Division Memo No</span><span className="kv-value">{o.division_memo_no}</span></div>}
+              {o.mb_no && <div className="kv"><span className="kv-label">M B No.</span><span className="kv-value">{o.mb_no}</span></div>}
+              {o.br_no && <div className="kv"><span className="kv-label">BR No.</span><span className="kv-value">{o.br_no}</span></div>}
               {o.network_number && <div className="kv"><span className="kv-label">Network</span><span className="kv-value">{o.network_number}</span></div>}
               {o.reservation_number && <div className="kv"><span className="kv-label">Reservation</span><span className="kv-value">{o.reservation_number}</span></div>}
               {o.project_id && <div className="kv"><span className="kv-label">Project Id and Order Number</span><span className="kv-value">{o.project_id}</span></div>}
@@ -1004,6 +1018,7 @@ function EditableSheetCard({
   editing, busy, error, grid, onGrid, onEdit, onCancel, onSave,
   readOnlyCols, cellErrors, children, footer, hideAdd, headerAction,
   showSundry = false, sundryPercent = 0, onSundryPercentChange, sundryReadOnly = false, sundryError,
+  onCellInvalid,
 }) {
   return (
     <Card style={{ marginBottom: 16 }}>
@@ -1043,6 +1058,7 @@ function EditableSheetCard({
             onSundryPercentChange={onSundryPercentChange}
             sundryReadOnly={sundryReadOnly}
             sundryError={sundryError}
+            onCellInvalid={onCellInvalid}
           />
         </div>
       ) : children}
@@ -1114,14 +1130,43 @@ function ReturnMaterialPanel({
   const categories = order.material_return_categories?.length ? order.material_return_categories : RETURN_CATEGORY_OPTIONS
   const conditions = order.material_return_conditions?.length ? order.material_return_conditions : RETURN_CONDITION_OPTIONS
 
-  const availableFor = (m) => {
-    const received = Number(m.received_quantity) || 0
+  const consumptionFor = (m) => {
+    const rows = order.order_materials || []
+    const matched = m?.id != null ? rows.find((r) => r.id === m.id) : null
+    const source = matched || m
+    return roundQty(Number(source?.consumption) || 0)
+  }
+
+  const alreadyReturnedFor = (m) => {
     let returned = Number(m.returned_quantity) || 0
     if (editing && editingMaterialId === m.id) {
       returned = Math.max(0, returned - (Number(editing.quantity) || 0))
     }
-    return roundQty(Math.max(0, received - returned))
+    return roundQty(returned)
   }
+
+  const consumptionExceedsReceived = (m) => consumptionFor(m) - (Number(m.received_quantity) || 0) > 0.0001
+
+  const availableFromRow = (m) => {
+    const received = Number(m.received_quantity) || 0
+    const consumed = consumptionFor(m)
+    const returned = alreadyReturnedFor(m)
+    return roundQty(Math.max(0, received - consumed - returned))
+  }
+
+  const availableFor = (m) => {
+    if (!editing && m.available_return_quantity != null) {
+      const received = Number(m.received_quantity) || 0
+      const consumed = consumptionFor(m)
+      const returned = alreadyReturnedFor(m)
+      const computed = roundQty(Math.max(0, received - consumed - returned))
+      const backend = roundQty(Number(m.available_return_quantity))
+      return Math.abs(backend - computed) <= 0.0001 ? backend : computed
+    }
+    return availableFromRow(m)
+  }
+
+  const consumptionWarnings = visibleMaterials.filter((m) => consumptionExceedsReceived(m))
 
   const updateScrap = (idx, patch) => {
     setScrapRows((rows) => rows.map((row, i) => (i === idx ? { ...row, ...patch } : row)))
@@ -1136,14 +1181,27 @@ function ReturnMaterialPanel({
       for (const m of visibleMaterials) {
         const raw = originalQty[m.id]
         if (raw == null || String(raw).trim() === '') continue
+        const label = m.material_code || m.material_description || m.description || 'material'
+        if (consumptionExceedsReceived(m)) {
+          setLocalError(`Consumption (${consumptionFor(m)}) exceeds received quantity (${roundQty(m.received_quantity)}) for ${label}. Consumed material cannot be returned`)
+          return
+        }
         const qty = Number(String(raw).replace(/,/g, ''))
-        if (Number.isNaN(qty) || qty <= 0) {
-          setLocalError(`Enter a valid return quantity greater than 0 for ${m.material_code || m.material_description || 'material'}`)
+        if (Number.isNaN(qty)) {
+          setLocalError(`Enter a valid return quantity for ${label}`)
+          return
+        }
+        if (qty < 0) {
+          setLocalError(`Return quantity for ${label} cannot be negative`)
+          return
+        }
+        if (qty === 0) {
+          setLocalError(`Return quantity for ${label} must be greater than 0`)
           return
         }
         const available = availableFor(m)
         if (qty - available > 0.0001) {
-          setLocalError(`Return quantity for ${m.material_code || m.material_description || 'material'} cannot exceed available return quantity ${available}`)
+          setLocalError(`Return quantity for ${label} cannot exceed available return quantity ${available}`)
           return
         }
         rows.push({
@@ -1203,7 +1261,7 @@ function ReturnMaterialPanel({
       </div>
       <div className="card-body" style={{ paddingBottom: 12 }}>
         <p className="muted small" style={{ marginBottom: 10 }}>
-          Return original order material against issue quantity minus previously returned quantity, or record other / scrap material without linking it to the original Description of Material.
+          Return original order material against issue quantity minus consumption and previously returned quantity, or record other / scrap material without linking it to the original Description of Material.
         </p>
         {shownError && <div className="alert alert-danger mb-16">{shownError}</div>}
         <div className="form-grid" style={{ marginBottom: 12 }}>
@@ -1229,8 +1287,16 @@ function ReturnMaterialPanel({
         {mode === 'original' ? (
           <>
             <p className="muted small" style={{ marginBottom: 8 }}>
-              Available Return Quantity = Total Issue Qty − Previously Returned Quantity. Original approved quantities are never changed.
+              Available Return Quantity = Issue Qty − Consumption − Previously Returned Quantity. Consumed material cannot be returned. Original approved quantities are never changed.
             </p>
+            {consumptionWarnings.length > 0 && (
+              <div className="alert alert-warn" style={{ marginBottom: 12 }}>
+                <AlertTriangle size={15} />
+                <span>
+                  {consumptionWarnings.map((m) => `${m.material_code || m.material_description || m.description || 'Material'}: consumption ${consumptionFor(m)} exceeds received quantity ${roundQty(m.received_quantity)}`).join('; ')}. Consumed material cannot be returned.
+                </span>
+              </div>
+            )}
             {visibleMaterials.length === 0 ? (
               <Empty icon={Package} title="No Description of Material rows"
                 message="Save Description of Material rows on this work order before returning original material." />
@@ -1240,12 +1306,17 @@ function ReturnMaterialPanel({
                   <thead><tr>
                     <th>Sl No</th><th>Material Code</th><th>Description</th><th>Unit</th>
                     <th className="num">Approved Qty</th><th className="num">Issue Qty</th>
+                    <th className="num">Consumption</th>
                     <th className="num">Already Returned</th><th className="num">Available Return Qty</th>
                     <th className="num">Return Qty</th>
                   </tr></thead>
                   <tbody>
                     {visibleMaterials.map((m, i) => {
                       const available = availableFor(m)
+                      const consumed = consumptionFor(m)
+                      const received = roundQty(m.received_quantity)
+                      const alreadyReturned = alreadyReturnedFor(m)
+                      const blocked = consumptionExceedsReceived(m)
                       return (
                         <tr key={m.id || `ret-mat-${i}`}>
                           <td>{m.serial_no || i + 1}</td>
@@ -1253,8 +1324,9 @@ function ReturnMaterialPanel({
                           <td style={{ maxWidth: 280, whiteSpace: 'normal' }}>{m.material_description || m.description || '—'}</td>
                           <td>{m.unit || '—'}</td>
                           <td className="num">{m.approved_quantity == null || m.approved_quantity === '' ? '—' : m.approved_quantity}</td>
-                          <td className="num">{roundQty(m.received_quantity)}</td>
-                          <td className="num">{roundQty(m.returned_quantity)}</td>
+                          <td className="num">{received}</td>
+                          <td className="num">{consumed}</td>
+                          <td className="num">{alreadyReturned}</td>
                           <td className="num">{available}</td>
                           <td className="num">
                             <input
@@ -1264,6 +1336,8 @@ function ReturnMaterialPanel({
                               onChange={(e) => setOriginalQty((prev) => ({ ...prev, [m.id]: e.target.value }))}
                               inputMode="decimal"
                               placeholder="0"
+                              disabled={busy || blocked}
+                              title={blocked ? 'Consumption exceeds received quantity' : undefined}
                             />
                           </td>
                         </tr>
@@ -1433,6 +1507,35 @@ function ReturnedMaterialTable({ orderId, rows, totalQty, onEdit, onDelete }) {
   )
 }
 
+function AssetIdsView({ material }) {
+  const [expanded, setExpanded] = useState(false)
+  const ids = assetIdsFromCell(material.asset_ids)
+  const consumption = Number(material.consumption) || 0
+  const required = requiredAssetCount(consumption)
+  if (required <= 0) return <span className="muted small">—</span>
+  if (!ids.length) return <span className="muted small">0 of {required} Asset ID{required === 1 ? '' : 's'} added</span>
+  const shown = expanded ? ids : ids.slice(0, 2)
+  const hidden = ids.length - shown.length
+  return (
+    <div className="asset-cell">
+      <div className="asset-chips">
+        {shown.map((id) => <span key={id} className="chip asset-chip" title={id}><span className="asset-chip-text">{id}</span></span>)}
+        {hidden > 0 && (
+          <button type="button" className="asset-more-btn" onClick={() => setExpanded(true)}>
+            +{hidden} more
+          </button>
+        )}
+        {expanded && ids.length > 2 && (
+          <button type="button" className="asset-more-btn" onClick={() => setExpanded(false)}>Show less</button>
+        )}
+      </div>
+      <small className={`asset-count${ids.length === required ? ' ok' : ''}`}>
+        {ids.length} of {required} Asset ID{required === 1 ? '' : 's'} added
+      </small>
+    </div>
+  )
+}
+
 function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn }) {
   const toast = useToast()
   const { user } = useAuth()
@@ -1480,6 +1583,23 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn }) {
       return r.consumption - approved > 0.0001
     })
     if (badNet) { setError('Consumption cannot exceed the approved quantity'); return }
+    if (kind === 'material_description') {
+      let assetProblem = ''
+      payload.some((r) => {
+        const label = r.material_code || r.material_description || r.description || 'this material'
+        const ids = assetIdsFromCell(r.asset_ids)
+        const seen = new Set()
+        for (const id of ids) {
+          const key = id.toLowerCase()
+          if (seen.has(key)) { assetProblem = `Duplicate Asset ID ${id} is not allowed for ${label}`; return true }
+          seen.add(key)
+        }
+        const consumption = r.consumption == null || Number.isNaN(r.consumption) ? 0 : r.consumption
+        assetProblem = assetIdsIssue(ids, consumption, label)
+        return !!assetProblem
+      })
+      if (assetProblem) { setError(assetProblem); return }
+    }
     if (kind === 'material_description' && parseSundryPercent(sundryPercent) == null) {
       setError('Sundry charges cannot be negative'); return
     }
@@ -1558,7 +1678,7 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn }) {
         )}
         emptyTitle="No description rows"
         emptyMessage="Rows pasted or uploaded in Create Work Order appear here."
-        hint="Edit this table like Excel. Amount is Quantity x Rate. Consumption is admin-only and cannot exceed the approved quantity. Net Quantity is Approved Quantity minus Consumption and is calculated automatically. Remaining is Approved Quantity minus Issue Qty. Paste an Approved Quantity column onto matching rows. Req No, Project Id, Order No, Network No, PO No and Reservation No are editable per row. Issue Qty, Remaining, Returned, Net and Status stay calculated."
+        hint="Edit this table like Excel. Amount is Quantity x Rate. Consumption is admin-only and cannot exceed the approved quantity. Asset IDs appear when Consumption is above zero: add up to one Asset ID per consumed unit; they are optional and can be filled in later, but excess IDs must be removed before saving if consumption is reduced. Net Quantity is Approved Quantity minus Consumption and is calculated automatically. Remaining is Approved Quantity minus Issue Qty. Paste an Approved Quantity column onto matching rows. Req No, Project Id, Order No, Network No, PO No and Reservation No are editable per row. Issue Qty, Remaining, Returned, Net and Status stay calculated."
         editing={descEdit}
         busy={descBusy}
         error={descError}
@@ -1571,7 +1691,8 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn }) {
         }}
         onCancel={() => { setDescEdit(false); setDescError('') }}
         onSave={() => saveKind('material_description', descGrid, setDescBusy, setDescError, setDescEdit)}
-        readOnlyCols={isAdmin ? [5, 14, 15, 16, 17, 18, 19] : [5, 13, 14, 15, 16, 17, 18, 19]}
+        readOnlyCols={isAdmin ? [5, 16, 17, 18, 19, 20] : [5, 13, 14, 15, 16, 17, 18, 19, 20]}
+        onCellInvalid={(msg) => setDescError(msg || '')}
         showSundry
         sundryPercent={sundryPercent}
         onSundryPercentChange={setSundryPercent}
@@ -1598,6 +1719,7 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn }) {
                    <th className="num">Approved Quantity</th>
                    <th className="num">Issue Qty</th>
                    <th className="num">Consumption</th>
+                   <th>Asset IDs</th>
                    <th className="num">Returned</th>
                    <th className="num">Net Quantity</th>
                    <th className="num">Remaining</th>
@@ -1621,6 +1743,7 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn }) {
                        <td className="num">{qty(m.approved_quantity)}</td>
                        <td className="num">{qty(m.received_quantity)}</td>
                        <td className="num">{qty(m.consumption)}</td>
+                       <td className="asset-view-cell"><AssetIdsView material={m} /></td>
                        <td className="num">{qty(m.returned_quantity)}</td>
                        <td className="num">{qty(m.net_quantity)}</td>
                        <td className="num">{qty(m.remaining_quantity)}</td>

@@ -23,6 +23,17 @@ FIELD_ALIASES = {
         "order no", "order number", "wo number", "work order",
     ],
     "memo_number": ["memo no", "memo number", "office memo", "office memo no", "memo"],
+    "memo_date": ["memo date", "memo dated", "date of memo"],
+    "loi_number": ["loi no", "loi number", "l.o.i. no", "l.o.i no", "letter of intent no", "letter of intent number"],
+    "loi_date": ["loi date", "l.o.i. date", "letter of intent date"],
+    "asset_id": ["asset id", "asset no", "asset number", "assft id"],
+    "note_sheet_no": ["note sheet no", "note sheet number", "notesheet no", "note sheet"],
+    "note_sheet_date": ["note sheet date", "notesheet date"],
+    "bill_sent_company_memo": ["bill sent company memo", "bill sent co memo", "bill sent company memo no"],
+    "bill_sent_memo_no": ["bill sent memo no", "bill sent & memo no", "bill sent and memo no"],
+    "division_memo_no": ["division memo no", "division memo number"],
+    "mb_no": ["mb no", "m.b. no", "m b no", "mb number"],
+    "br_no": ["br no", "b.r. no", "br number"],
     "po_number": ["po no", "po number", "purchase order", "p.o. no", "p.o. number", "purchase order no"],
     "order_date": ["order date", "wo date", "w.o. date", "date of order", "work order date", "dated"],
     "po_date": ["po date", "p.o. date", "purchase order date"],
@@ -105,6 +116,16 @@ COLUMN_ALIASES = {
     "igst": ["igst", "i.gst", "igst (rs)", "igst amount"],
     "other_charges": ["other charges", "freight", "packing", "packing & forwarding", "misc charges"],
     "total_amount": ["total", "total amount", "net amount", "amount (rs)", "amount", "line total"],
+    "consumption": ["consumption", "consumed", "consumed quantity", "consumed qty", "consumed qnty"],
+    "approved_quantity": ["approved quantity", "approved qty", "approved qnty", "approved"],
+    "asset_ids": ["asset id", "asset ids", "asset id(s)", "asset ids (s)", "asset"],
+    "net_quantity": ["net quantity", "net qty"],
+    "req_no": ["req no", "req. no", "req number", "requisition no", "requisition number"],
+    "project_id": ["project id", "project id and order number"],
+    "order_no": ["order no", "order number", "wo no", "work order no"],
+    "network_number": ["network no", "network number", "network"],
+    "po_number": ["po no", "po number", "p.o. no", "purchase order no"],
+    "reservation_number": ["reservation no", "reservation number", "reservation"],
     "remarks": ["remarks", "remark", "notes", "note"],
 }
 
@@ -116,10 +137,10 @@ SKIP_TABLE_HINTS = (
 MONEY_FIELDS = {
     "labour_value", "scheme_value", "tax_amount", "document_total",
     "unit_rate", "basic_amount", "cgst", "sgst", "igst", "other_charges", "total_amount", "quantity",
-    "total_quantity",
+    "total_quantity", "consumption", "approved_quantity",
 }
 
-DATE_FIELDS = {"order_date", "po_date", "due_date", "completion_date"}
+DATE_FIELDS = {"order_date", "po_date", "due_date", "completion_date", "memo_date", "loi_date", "note_sheet_date"}
 
 _LABEL_SPLIT = re.compile(r"\s*[:|\-]\s+")
 _MULTI_SPACE = re.compile(r"[ \t]+")
@@ -205,11 +226,13 @@ def confidence_for(label, field, aliases):
 def empty_order_fields():
     keys = [
         "plant", "store_name", "division", "contractor_name", "order_number",
-        "memo_number", "po_number", "order_date", "po_date", "due_date", "completion_date",
+        "memo_number", "memo_date", "po_number", "order_date", "po_date", "due_date", "completion_date",
         "project_id", "wbs_number", "network_number", "reservation_number",
         "serial_number", "reference_number", "req_no", "description", "labour_value",
         "scheme_value", "tax_amount", "document_total", "client_name",
-        "project_name", "work_location",
+        "project_name", "work_location", "asset_id", "loi_number", "loi_date",
+        "note_sheet_no", "note_sheet_date", "bill_sent_company_memo", "bill_sent_memo_no",
+        "division_memo_no", "mb_no", "br_no",
     ]
     return {k: {"value": None, "confidence": "missing", "source_label": "", "raw": ""} for k in keys}
 
@@ -354,6 +377,15 @@ def blank_material(table_index, row_index, page_number):
         "other_charges": None,
         "total_amount": None,
         "calculated_total": None,
+        "consumption": None,
+        "approved_quantity": None,
+        "asset_ids": "",
+        "req_no": "",
+        "project_id": "",
+        "order_no": "",
+        "network_number": "",
+        "po_number": "",
+        "reservation_number": "",
         "remarks": "",
         "confidence": "medium",
         "flags": [],

@@ -7,6 +7,7 @@ import { Card, Loading, SearchBox, Pagination, Empty, Badge, Modal, Field, Spinn
 import { inr, inr2, fmtDate, siteLabel, statusTone } from '../utils'
 import { OrgSiteFilters } from '../components/OrgSiteFields'
 import { ORDER_MATERIALS_URL, isOrderMaterialLine, matchesOrgFilters } from '../orderMaterials'
+import { assetIdsFromCell, assetIdsIssue, requiredAssetCount } from './OrderExtract'
 import { useAuth } from '../auth'
 
 function lineName(m) {
@@ -127,6 +128,7 @@ export default function OrderMaterial() {
       quantity: m.quantity ?? '',
       approved_quantity: m.approved_quantity ?? '',
       consumption: m.consumption ?? '',
+      asset_ids: Array.isArray(m.asset_ids) ? [...m.asset_ids] : [],
       total_amount: m.total_amount ?? '',
     })
   }
@@ -151,6 +153,12 @@ export default function OrderMaterial() {
     }
     if (approved == null && consumptionValue > 0.0001) { setEditError('Consumption cannot exceed the approved quantity'); return }
     if (approved != null && consumptionValue - approved > 0.0001) { setEditError('Consumption cannot exceed the approved quantity'); return }
+    const label = editForm.material_code || editForm.material_description || 'this material'
+    const ids = assetIdsFromCell(editForm.asset_ids)
+    const dup = ids.find((id, i) => ids.findIndex((x) => x.toLowerCase() === id.toLowerCase()) !== i)
+    if (dup) { setEditError(`Duplicate Asset ID ${dup} is not allowed`); return }
+    const assetProblem = assetIdsIssue(ids, consumptionValue, label)
+    if (assetProblem) { setEditError(assetProblem); return }
     setEditBusy(true); setEditError('')
     try {
       const total_amount = Math.round(quantity * unit_rate * 100) / 100
@@ -167,6 +175,7 @@ export default function OrderMaterial() {
         total_quantity: editing.total_quantity,
         approved_quantity: approved,
         consumption: consumptionValue,
+        asset_ids: editForm.asset_ids || [],
         total_amount,
         source: editing.source || 'Manual',
       })
@@ -323,6 +332,45 @@ export default function OrderMaterial() {
             <Field label="Consumption" hint={isAdmin ? 'Cannot exceed approved quantity' : 'Admin only'}>
               <input className="input" value={editForm.consumption} onChange={(e) => setEditForm((f) => ({ ...f, consumption: e.target.value }))} inputMode="decimal" readOnly={!isAdmin} disabled={!isAdmin} />
             </Field>
+            {(() => {
+              const required = requiredAssetCount(parseNum(editForm.consumption) ?? 0)
+              const ids = assetIdsFromCell(editForm.asset_ids)
+              const full = required > 0 && ids.length >= required
+              return (
+                <Field label="Asset IDs" hint={required > 0 ? `Optional — add up to ${required} Asset ID${required === 1 ? '' : 's'} for this consumption; you can add them later` : 'Add consumption above zero to record Asset IDs'} className="span-2">
+                  <div className="asset-cell">
+                    <div className="asset-chips">
+                      {ids.map((id) => (
+                        <span key={id} className="chip asset-chip" title={id}>
+                          <span className="asset-chip-text">{id}</span>
+                          <button type="button" title={`Remove ${id}`} onClick={() => setEditForm((f) => ({ ...f, asset_ids: assetIdsFromCell(f.asset_ids).filter((x) => x.toLowerCase() !== id.toLowerCase()) }))}>×</button>
+                        </span>
+                      ))}
+                      {ids.length === 0 && <span className="muted small">{required > 0 ? 'No Asset IDs' : '—'}</span>}
+                    </div>
+                    {required > 0 && (
+                      <>
+                        <div className="asset-add-row">
+                          <input className="input input-sm asset-input" placeholder={full ? 'Required count reached' : 'Type Asset ID and press Enter'} disabled={full}
+                            onKeyDown={(e) => {
+                              if (e.key !== 'Enter' && e.key !== ',') return
+                              e.preventDefault()
+                              const value = String(e.target.value || '').trim()
+                              if (!value) return
+                              if (ids.some((x) => x.toLowerCase() === value.toLowerCase())) { setEditError(`Duplicate Asset ID ${value} is not allowed`); return }
+                              if (ids.length >= required) { setEditError(`Consumption allows only ${required} Asset ID${required === 1 ? '' : 's'}`); return }
+                              setEditError('')
+                              setEditForm((f) => ({ ...f, asset_ids: [...assetIdsFromCell(f.asset_ids), value] }))
+                              e.target.value = ''
+                            }} />
+                          <span className={`asset-count${ids.length === required ? ' ok' : ''}`}>{ids.length} of {required} Asset ID{required === 1 ? '' : 's'} added</span>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </Field>
+              )
+            })()}
             <Field label="Net Quantity" hint="Approved Quantity - Consumption">
               <input className="input" value={(() => {
                 const a = parseNum(editForm.approved_quantity)
