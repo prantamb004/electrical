@@ -632,10 +632,18 @@ def first_present(*values):
 
 
 def resolve_order_schedule_dates(data, existing=None, required=True):
+    has_commencement = "due_date" in data or "commencement_date" in data
+    has_completion = "completion_date" in data
     commencement_raw = first_present(data.get("due_date"), data.get("commencement_date"))
     completion_raw = first_present(data.get("completion_date"))
-    commencement = parse_date(commencement_raw, "Date of commencement") if commencement_raw else (existing.due_date if existing else None)
-    completion = parse_date(completion_raw, "Date of completion") if completion_raw else (existing.completion_date if existing else None)
+    if has_commencement:
+        commencement = parse_date(commencement_raw, "Date of commencement") if commencement_raw else None
+    else:
+        commencement = existing.due_date if existing else None
+    if has_completion:
+        completion = parse_date(completion_raw, "Date of completion") if completion_raw else None
+    else:
+        completion = existing.completion_date if existing else None
     if required:
         if commencement is None:
             abort(400, description="Date of commencement is required")
@@ -3636,6 +3644,7 @@ def get_order(oid):
     returned_map = return_progress_map([x.id for x in order_materials])
     return jsonify(o.to_dict(extra={
         **order_costs(o),
+        "scheme_calc": order_scheme_calcs(o),
         "pdf": order_pdf(o),
         "assignments": [assignment_with_costs(x) for x in assignments],
         "attachments": [x.to_dict() for x in attachments],
@@ -5456,7 +5465,7 @@ def order_kind_total(order, kind):
     return round(total, 2)
 
 
-def apply_order_value_calcs(order):
+def order_scheme_calcs(order):
     labour = order_kind_total(order, "material_service")
     desc = order_kind_total(order, "material_description")
     sundry_pct = float(order.sundry_charges_percent or 0)
@@ -5467,19 +5476,30 @@ def apply_order_value_calcs(order):
     cess_pct = float(order.cess_percent or 0)
     cess_amount = round((material_cost + labour + supervision_amount) * cess_pct / 100, 2)
     tax = round(labour * GST_RATE, 2)
-    order.labour_value = labour
-    order.tax_amount = tax
-    order.scheme_value = round(material_cost + labour + supervision_amount + cess_amount + tax, 2)
+    scheme = round(material_cost + labour + supervision_amount + cess_amount + tax, 2)
     return {
-        "labour_value": order.labour_value,
-        "tax_amount": order.tax_amount,
-        "scheme_value": order.scheme_value,
         "description_total": desc,
+        "sundry_charges_percent": sundry_pct,
         "sundry_charges_amount": sundry_amount,
         "material_cost": material_cost,
+        "material_service_total": labour,
+        "supervision_charges_percent": supervision_pct,
         "supervision_charges_amount": supervision_amount,
+        "cess_percent": cess_pct,
         "cess_amount": cess_amount,
+        "gst_rate_percent": round(GST_RATE * 100, 2),
+        "labour_value": labour,
+        "tax_amount": tax,
+        "scheme_value": scheme,
     }
+
+
+def apply_order_value_calcs(order):
+    calcs = order_scheme_calcs(order)
+    order.labour_value = calcs["labour_value"]
+    order.tax_amount = calcs["tax_amount"]
+    order.scheme_value = calcs["scheme_value"]
+    return calcs
 
 
 def apply_order_from_payload(o, payload):

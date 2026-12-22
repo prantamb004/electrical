@@ -34,7 +34,7 @@ export function StatCard({ label, value, sub, icon: Icon, tone = 'primary', tren
   )
 }
 
-export function Modal({ open, onClose, title, subtitle, children, footer, size = 'md', className = '' }) {
+export function Modal({ open, onClose, title, subtitle, children, footer, size = 'md', className = '', backdropClassName = '' }) {
   useEffect(() => {
     if (!open) return
     const onKey = (e) => { if (e.key === 'Escape') onClose() }
@@ -48,7 +48,7 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
 
   if (!open) return null
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
+    <div className={`modal-backdrop ${backdropClassName}`.trim()} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
         <div className={`modal modal-${size} ${className}`.trim()} role="dialog" aria-modal="true">
         <div className="modal-head">
           <div>
@@ -153,9 +153,9 @@ export function Progress({ value = 0, tone = 'primary' }) {
   )
 }
 
-export function ConfirmDialog({ open, onClose, onConfirm, title, message, confirmLabel = 'Delete', busy }) {
+export function ConfirmDialog({ open, onClose, onConfirm, title, message, confirmLabel = 'Delete', busy, backdropClassName = '' }) {
   return (
-    <Modal open={open} onClose={onClose} title={title || 'Are you sure?'} size="sm"
+    <Modal open={open} onClose={onClose} title={title || 'Are you sure?'} size="sm" backdropClassName={backdropClassName}
       footer={(
         <>
           <button className="btn btn-ghost" onClick={onClose}>Cancel</button>

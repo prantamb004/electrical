@@ -1,9 +1,11 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import {
   Plus, Eye, Pencil, Trash2, ClipboardList, ArrowUpDown, IndianRupee, CheckCircle2,
   FileText, AlertTriangle, LayoutList, Table2, Columns3, ChevronDown, ChevronUp, ChevronRight, Copy,
-  FileSpreadsheet, X, Download, Lock, ExternalLink, RotateCcw, SlidersHorizontal,
+  FileSpreadsheet, X, Download, Lock, ExternalLink, RotateCcw, SlidersHorizontal, MoreVertical,
+  ChevronLeft,
 } from 'lucide-react'
 import { api, downloadOrdersRegister } from '../api'
 import { useToast } from '../components/Toast'
@@ -23,6 +25,7 @@ import {
 } from './OrderExtract'
 
 const STATUSES = ['Open', 'In Progress', 'On Hold', 'Completed', 'Cancelled', 'Closed']
+const REGISTER_CHIPS = ['Identity & Office', 'LOI & Schedule', 'PO & Work Info']
 
 const blank = {
   order_number: '', order_date: todayISO(), client_name: '', company_client_id: '', vendor_code: '', project_name: '', division_id: '',
@@ -83,7 +86,20 @@ function isDefaultValue(key, value) {
   return false
 }
 
+const EDIT_ONLY_FORM_FIELDS = [
+  'memo_date', 'loi_number', 'loi_date', 'note_sheet_no', 'note_sheet_date',
+  'bill_sent_company_memo', 'bill_sent_memo_no', 'division_memo_no', 'mb_no', 'br_no',
+]
+
+const WIZARD_STEPS = [
+  { n: 1, label: 'Work Order Details' },
+  { n: 2, label: 'Material / Service' },
+  { n: 3, label: 'Materials & Cost' },
+]
+const WIZARD_STEP3_KEYS = new Set(['scheme_value', 'sundry_charges_percent', 'supervision_charges_percent', 'cess_percent'])
+
 export function OrderForm({ open, onClose, initial, divisions, clients, onSaved, extractSeed }) {
+  const isEdit = !!initial?.id
   const { settings } = useSettings() || {}
   const { user } = useAuth()
   const isAdmin = (user?.role || '').toLowerCase() === 'admin'
@@ -105,8 +121,9 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
   const [manual, setManual] = useState({})
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [materialsReady, setMaterialsReady] = useState(false)
-  const [fieldMeta, setFieldMeta] = useState({})
   const [descAssetNotice, setDescAssetNotice] = useState('')
+  const [fieldMeta, setFieldMeta] = useState({})
+  const [step, setStep] = useState(1)
   const toast = useToast()
 
   const splitRows = (rows) => {
@@ -189,6 +206,7 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
     setServiceSheetCache({}); setDescSheetCache({}); setDescAssetNotice('')
     setConfirmOpen(false); setMaterialsReady(!initial?.id)
     setFieldMeta({})
+    setStep(1)
     setForm(formFromOrder(initial, divisions, defaultContractor))
     if (extractSeed?.serviceJob || extractSeed?.descJob) {
       seedFromJobs(extractSeed.serviceJob, extractSeed.descJob)
@@ -445,7 +463,7 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
     if (job) previewExtractJob(job)
   }
 
-  const validate = () => {
+  const collectErrors = () => {
     const e = {}
     if (initial?.id && !form.order_number.trim()) e.order_number = 'Order number is required'
     if (!form.company_client_id && !form.client_name.trim() && !form.project_name.trim()) e.client_name = 'Select a company / client or enter a project name'
@@ -460,12 +478,45 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
     if (parseSundryPercent(form.sundry_charges_percent) == null) e.sundry_charges_percent = 'Sundry charges cannot be negative'
     if (parseSundryPercent(form.supervision_charges_percent) == null) e.supervision_charges_percent = 'Supervision charges cannot be negative'
     if (parseSundryPercent(form.cess_percent) == null) e.cess_percent = 'Cess cannot be negative'
+    return e
+  }
+
+  const validate = () => {
+    const e = collectErrors()
     setErrors(e)
     return Object.keys(e).length === 0
   }
 
+  const stepForField = (key) => (WIZARD_STEP3_KEYS.has(key) ? 3 : 1)
+
+  const errorStep = (e) => {
+    const keys = Object.keys(e)
+    if (!keys.length) return null
+    if (keys.some((k) => stepForField(k) === 1)) return 1
+    return 3
+  }
+
+  const stepError = (n) => Object.keys(errors).some((k) => stepForField(k) === n)
+
+  const goNext = () => {
+    const e = collectErrors()
+    setErrors(e)
+    if (step === 1) {
+      if (Object.keys(e).some((k) => stepForField(k) === 1)) return
+      setStep(2)
+    } else if (step === 2) {
+      setStep(3)
+    }
+  }
+
   const requestSave = () => {
-    if (!validate()) return
+    const e = collectErrors()
+    setErrors(e)
+    if (Object.keys(e).length) {
+      const target = errorStep(e)
+      if (target && target !== step) setStep(target)
+      return
+    }
     if (needsConfirm) { setConfirmOpen(true); return }
     submit()
   }
@@ -484,6 +535,8 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
         supervision_charges_percent: parseSundryPercent(form.supervision_charges_percent) ?? 0,
         cess_percent: parseSundryPercent(form.cess_percent) ?? 0,
       }
+      delete payload.asset_id
+      if (!isEdit) EDIT_ONLY_FORM_FIELDS.forEach((key) => { delete payload[key] })
       if (materialsReady || hasExtract) {
         payload.extract_job_ids = [serviceJob?.id, descJob?.id].filter(Boolean)
         const serialize = (rows, kind) => rows.map((r, i) => ({
@@ -535,17 +588,53 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
   }
 
   return (
-    <Modal open={open} onClose={onClose} size="xl"
+    <Modal open={open} onClose={onClose} size="xl" className="wizard-modal"
       title={initial ? `Edit ${initial.order_number}` : (hasExtract && !excelOnly ? 'Review extracted order' : 'Create work order')}
-      subtitle={hasExtract
-        ? 'Review extracted fields and tables. Nothing is saved until you click Save order.'
-        : 'Enter work order details, then upload Excel files for Material / Service and Description of Material.'}
-      footer={<>
-        <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
-        <button className="btn btn-primary" onClick={requestSave} disabled={busy || !!extractBusy}>
-          {busy ? <Spinner size={15} /> : initial ? 'Save changes' : 'Save order'}
-        </button>
-      </>}>
+      subtitle={initial
+        ? 'Update work order details, material tables and cost summary. Changes are saved together.'
+        : (hasExtract
+          ? 'Review extracted fields and tables. Nothing is saved until you click Save order.'
+          : 'Follow the steps: details, material / service rows, then description of material and cost summary.')}
+      footer={<div className="wizard-foot">
+        <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+        {step > 1 && (
+          <button type="button" className="btn btn-ghost" onClick={() => setStep((s) => Math.max(1, s - 1))}>
+            <ChevronLeft size={15} /> Back
+          </button>
+        )}
+        <span className="wizard-foot-spacer" />
+        <span className="wizard-foot-total">
+          <span className="muted small">Total Scheme Value</span>
+          <strong>{inr2(valueCalcs.scheme_value)}</strong>
+        </span>
+        {step < 3 ? (
+          <button type="button" className="btn btn-primary" onClick={goNext} disabled={!!extractBusy}>
+            {step === 1 ? 'Next: Material / Service' : 'Next: Materials & Cost'}
+          </button>
+        ) : (
+          <button type="button" className="btn btn-primary" onClick={requestSave} disabled={busy || !!extractBusy}>
+            {busy ? <Spinner size={15} /> : initial ? 'Save changes' : 'Save order'}
+          </button>
+        )}
+      </div>}>
+      <nav className="wizard-steps" aria-label="Create work order steps">
+        {WIZARD_STEPS.map((s) => {
+          const done = s.n < step
+          const active = s.n === step
+          return (
+            <button key={s.n} type="button"
+              className={`wizard-step${active ? ' active' : ''}${done ? ' done' : ''}${stepError(s.n) ? ' has-error' : ''}`}
+              onClick={() => { if (s.n < step) setStep(s.n); else if (s.n === step + 1) goNext() }}
+              aria-current={active ? 'step' : undefined}>
+              <span className="wizard-step-num">{done ? <CheckCircle2 size={15} /> : s.n}</span>
+              <span className="wizard-step-text">
+                <small>Step {s.n}</small>
+                <strong>{s.label}</strong>
+              </span>
+            </button>
+          )
+        })}
+      </nav>
       {serverError && <div className="alert alert-danger mb-16">{serverError}</div>}
       {extractBusy && <div className="alert alert-info mb-16"><Spinner size={15} /> Reading {extractBusy === 'material_service' ? 'Material / Service' : 'Description of Material'} document...</div>}
       {hasExtract && !initial?.id && (
@@ -567,11 +656,12 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
           </div>
         </div>
       )}
-      <section className="order-details-section">
+      {step === 1 && (
+      <section className="order-details-section wizard-panel">
         <div className="order-sheet-head">
           <div>
             <h4>Work Order Details</h4>
-            <p>Order number is generated automatically. Enter the site, values and dates. Spreadsheet uploads sit in the sections below.</p>
+            <p>Order number is generated automatically. Enter the site, values and dates, then continue to the material tables.</p>
           </div>
         </div>
       <div className="form-grid cols-3">
@@ -678,50 +768,50 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
           <input type="date" className={`input ${fieldClass('po_date')}`} value={form.po_date || ''}
             onChange={(e) => set('po_date', e.target.value)} onFocus={() => openSource('po_date')} />
         </Field>
-        <Field label="Memo date" hint={fieldHint('memo_date')}>
-          <input type="date" className={`input ${fieldClass('memo_date')}`} value={form.memo_date || ''}
-            onChange={(e) => set('memo_date', e.target.value)} onFocus={() => openSource('memo_date')} />
-        </Field>
-        <Field label="Asset ID" hint={fieldHint('asset_id') || 'Asset ID from the PO register'}>
-          <input className={`input ${fieldClass('asset_id')}`} value={form.asset_id || ''}
-            onChange={(e) => set('asset_id', e.target.value)} onFocus={() => openSource('asset_id')} />
-        </Field>
-        <Field label="L.O.I. No" hint={fieldHint('loi_number')}>
-          <input className={`input ${fieldClass('loi_number')}`} value={form.loi_number || ''}
-            onChange={(e) => set('loi_number', e.target.value)} onFocus={() => openSource('loi_number')} />
-        </Field>
-        <Field label="L.O.I. date" hint={fieldHint('loi_date')}>
-          <input type="date" className={`input ${fieldClass('loi_date')}`} value={form.loi_date || ''}
-            onChange={(e) => set('loi_date', e.target.value)} onFocus={() => openSource('loi_date')} />
-        </Field>
-        <Field label="Note Sheet No" hint={fieldHint('note_sheet_no')}>
-          <input className={`input ${fieldClass('note_sheet_no')}`} value={form.note_sheet_no || ''}
-            onChange={(e) => set('note_sheet_no', e.target.value)} onFocus={() => openSource('note_sheet_no')} />
-        </Field>
-        <Field label="Note Sheet date" hint={fieldHint('note_sheet_date')}>
-          <input type="date" className={`input ${fieldClass('note_sheet_date')}`} value={form.note_sheet_date || ''}
-            onChange={(e) => set('note_sheet_date', e.target.value)} onFocus={() => openSource('note_sheet_date')} />
-        </Field>
-        <Field label="Bill Sent Co. Memo" hint={fieldHint('bill_sent_company_memo')}>
-          <input className={`input ${fieldClass('bill_sent_company_memo')}`} value={form.bill_sent_company_memo || ''}
-            onChange={(e) => set('bill_sent_company_memo', e.target.value)} onFocus={() => openSource('bill_sent_company_memo')} />
-        </Field>
-        <Field label="Bill Sent & Memo No" hint={fieldHint('bill_sent_memo_no')}>
-          <input className={`input ${fieldClass('bill_sent_memo_no')}`} value={form.bill_sent_memo_no || ''}
-            onChange={(e) => set('bill_sent_memo_no', e.target.value)} onFocus={() => openSource('bill_sent_memo_no')} />
-        </Field>
-        <Field label="Division Memo No" hint={fieldHint('division_memo_no')}>
-          <input className={`input ${fieldClass('division_memo_no')}`} value={form.division_memo_no || ''}
-            onChange={(e) => set('division_memo_no', e.target.value)} onFocus={() => openSource('division_memo_no')} />
-        </Field>
-        <Field label="M B No." hint={fieldHint('mb_no')}>
-          <input className={`input ${fieldClass('mb_no')}`} value={form.mb_no || ''}
-            onChange={(e) => set('mb_no', e.target.value)} onFocus={() => openSource('mb_no')} />
-        </Field>
-        <Field label="BR No." hint={fieldHint('br_no')}>
-          <input className={`input ${fieldClass('br_no')}`} value={form.br_no || ''}
-            onChange={(e) => set('br_no', e.target.value)} onFocus={() => openSource('br_no')} />
-        </Field>
+        {isEdit && (
+          <>
+            <Field label="Memo date" hint={fieldHint('memo_date')}>
+              <input type="date" className={`input ${fieldClass('memo_date')}`} value={form.memo_date || ''}
+                onChange={(e) => set('memo_date', e.target.value)} onFocus={() => openSource('memo_date')} />
+            </Field>
+            <Field label="L.O.I. No" hint={fieldHint('loi_number')}>
+              <input className={`input ${fieldClass('loi_number')}`} value={form.loi_number || ''}
+                onChange={(e) => set('loi_number', e.target.value)} onFocus={() => openSource('loi_number')} />
+            </Field>
+            <Field label="L.O.I. date" hint={fieldHint('loi_date')}>
+              <input type="date" className={`input ${fieldClass('loi_date')}`} value={form.loi_date || ''}
+                onChange={(e) => set('loi_date', e.target.value)} onFocus={() => openSource('loi_date')} />
+            </Field>
+            <Field label="Note Sheet No" hint={fieldHint('note_sheet_no')}>
+              <input className={`input ${fieldClass('note_sheet_no')}`} value={form.note_sheet_no || ''}
+                onChange={(e) => set('note_sheet_no', e.target.value)} onFocus={() => openSource('note_sheet_no')} />
+            </Field>
+            <Field label="Note Sheet date" hint={fieldHint('note_sheet_date')}>
+              <input type="date" className={`input ${fieldClass('note_sheet_date')}`} value={form.note_sheet_date || ''}
+                onChange={(e) => set('note_sheet_date', e.target.value)} onFocus={() => openSource('note_sheet_date')} />
+            </Field>
+            <Field label="Bill Sent Co. Memo" hint={fieldHint('bill_sent_company_memo')}>
+              <input className={`input ${fieldClass('bill_sent_company_memo')}`} value={form.bill_sent_company_memo || ''}
+                onChange={(e) => set('bill_sent_company_memo', e.target.value)} onFocus={() => openSource('bill_sent_company_memo')} />
+            </Field>
+            <Field label="Bill Sent & Memo No" hint={fieldHint('bill_sent_memo_no')}>
+              <input className={`input ${fieldClass('bill_sent_memo_no')}`} value={form.bill_sent_memo_no || ''}
+                onChange={(e) => set('bill_sent_memo_no', e.target.value)} onFocus={() => openSource('bill_sent_memo_no')} />
+            </Field>
+            <Field label="Division Memo No" hint={fieldHint('division_memo_no')}>
+              <input className={`input ${fieldClass('division_memo_no')}`} value={form.division_memo_no || ''}
+                onChange={(e) => set('division_memo_no', e.target.value)} onFocus={() => openSource('division_memo_no')} />
+            </Field>
+            <Field label="M B No." hint={fieldHint('mb_no')}>
+              <input className={`input ${fieldClass('mb_no')}`} value={form.mb_no || ''}
+                onChange={(e) => set('mb_no', e.target.value)} onFocus={() => openSource('mb_no')} />
+            </Field>
+            <Field label="BR No." hint={fieldHint('br_no')}>
+              <input className={`input ${fieldClass('br_no')}`} value={form.br_no || ''}
+                onChange={(e) => set('br_no', e.target.value)} onFocus={() => openSource('br_no')} />
+            </Field>
+          </>
+        )}
         <Field label="Date of commencement" hint={fieldHint('due_date')}>
           <input type="date" className={`input ${fieldClass('due_date')}`} value={form.due_date || ''}
             onChange={(e) => set('due_date', e.target.value)} onFocus={() => openSource('due_date')} />
@@ -737,6 +827,9 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
         </Field>
       </div>
       </section>
+      )}
+      {step === 2 && (
+      <div className="wizard-panel">
       <ExcelSheetSection
         title="Material / Service Details"
         description="Edit this worksheet like Excel. Paste several rows and columns from a workbook, or upload a file to fill the same grid."
@@ -750,9 +843,30 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
         mode="service"
         readOnlyCols={isAdmin ? [6, 8] : [6, 7, 8]}
         footerNote={`Labour value ${inr2(valueCalcs.labour_value)} · Tax 18% ${inr2(valueCalcs.tax_amount)}`} />
+      <div className="scheme-calc" style={{ marginTop: 12, marginBottom: 16 }}>
+        <div className="form-grid cols-2">
+          <Field label="Labour Cost (₹)" error={errors.labour_value} hint="Sum of Material / Service Details amounts">
+            <input type="number" min="0" step="0.01" className={`input ${errors.labour_value ? 'invalid' : ''}`}
+              value={valueCalcs.labour_value} readOnly />
+          </Field>
+          <Field label="GST @ 18% on Labour (₹)" hint="Fixed 18% on Labour Cost">
+            <input type="number" min="0" step="0.01" className="input" value={valueCalcs.tax_amount} readOnly />
+          </Field>
+        </div>
+      </div>
+      <div className="wizard-summary">
+        <div><span className="muted small">Total Amount (₹)</span><strong>{inr2(valueCalcs.labour_value)}</strong></div>
+        <div><span className="muted small">Labour value</span><strong>{inr2(valueCalcs.labour_value)}</strong></div>
+        <div><span className="muted small">Tax 18%</span><strong>{inr2(valueCalcs.tax_amount)}</strong></div>
+        <div><span className="muted small">Material / Service rows</span><strong>{serviceGrid?.rows?.length || 0}</strong></div>
+      </div>
+      </div>
+      )}
+      {step === 3 && (
+      <div className="wizard-panel">
       <ExcelSheetSection
-        title="Description of Material"
-        description="Edit this worksheet like Excel. Paste several rows and columns from a workbook, or upload a file to fill the same grid."
+        title="Description of Material & Cost Summary"
+        description="Edit this worksheet like Excel. Add Asset IDs against Description of Material rows, then review the scheme cost breakdown below."
         job={descJob} grid={descGrid} busy={extractBusy === 'material_description'}
         onFile={(f) => onUpload(f, 'material_description')}
         onClear={() => { setDescJob(null); setDescRows([]); setDescGrid(emptySheet('description')); setDescSheetCache({}) }}
@@ -774,10 +888,6 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
           <Field label="Material Cost (₹)" hint="Description of Material total including sundry charges">
             <input type="number" min="0" step="0.01" className="input" value={valueCalcs.material_cost} readOnly />
           </Field>
-          <Field label="Labour Cost (₹)" error={errors.labour_value} hint="Sum of Material / Service Details amounts">
-            <input type="number" min="0" step="0.01" className={`input ${errors.labour_value ? 'invalid' : ''}`}
-              value={valueCalcs.labour_value} readOnly />
-          </Field>
           <Field label="Supervision Charges @" error={errors.supervision_charges_percent}
             hint={`Amount ${inr2(valueCalcs.supervision_amount)}`}>
             <div className="sundry-charges-pct">
@@ -798,9 +908,6 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
               <strong className="scheme-calc-amount">{inr2(valueCalcs.cess_amount)}</strong>
             </div>
           </Field>
-          <Field label="GST @ 18% on Labour (₹)" hint="Fixed 18% on Labour Cost">
-            <input type="number" min="0" step="0.01" className="input" value={valueCalcs.tax_amount} readOnly />
-          </Field>
           <Field label="Total Scheme Value (₹)" error={errors.scheme_value}
             hint="Material + Labour + Supervision + Cess + GST">
             <input type="number" min="0" step="0.01" className={`input ${errors.scheme_value ? 'invalid' : ''}`}
@@ -808,6 +915,8 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
           </Field>
         </div>
       </div>
+      </div>
+      )}
       {unmatchedCount > 0 && (
         <div className="alert alert-warn mb-16"><AlertTriangle size={15} /> {unmatchedCount} description row{unmatchedCount === 1 ? '' : 's'} could not be matched by item code and will stay flagged.</div>
       )}
@@ -847,9 +956,9 @@ const REGISTER_GROUPS = [
 
 const REGISTER_COLUMNS = [
   { key: 'order_number', label: 'Order ID', group: 'identity', locked: true, width: 118 },
-  { key: 'ccc', label: 'Name of C.C.C', group: 'identity', locked: true, width: 190 },
+  { key: 'ccc', label: 'Name of C.C.C', group: 'identity', locked: true, width: 220 },
   { key: 'po_number', label: 'P.O No.', group: 'identity', locked: true, width: 112 },
-  { key: 'subject', label: 'Sub', group: 'identity', locked: true, width: 200 },
+  { key: 'subject', label: 'Sub', group: 'identity', locked: true, width: 230 },
   { key: 'eoffice', label: 'E-Office No', group: 'identity', width: 130 },
   { key: 'asset_id', label: 'Asset ID', group: 'identity', width: 178 },
   { key: 'network', label: 'Network No', group: 'identity', width: 122 },
@@ -1084,6 +1193,80 @@ function ColumnsPicker({ columns, onChange }) {
   )
 }
 
+function RowActionsMenu({ onView, onEdit, onDelete }) {
+  const [open, setOpen] = useState(false)
+  const [pos, setPos] = useState({ top: 0, left: 0 })
+  const btnRef = useRef(null)
+  const menuRef = useRef(null)
+
+  const place = () => {
+    const btn = btnRef.current
+    if (!btn) return
+    const rect = btn.getBoundingClientRect()
+    const menuW = 160
+    const menuH = 128
+    const left = Math.max(8, Math.min(rect.right - menuW, window.innerWidth - menuW - 8))
+    const below = rect.bottom + 6
+    const top = below + menuH > window.innerHeight - 8 ? Math.max(8, rect.top - menuH - 6) : below
+    setPos({ top, left })
+  }
+
+  useEffect(() => {
+    if (!open) return undefined
+    place()
+    const onDown = (e) => {
+      if (btnRef.current?.contains(e.target)) return
+      if (menuRef.current?.contains(e.target)) return
+      setOpen(false)
+    }
+    const onKey = (e) => { if (e.key === 'Escape') { setOpen(false); btnRef.current?.focus() } }
+    const onMove = () => setOpen(false)
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    window.addEventListener('resize', onMove)
+    window.addEventListener('scroll', onMove, true)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+      window.removeEventListener('resize', onMove)
+      window.removeEventListener('scroll', onMove, true)
+    }
+  }, [open])
+
+  const choose = (fn) => (e) => {
+    e.stopPropagation()
+    setOpen(false)
+    fn()
+  }
+
+  return (
+    <>
+      <button ref={btnRef} type="button"
+        className={`row-menu-btn ${open ? 'open' : ''}`}
+        aria-label="Order actions" aria-haspopup="menu" aria-expanded={open} title="Actions"
+        onClick={(e) => { e.stopPropagation(); setOpen((v) => !v) }}>
+        <MoreVertical size={16} />
+      </button>
+      {open && createPortal(
+        <div ref={menuRef} className="row-menu" role="menu"
+          style={{ top: pos.top, left: pos.left }} onClick={(e) => e.stopPropagation()}>
+          <button type="button" role="menuitem" className="row-menu-item" onClick={choose(onView)}>
+            <Eye size={15} /> View
+          </button>
+          <button type="button" role="menuitem" className="row-menu-item" onClick={choose(onEdit)}>
+            <Pencil size={15} /> Edit
+          </button>
+          <div className="row-menu-sep" />
+          <button type="button" role="menuitem" className="row-menu-item danger" onClick={choose(onDelete)}>
+            <Trash2 size={15} /> Delete
+          </button>
+        </div>,
+        document.body,
+      )}
+    </>
+  )
+}
+
 function RegisterGrid({ items, columns, density, sort, onSort, onOpen, onEdit, onDelete, scrollRef }) {
   const visibleCols = columns.map((key) => COLUMN_BY_KEY[key]).filter(Boolean)
   const groups = REGISTER_GROUPS
@@ -1097,7 +1280,7 @@ function RegisterGrid({ items, columns, density, sort, onSort, onOpen, onEdit, o
       }
     })
     .filter((group) => group.cols.length > 0)
-  const tableWidth = visibleCols.reduce((sum, col) => sum + col.width, 0) + 104
+  const tableWidth = visibleCols.reduce((sum, col) => sum + col.width, 0) + 54
   const stickyMeta = useMemo(() => {
     const map = {}
     let left = 0
@@ -1115,7 +1298,7 @@ function RegisterGrid({ items, columns, density, sort, onSort, onOpen, onEdit, o
       <table className={`reg-table ${density === 'compact' ? 'compact' : ''}`} style={{ width: tableWidth }}>
         <colgroup>
           {visibleCols.map((col) => <col key={col.key} style={{ width: col.width }} />)}
-          <col style={{ width: 104 }} />
+          <col style={{ width: 54 }} />
         </colgroup>
         <thead>
           <tr className="reg-group-row">
@@ -1173,6 +1356,8 @@ function RegisterGrid({ items, columns, density, sort, onSort, onOpen, onEdit, o
                   col.align === 'right' ? 'reg-num' : '',
                   col.key === 'order_number' ? 'reg-cell-sl' : '',
                   col.key === 'asset_id' ? 'reg-mono' : '',
+                  col.key === 'ccc' ? 'reg-wrap-ccc' : '',
+                  col.key === 'subject' ? 'reg-wrap-sub' : '',
                 ].filter(Boolean).join(' ')
                 return (
                   <td key={col.key} className={classes}
@@ -1185,11 +1370,11 @@ function RegisterGrid({ items, columns, density, sort, onSort, onOpen, onEdit, o
                 )
               })}
               <td className="reg-actions-cell" onClick={(e) => e.stopPropagation()}>
-                <div className="cell-actions">
-                  <button className="icon-btn" title="Details" onClick={() => onOpen(o)}><Eye size={15} /></button>
-                  <button className="icon-btn" title="Edit" onClick={() => onEdit(o)}><Pencil size={15} /></button>
-                  <button className="icon-btn" title="Delete" onClick={() => onDelete(o)}><Trash2 size={15} /></button>
-                </div>
+                <RowActionsMenu
+                  onView={() => onOpen(o)}
+                  onEdit={() => onEdit(o)}
+                  onDelete={() => onDelete(o)}
+                />
               </td>
             </tr>
           ))}
@@ -1215,6 +1400,7 @@ function SmartRegisterView({ items, expanded, onToggleExpand, onOpen, onEdit, on
                   key === 'order_number' ? 'reg-cell-sl' : '',
                   col.align === 'right' ? 'reg-num' : '',
                   key === 'asset_id' ? 'reg-mono' : '',
+                  (key === 'ccc' || key === 'subject') ? 'wrap' : '',
                   text ? '' : 'reg-empty',
                 ].filter(Boolean).join(' ')
                 return (
@@ -1258,46 +1444,476 @@ function SmartRegisterView({ items, expanded, onToggleExpand, onOpen, onEdit, on
   )
 }
 
-function OrderRegisterDrawer({ item, columns, onClose, onEdit, onCopy, onView }) {
-  if (!item) return null
+const DRAWER_FIELD_BY_KEY = Object.fromEntries(REGISTER_COLUMNS.map((col) => [col.key, col]))
+
+function drawerFormFromOrder(o) {
+  return {
+    order_date: o.order_date || '',
+    company_client_id: o.company_client_id || '',
+    division_id: o.division_id || '',
+    supply_id: o.supply_id || '',
+    substation_id: o.substation_id || '',
+    scheme_value: o.scheme_value ?? '',
+    po_number: o.po_number || '',
+    subject: (o.description || o.project_name || '').trim(),
+    eoffice: o.wbs_number || '',
+    asset_id: o.asset_id || '',
+    network: o.network_number || '',
+    loi_no: o.loi_number || o.invoice_loi_number || '',
+    loi_date: o.loi_date || o.invoice_loi_date || '',
+    commencement: o.due_date || o.commencement_date || '',
+    completion: o.completion_date || '',
+    note_sheet_no: o.note_sheet_no || '',
+    note_sheet_date: o.note_sheet_date || '',
+    memo_number: o.memo_number || '',
+    memo_date: o.memo_date || o.invoice_memo_date || '',
+    req_no: o.req_no || '',
+    labour: o.labour_value ?? '',
+    bill_sent_company_memo: o.bill_sent_company_memo || '',
+    bill_sent_memo_no: o.bill_sent_memo_no || '',
+    division_memo_no: o.division_memo_no || '',
+    mb_no: o.mb_no || '',
+    br_no: o.br_no || '',
+    remarks: o.remarks || '',
+    status: o.status || 'Open',
+  }
+}
+
+function pillTone(status) {
+  const map = {
+    Open: 'amber',
+    'In Progress': 'indigo',
+    'On Hold': 'amber',
+    Completed: 'green',
+    Cancelled: 'red',
+    Closed: 'slate',
+  }
+  return map[status] || 'slate'
+}
+
+function RegSection({ title, tone = 'identity', children }) {
+  const group = GROUP_BY_KEY[tone] || GROUP_BY_KEY.identity
+  return (
+    <section className="reg-view-section" style={groupVars(group)}>
+      <h5>{title}</h5>
+      {children}
+    </section>
+  )
+}
+
+function DrawerField({ label, children, wide = false }) {
+  return (
+    <label className={`reg-edit-field ${wide ? 'wide' : ''}`}>
+      <span>{label}</span>
+      {children}
+    </label>
+  )
+}
+
+function OrderRegisterDrawer({
+  item, columns, divisions, clients, startEditing = false, recentSave = 0, onClose, onCopy, onView, onSaved,
+}) {
   const { o, reg } = item
+  const toast = useToast()
+  const [editing, setEditing] = useState(!!startEditing)
+  const [form, setForm] = useState(() => drawerFormFromOrder(o))
+  const [errors, setErrors] = useState({})
+  const [busy, setBusy] = useState(false)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const [step, setStep] = useState('')
+  const [savedAt, setSavedAt] = useState(null)
+  const initial = useMemo(() => drawerFormFromOrder(o), [o])
+
+  useEffect(() => {
+    if (recentSave > 0) setSavedAt(Date.now())
+  }, [recentSave])
+
+  useEffect(() => {
+    setEditing(!!startEditing)
+    setForm(drawerFormFromOrder(o))
+    setErrors({})
+    setConfirmDiscard(false)
+    setBusy(false)
+    setStep('')
+    setSavedAt(null)
+  }, [o.id, startEditing]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!editing) return undefined
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      if (confirmDiscard) { setConfirmDiscard(false); return }
+      requestClose()
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const client = (clients || []).find((c) => String(c.id) === String(form.company_client_id || o.company_client_id))
+  const clientLabel = client?.short_name || (o.client_name || '').split(/\s+/).map((w) => w[0]).join('').toUpperCase()
+  const cccLabel = [clientLabel, form.division_id ? (divisions.find((d) => String(d.id) === String(form.division_id))?.name || '') : '']
+    .filter(Boolean).join(' · ')
+  const units = unitsForDivision(divisions, form.division_id)
+
+  const dirty = editing && Object.keys(initial).some((key) => String(form[key] ?? '') !== String(initial[key] ?? ''))
+  const set = (key, value) => {
+    setForm((f) => ({
+      ...f,
+      [key]: value,
+      ...(key === 'division_id' ? { supply_id: '', substation_id: '' } : {}),
+      ...(key === 'supply_id' && value ? { substation_id: '' } : {}),
+      ...(key === 'substation_id' && value ? { supply_id: '' } : {}),
+    }))
+    setErrors((e) => (e[key] ? { ...e, [key]: undefined } : e))
+  }
+
+  const requestClose = () => {
+    if (editing && dirty) { setConfirmDiscard(true); return }
+    if (editing) { setEditing(false); setForm(drawerFormFromOrder(o)); setErrors({}) }
+    onClose()
+  }
+
+  const cancelEdit = () => {
+    setEditing(false)
+    setForm(drawerFormFromOrder(o))
+    setErrors({})
+  }
+
+  const validate = () => {
+    const e = {}
+    if (!form.order_date) e.order_date = 'Order date is required'
+    if (!String(form.subject || '').trim()) e.subject = 'Sub is required'
+    if (form.commencement && form.completion && form.completion < form.commencement) {
+      e.completion = 'Completion must not be earlier than commencement'
+    }
+    const labour = form.labour === '' || form.labour == null ? 0 : Number(form.labour)
+    if (!Number.isFinite(labour) || labour < 0) e.labour = 'Labour amount cannot be negative'
+    const scheme = form.scheme_value === '' || form.scheme_value == null ? 0 : Number(form.scheme_value)
+    if (!Number.isFinite(scheme) || scheme < 0) e.scheme_value = 'Scheme value cannot be negative'
+    setErrors(e)
+    return Object.keys(e).length === 0
+  }
+
+  const save = async () => {
+    if (!validate()) return
+    setBusy(true)
+    setStep('Saving...')
+    try {
+      const payload = {
+        order_date: form.order_date || null,
+        company_client_id: form.company_client_id || null,
+        division_id: form.division_id || null,
+        supply_id: form.supply_id || null,
+        substation_id: form.substation_id || null,
+        scheme_value: form.scheme_value === '' || form.scheme_value == null ? 0 : Number(form.scheme_value),
+        po_number: form.po_number || '',
+        description: form.subject || '',
+        wbs_number: form.eoffice || '',
+        asset_id: form.asset_id || '',
+        network_number: form.network || '',
+        loi_number: form.loi_no || '',
+        loi_date: form.loi_date || '',
+        due_date: form.commencement || '',
+        completion_date: form.completion || '',
+        note_sheet_no: form.note_sheet_no || '',
+        note_sheet_date: form.note_sheet_date || '',
+        memo_number: form.memo_number || '',
+        memo_date: form.memo_date || '',
+        req_no: form.req_no || '',
+        labour_value: form.labour === '' || form.labour == null ? 0 : Number(form.labour),
+        bill_sent_company_memo: form.bill_sent_company_memo || '',
+        bill_sent_memo_no: form.bill_sent_memo_no || '',
+        division_memo_no: form.division_memo_no || '',
+        mb_no: form.mb_no || '',
+        br_no: form.br_no || '',
+        remarks: form.remarks || '',
+        status: form.status || 'Open',
+      }
+      await api.put(`/orders/${o.id}`, payload)
+      toast.success('Work order updated')
+      setEditing(false)
+      onSaved && onSaved()
+    } catch (err) {
+      toast.error(err.message)
+    } finally {
+      setBusy(false)
+      setStep('')
+    }
+  }
+
+  const editField = (key, opts = {}) => {
+    const col = DRAWER_FIELD_BY_KEY[key]
+    const label = col?.label || key
+    const value = form[key] ?? ''
+    const err = errors[key]
+    return (
+      <DrawerField key={key} label={label} wide={opts.wide}>
+        <input type={opts.type || 'text'} className={`input input-sm ${err ? 'invalid' : ''}`}
+          value={value} onChange={(e) => set(key, e.target.value)}
+          placeholder={opts.placeholder || ''} min={opts.min} step={opts.step}
+          autoFocus={opts.autoFocus} />
+        {err && <em className="reg-edit-error">{err}</em>}
+      </DrawerField>
+    )
+  }
+
   return (
     <>
-      <div className="reg-drawer-backdrop" onClick={onClose} />
-      <aside className="reg-drawer" role="dialog" aria-label={`Register details for ${o.order_number || 'order'}`}>
+      <div className="reg-drawer-backdrop" onClick={requestClose} />
+      <aside className={`reg-drawer ${editing ? 'is-editing' : ''}`} role="dialog"
+        aria-label={`Register details for ${o.order_number || 'order'}`}>
         <div className="reg-drawer-head">
           <div className="reg-drawer-title">
             <span className="reg-eyebrow">Work Order Register</span>
-            <h3>{o.order_number || 'Unnumbered order'}</h3>
-            <p>{o.project_name || 'No project name'}{o.client_name ? ` · ${o.client_name}` : ''}</p>
+            <div className="reg-title-line">
+              <h3>{o.order_number || 'Unnumbered order'}</h3>
+              {o.order_number && (
+                <button type="button" className="reg-copy-btn" aria-label="Copy order number"
+                  title="Copy order number"
+                  onClick={async () => {
+                    try { await copyTextToClipboard(o.order_number); toast.success('Order number copied') }
+                    catch { toast.error('Unable to copy order number') }
+                  }}>
+                  <Copy size={14} />
+                </button>
+              )}
+            </div>
+            <p>{editing ? (form.subject || 'No sub entered') : (reg.subject || o.project_name || 'No project name')}{o.client_name ? ` · ${o.client_name}` : ''}</p>
             <div className="reg-drawer-tags">
-              <Badge tone={statusTone(o.status)} dot>{o.status}</Badge>
+              <span className={`reg-state-pill ${pillTone(editing ? form.status : o.status)}`}>
+                <i /> {editing ? form.status : o.status}
+              </span>
+              {editing && <span className="reg-state-pill indigo"><i /> Editing</span>}
+              <span className="reg-state-pill labour">Labour {inr2(editing ? form.labour : reg.labour)}</span>
               {o.pdf && <span className="pdf-chip" title={o.pdf.original_name}><FileText size={10} /> PDF</span>}
-              <span className="small muted">Labour {inr2(reg.labour)}</span>
             </div>
           </div>
-          <button className="icon-btn" onClick={onClose} aria-label="Close register details"><X size={18} /></button>
+          <button className="icon-btn" onClick={requestClose} aria-label="Close register details"><X size={18} /></button>
         </div>
         <div className="reg-drawer-body">
-          <div className="reg-drawer-meta">
-            <div><span>Order date</span><strong>{fmtDate(o.order_date)}</strong></div>
-            <div><span>Division</span><strong>{o.division_name || '—'}</strong></div>
-            <div><span>Supply / Substation</span><strong>{siteLabel(o)}</strong></div>
-            <div><span>Scheme value</span><strong>{inr(o.scheme_value)}</strong></div>
-            <div><span>Actual cost</span><strong>{inr(o.actual_cost)}</strong></div>
-            <div><span>Progress</span><strong>{o.progress}% ({o.completed_count}/{o.assignment_count})</strong></div>
-          </div>
-          <RegisterGroupCards reg={reg} />
+          {editing ? (
+            <>
+              <div className="reg-section-head">
+                <h4>Overview &amp; Assignment</h4>
+              </div>
+              <div className="reg-drawer-meta reg-drawer-meta-edit">
+                <DrawerField label="Order date">
+                  <input type="date" className={`input input-sm ${errors.order_date ? 'invalid' : ''}`} value={form.order_date || ''}
+                    onChange={(e) => set('order_date', e.target.value)} />
+                  {errors.order_date && <em className="reg-edit-error">{errors.order_date}</em>}
+                </DrawerField>
+                <DrawerField label="Division">
+                  <select className="select input-sm" value={form.division_id || ''}
+                    onChange={(e) => set('division_id', e.target.value)}>
+                    <option value="">No division</option>
+                    {(divisions || []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  </select>
+                </DrawerField>
+                <DrawerField label="Supply / Substation">
+                  <div className="reg-org-pair">
+                    <select className="select input-sm" value={form.supply_id || ''}
+                      disabled={!form.division_id}
+                      onChange={(e) => set('supply_id', e.target.value)}>
+                      <option value="">Supply: Not Applicable</option>
+                      {units.supplies.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                    </select>
+                    <select className="select input-sm" value={form.substation_id || ''}
+                      disabled={!form.division_id}
+                      onChange={(e) => set('substation_id', e.target.value)}>
+                      <option value="">Substation: Not Applicable</option>
+                      {units.substations.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                    </select>
+                  </div>
+                </DrawerField>
+                <DrawerField label="Scheme value (₹)">
+                  <input type="number" min="0" step="0.01" className={`input input-sm ${errors.scheme_value ? 'invalid' : ''}`}
+                    value={form.scheme_value} onChange={(e) => set('scheme_value', e.target.value)} />
+                  {errors.scheme_value && <em className="reg-edit-error">{errors.scheme_value}</em>}
+                </DrawerField>
+                <div className="reg-meta-readonly">
+                  <span>Actual cost</span><strong>{inr(o.actual_cost)}</strong>
+                </div>
+                <div className="reg-meta-readonly">
+                  <span>Progress</span><strong>{o.progress}% ({o.completed_count}/{o.assignment_count})</strong>
+                  <div className="reg-mini-progress"><Progress value={o.progress || 0} tone="success" /></div>
+                </div>
+              </div>
+              <div className="smart-cards reg-edit-cards">
+                <div className="reg-card" style={groupVars(GROUP_BY_KEY.identity)}>
+                  <h5>Identity &amp; Office</h5>
+                  <div className="reg-edit-grid">
+                    <div className="reg-edit-static"><span>Order ID</span><strong>{o.order_number || '—'}</strong></div>
+                    <label className="reg-edit-field wide">
+                      <span>Name of C.C.C</span>
+                      <select className="select input-sm" value={form.company_client_id || ''}
+                        onChange={(e) => set('company_client_id', e.target.value)}>
+                        <option value="">No company / client</option>
+                        {(clients || []).filter((c) => c.active || String(c.id) === String(form.company_client_id)).map((c) => (
+                          <option key={c.id} value={c.id}>{c.short_name || c.name}</option>
+                        ))}
+                      </select>
+                      <em className="reg-edit-preview">{cccLabel || 'No C.C.C selected'}</em>
+                    </label>
+                    {editField('po_number', { placeholder: 'P.O No.' })}
+                    <label className="reg-edit-field wide">
+                      <span>Sub</span>
+                      <textarea className={`textarea input-sm ${errors.subject ? 'invalid' : ''}`} rows={2}
+                        value={form.subject} onChange={(e) => set('subject', e.target.value)}
+                        placeholder="Scope / subject of the work" />
+                      {errors.subject && <em className="reg-edit-error">{errors.subject}</em>}
+                    </label>
+                    {editField('eoffice', { placeholder: 'E-Office No' })}
+                    {editField('asset_id', { placeholder: 'Asset ID' })}
+                    {editField('network', { placeholder: 'Network No' })}
+                  </div>
+                </div>
+                <div className="reg-card" style={groupVars(GROUP_BY_KEY.loi)}>
+                  <h5>LOI &amp; Schedule</h5>
+                  <div className="reg-edit-grid">
+                    {editField('loi_no', { placeholder: 'L.O.I. No' })}
+                    {editField('loi_date', { type: 'date' })}
+                    {editField('commencement', { type: 'date' })}
+                    {editField('completion', { type: 'date' })}
+                    {errors.completion && <em className="reg-edit-error wide">{errors.completion}</em>}
+                  </div>
+                </div>
+                <div className="reg-card" style={groupVars(GROUP_BY_KEY.po)}>
+                  <h5>PO &amp; Work Info</h5>
+                  <div className="reg-edit-grid">
+                    {editField('note_sheet_no', { placeholder: 'Note Sheet No' })}
+                    {editField('note_sheet_date', { type: 'date' })}
+                    {editField('memo_number', { placeholder: 'Memo No' })}
+                    {editField('memo_date', { type: 'date' })}
+                    {editField('req_no', { placeholder: 'REQ No.' })}
+                  </div>
+                </div>
+                <div className="reg-card" style={groupVars(GROUP_BY_KEY.labour)}>
+                  <h5>Labour Value</h5>
+                  <div className="reg-edit-grid">
+                    <label className="reg-edit-field wide">
+                      <span>Labour Amount (₹)</span>
+                      <input type="number" min="0" step="0.01" className={`input input-sm ${errors.labour ? 'invalid' : ''}`}
+                        value={form.labour} onChange={(e) => set('labour', e.target.value)} />
+                      {errors.labour && <em className="reg-edit-error">{errors.labour}</em>}
+                    </label>
+                  </div>
+                </div>
+                <div className="reg-card" style={groupVars(GROUP_BY_KEY.billing)}>
+                  <h5>Billing / MB / Remarks</h5>
+                  <div className="reg-edit-grid">
+                    {editField('bill_sent_co_memo', { placeholder: 'Bill Sent Co. Memo' })}
+                    {editField('bill_sent_memo_no', { placeholder: 'Bill Sent & Memo No' })}
+                    {editField('division_memo_no', { placeholder: 'Division Memo No' })}
+                    {editField('mb_no', { placeholder: 'M B No.' })}
+                    {editField('br_no', { placeholder: 'BR No.' })}
+                    <label className="reg-edit-field wide">
+                      <span>Remarks</span>
+                      <textarea className="textarea input-sm" rows={2} value={form.remarks}
+                        onChange={(e) => set('remarks', e.target.value)} />
+                    </label>
+                  </div>
+                </div>
+                <div className="reg-card" style={groupVars(GROUP_BY_KEY.identity)}>
+                  <h5>Status</h5>
+                  <div className="reg-edit-grid">
+                    <label className="reg-edit-field wide">
+                      <span>Order status</span>
+                      <select className="select input-sm" value={form.status}
+                        onChange={(e) => set('status', e.target.value)}>
+                        {STATUSES.map((s) => <option key={s}>{s}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="reg-section-head">
+                <h4>Overview &amp; Assignment</h4>
+              </div>
+              <div className="reg-drawer-meta">
+                <div><span>Order date</span><strong>{fmtDate(o.order_date)}</strong></div>
+                <div><span>Division</span><strong>{o.division_name || '—'}</strong></div>
+                <div><span>Supply / Substation</span><strong>{siteLabel(o)}</strong></div>
+                <div><span>Scheme value</span><strong>{inr(o.scheme_value)}</strong></div>
+                <div><span>Actual cost</span><strong>{inr(o.actual_cost)}</strong></div>
+                <div className="reg-progress-cell">
+                  <span>Progress</span>
+                  <strong>{o.progress}% ({o.completed_count}/{o.assignment_count})</strong>
+                  <div className="reg-mini-progress"><Progress value={o.progress || 0} tone="success" /></div>
+                </div>
+              </div>
+              <div className="reg-view-sections">
+                <RegSection title="Identity & Office" tone="identity">
+                  <div className="reg-view-grid">
+                    <div><span>Order ID</span><strong>{reg.order_number || '—'}</strong></div>
+                    <div><span>Name of C.C.C.</span><strong>{reg.ccc || '—'}</strong></div>
+                    <div><span>P.O. Number</span><strong>{reg.po_number || '—'}</strong></div>
+                    <div className="wide"><span>Sub</span><strong>{reg.subject || '—'}</strong></div>
+                    <div><span>E-Office No.</span><strong>{reg.eoffice || '—'}</strong></div>
+                    <div><span>Asset ID</span><strong>{reg.asset_id || '—'}</strong></div>
+                    <div><span>Network No.</span><strong>{reg.network || '—'}</strong></div>
+                  </div>
+                </RegSection>
+                <RegSection title="LOI & Schedule" tone="loi">
+                  <div className="reg-view-grid">
+                    <div><span>L.O.I. No.</span><strong>{reg.loi_no || '—'}</strong></div>
+                    <div><span>L.O.I. Date</span><strong>{reg.loi_date || '—'}</strong></div>
+                    <div><span>Commencement Date</span><strong>{reg.commencement || '—'}</strong></div>
+                    <div><span>Completion Date</span><strong>{reg.completion || '—'}</strong></div>
+                  </div>
+                </RegSection>
+                {REGISTER_GROUPS.filter((g) => !['identity', 'loi'].includes(g.key)).map((group) => (
+                  <RegSection key={group.key} title={group.label} tone={group.key}>
+                    <div className="reg-view-grid">
+                      {groupColumns(group.key).map((col) => {
+                        const text = formatRegisterValue(col.key, reg[col.key])
+                        return (
+                          <div key={col.key} className={col.key === 'remarks' ? 'wide' : ''}>
+                            <span>{col.label}</span>
+                            <strong className={text ? '' : 'reg-empty'}>{text || '—'}</strong>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </RegSection>
+                ))}
+              </div>
+            </>
+          )}
         </div>
         <div className="reg-drawer-foot">
-          <button className="btn btn-ghost btn-sm" onClick={() => onCopy(item)}
-            title={`Copy ${columns.length} visible column${columns.length === 1 ? '' : 's'}`}>
-            <Copy size={14} /> Copy Row
-          </button>
-          <button className="btn btn-ghost btn-sm" onClick={() => onView(o)}><ExternalLink size={14} /> Open order</button>
-          <button className="btn btn-primary btn-sm" onClick={() => onEdit(o)}><Pencil size={14} /> Edit Order</button>
+          {editing ? (
+            <>
+              <span className="reg-edit-note">{step || (dirty ? 'Unsaved changes' : (savedAt ? 'Draft saved just now' : 'No changes yet'))}</span>
+              <button className="btn btn-ghost btn-sm" onClick={cancelEdit} disabled={busy}>Cancel</button>
+              <button className="btn btn-primary btn-sm" onClick={save} disabled={busy || !dirty}>
+                {busy ? <Spinner size={14} /> : 'Save Changes'}
+              </button>
+            </>
+          ) : (
+            <>
+              <button className="btn btn-ghost btn-sm" onClick={() => onCopy(item)}
+                title={`Copy ${columns.length} visible column${columns.length === 1 ? '' : 's'}`}>
+                <Copy size={14} /> Copy Row
+              </button>
+              <button className="btn btn-ghost btn-sm" onClick={() => onView(o)}><ExternalLink size={14} /> Open order</button>
+              <button className="btn btn-primary btn-sm"
+                onClick={() => { setErrors({}); setForm(drawerFormFromOrder(o)); setEditing(true) }}>
+                <Pencil size={14} /> Edit Order
+              </button>
+            </>
+          )}
         </div>
       </aside>
+      <ConfirmDialog open={confirmDiscard} onClose={() => setConfirmDiscard(false)}
+        onConfirm={() => { setConfirmDiscard(false); setEditing(false); onClose() }}
+        title="Discard unsaved changes?"
+        message="Your edits to this work order have not been saved. Closing now will discard them."
+        confirmLabel="Discard changes" backdropClassName="reg-confirm-backdrop" />
     </>
   )
 }
@@ -1350,6 +1966,8 @@ export default function Orders() {
   const [exporting, setExporting] = useState('')
   const [expanded, setExpanded] = useState(() => new Set())
   const [drawerId, setDrawerId] = useState(null)
+  const [drawerEdit, setDrawerEdit] = useState(false)
+  const [drawerCount, setDrawerCount] = useState(0)
   const scrollRef = useRef(null)
   const navigate = useNavigate()
   const toast = useToast()
@@ -1439,7 +2057,7 @@ export default function Orders() {
 
   useEffect(() => {
     if (!drawerId) return undefined
-    const onKey = (e) => { if (e.key === 'Escape') setDrawerId(null) }
+    const onKey = (e) => { if (e.key === 'Escape' && !e.defaultPrevented) setDrawerId(null) }
     document.addEventListener('keydown', onKey)
     document.body.style.overflow = 'hidden'
     return () => {
@@ -1522,9 +2140,13 @@ export default function Orders() {
   }
 
   const openEdit = (o) => {
-    setDrawerId(null)
-    setEditing(o)
-    setFormOpen(true)
+    setDrawerId(o.id)
+    setDrawerEdit(true)
+  }
+
+  const openDrawer = (o) => {
+    setDrawerEdit(false)
+    setDrawerId(o.id)
   }
 
   const remove = async () => {
@@ -1572,9 +2194,12 @@ export default function Orders() {
 
   return (
     <>
-      <div className="page-head">
+      <div className="page-head ord-head">
         <div>
-          <h1>Work Orders</h1>
+          <div className="ord-title-row">
+            <h1>Work Orders</h1>
+            <span className="ord-count-pill">{filtered.length} order{filtered.length === 1 ? '' : 's'}</span>
+          </div>
           <p>Central register of client orders, labour and scheme values, and work progress.</p>
         </div>
         <div className="page-actions">
@@ -1584,38 +2209,46 @@ export default function Orders() {
         </div>
       </div>
 
-      <div className="stats-grid">
+      <div className="stats-grid ord-metrics">
         <div className="stat-card stat-primary">
-          <div className="stat-top"><span className="stat-label">Total orders</span><span className="stat-icon"><ClipboardList size={17} /></span></div>
+          <div className="stat-top"><span className="stat-label">Total Orders</span><span className="stat-icon"><ClipboardList size={17} /></span></div>
           <div className="stat-value">{filtered.length}</div>
-          <div className="stat-foot"><span className="stat-sub">{counts['In Progress']} in progress · {counts.Open} open</span></div>
+          <div className="stat-foot">
+            <span className="stat-sub">{counts['In Progress']} In progress · {counts.Open} Open</span>
+            <span className="stat-trend up">Live</span>
+          </div>
         </div>
         <div className="stat-card stat-info">
-          <div className="stat-top"><span className="stat-label">Scheme value</span><span className="stat-icon"><IndianRupee size={17} /></span></div>
+          <div className="stat-top"><span className="stat-label">Scheme Value</span><span className="stat-icon"><IndianRupee size={17} /></span></div>
           <div className="stat-value">{inr(totalScheme)}</div>
-          <div className="stat-foot"><span className="stat-sub">Labour {inr(totalLabour)}</span></div>
+          <div className="stat-foot">
+            <span className="stat-sub">Labour {inr(totalLabour)}</span>
+            <span className="stat-trend up">{rows.length ? Math.round((totalActual / (totalScheme || 1)) * 100) : 0}% used</span>
+          </div>
         </div>
         <div className="stat-card stat-accent">
-          <div className="stat-top"><span className="stat-label">Actual cost</span><span className="stat-icon"><IndianRupee size={17} /></span></div>
+          <div className="stat-top"><span className="stat-label">Actual Cost</span><span className="stat-icon"><IndianRupee size={17} /></span></div>
           <div className="stat-value">{inr(totalActual)}</div>
           <div className="stat-foot"><span className="stat-sub">Across linked assignments</span></div>
         </div>
         <div className={`stat-card ${totalScheme - totalActual >= 0 ? 'stat-success' : 'stat-danger'}`}>
-          <div className="stat-top"><span className="stat-label">Scheme remaining</span><span className="stat-icon"><CheckCircle2 size={17} /></span></div>
+          <div className="stat-top"><span className="stat-label">Scheme Remaining</span><span className="stat-icon"><CheckCircle2 size={17} /></span></div>
           <div className="stat-value">{inr(totalScheme - totalActual)}</div>
           <div className="stat-foot"><span className="stat-sub">{totalScheme ? Math.round((totalActual / totalScheme) * 100) : 0}% of scheme used</span></div>
         </div>
       </div>
 
-      <Card>
-        <Tabs active={status} onChange={setStatus}
-          tabs={[{ key: '', label: 'All orders', count: rows.length },
-            ...STATUSES.map((s) => ({ key: s, label: s, count: counts[s] }))]} />
+      <Card className="ord-register-card">
+        <div className="ord-register-tabs">
+          <Tabs active={status} onChange={setStatus}
+            tabs={[{ key: '', label: 'All orders', count: rows.length },
+              ...STATUSES.map((s) => ({ key: s, label: s, count: counts[s] }))]} />
+        </div>
 
         <div className="reg-bar">
           <div className="reg-bar-left">
             <div className="reg-search-wrap">
-              <SearchBox value={search} onChange={setSearch} placeholder="Search all 21 register fields..." />
+              <SearchBox value={search} onChange={setSearch} placeholder="Search all register fields..." />
             </div>
             <button type="button" ref={filterToggleRef}
               className={`reg-filter-toggle ${filtersOpen ? 'is-open' : ''}`}
@@ -1679,6 +2312,16 @@ export default function Orders() {
             ))}
           </div>
         )}
+
+        <div className="ord-smart-views" aria-label="Smart views">
+          <span className="ord-smart-label">Smart Views</span>
+          {REGISTER_CHIPS.map((label) => (
+            <button type="button" className="ord-smart-chip" key={label} onClick={() => scrollToGroup(
+              REGISTER_GROUPS.find((g) => g.label === label)?.key || 'identity')}>
+              {label}
+            </button>
+          ))}
+        </div>
 
         <div id="orders-filter-panel" ref={filterPanelRef} aria-hidden={!filtersOpen}
           className={`reg-filter-panel ${filtersOpen ? 'open' : ''}`}
@@ -1774,20 +2417,24 @@ export default function Orders() {
           <>
             {view === 'excel' ? (
               <RegisterGrid items={paged} columns={columns} density={density} sort={sort}
-                onSort={toggleSort} onOpen={(o) => setDrawerId(o.id)} onEdit={openEdit}
+                onSort={toggleSort} onOpen={openDrawer} onEdit={openEdit}
                 onDelete={setDeleting} scrollRef={scrollRef} />
             ) : (
               <SmartRegisterView items={paged} expanded={expanded} onToggleExpand={toggleExpand}
-                onOpen={(o) => setDrawerId(o.id)} onEdit={openEdit} onDelete={setDeleting} />
+                onOpen={openDrawer} onEdit={openEdit} onDelete={setDeleting} />
             )}
             <Pagination page={page} pageSize={pageSize} total={filtered.length} onPage={setPage} onPageSize={setPageSize} />
           </>
         )}
       </Card>
 
-      <OrderRegisterDrawer item={drawerItem} columns={columns}
-        onClose={() => setDrawerId(null)} onEdit={openEdit}
-        onCopy={copyRow} onView={(o) => navigate(`/orders/${o.id}`)} />
+      {drawerItem && (
+        <OrderRegisterDrawer item={drawerItem} columns={columns}
+          divisions={divisions} clients={clients} startEditing={drawerEdit} recentSave={drawerCount}
+          onClose={() => { setDrawerId(null); setDrawerEdit(false) }}
+          onCopy={copyRow} onView={(o) => navigate(`/orders/${o.id}`)}
+          onSaved={() => { setDrawerEdit(false); setDrawerCount((c) => c + 1); load() }} />
+      )}
 
       <OrderForm open={formOpen} onClose={() => setFormOpen(false)}
         initial={editing} divisions={divisions} clients={clients}

@@ -3,7 +3,7 @@ import { Routes, Route, NavLink, Navigate, useLocation, useNavigate } from 'reac
 import {
   LayoutDashboard, ClipboardList, Layers, Users, CalendarCheck, Package,
   Receipt, FileBarChart, FileText, Settings as SettingsIcon, LogOut, Bell, Menu, X, Wallet,
-  Search, Zap, ArrowRight, ChevronDown, Building2,
+  Search, Zap, ArrowRight, ChevronDown, ChevronRight, Building2,
 } from 'lucide-react'
 import { useAuth } from './auth'
 import { useSettings } from './settings'
@@ -161,7 +161,33 @@ function GlobalSearch() {
   )
 }
 
-function Sidebar({ open, onClose }) {
+const SIDEBAR_COLLAPSED_KEY = 'sep_sidebar_collapsed'
+
+function readSidebarCollapsed() {
+  try {
+    return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1'
+  } catch { return false }
+}
+
+function writeSidebarCollapsed(value) {
+  try { localStorage.setItem(SIDEBAR_COLLAPSED_KEY, value ? '1' : '0') } catch { /* ignore */ }
+}
+
+function useMediaQuery(query) {
+  const [matches, setMatches] = useState(() => (
+    typeof window !== 'undefined' && window.matchMedia(query).matches
+  ))
+  useEffect(() => {
+    const mq = window.matchMedia(query)
+    const onChange = () => setMatches(mq.matches)
+    onChange()
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [query])
+  return matches
+}
+
+function Sidebar({ open, onClose, collapsed, onExpand }) {
   const { user, logout } = useAuth()
   const { companyName, stockEnabled } = useSettings()
   const navigate = useNavigate()
@@ -194,7 +220,7 @@ function Sidebar({ open, onClose }) {
   return (
     <>
       {open && <div className="sidebar-scrim" onClick={onClose} />}
-      <aside className={`sidebar ${open ? 'open' : ''}`}>
+      <aside className={`sidebar ${open ? 'open' : ''} ${collapsed ? 'collapsed' : ''}`}>
         <div className="brand">
           <div className="brand-mark"><Zap size={21} /></div>
           <div className="brand-text">
@@ -216,10 +242,18 @@ function Sidebar({ open, onClose }) {
                     type="button"
                     className={`nav-item nav-parent ${current ? 'current' : ''}`}
                     aria-expanded={isOpen}
-                    onClick={() => setExpanded((prev) => ({ ...prev, [item.key]: !isOpen }))}
+                    title={item.label}
+                    onClick={() => {
+                      if (collapsed) {
+                        onExpand?.()
+                        setExpanded((prev) => ({ ...prev, [item.key]: true }))
+                        return
+                      }
+                      setExpanded((prev) => ({ ...prev, [item.key]: isOpen ? false : true }))
+                    }}
                   >
                     <Icon size={18} />
-                    <span>{item.label}</span>
+                    <span className="nav-label">{item.label}</span>
                     <ChevronDown size={15} className={`nav-caret ${isOpen ? 'open' : ''}`} />
                   </button>
                   {isOpen && (
@@ -240,23 +274,24 @@ function Sidebar({ open, onClose }) {
               )
             }
             return (
-              <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+              <NavLink key={item.to} to={item.to} end={item.end} title={item.label}
+                className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
                 <Icon size={18} />
-                <span>{item.label}</span>
+                <span className="nav-label">{item.label}</span>
               </NavLink>
             )
           })}
         </nav>
         <div className="sidebar-foot">
-          <div className="user-chip">
+          <div className="user-chip" title={user?.full_name || ''}>
             <div className="avatar">{user?.full_name?.split(' ').map((w) => w[0]).slice(0, 2).join('')}</div>
             <div className="user-meta">
-              <strong>{user?.full_name}</strong>
-              <span>{user?.role === 'admin' ? 'Contractor Admin' : user?.role}</span>
+              <strong>{user?.full_name || 'Administrator'}</strong>
+              <span>{user?.role === 'admin' ? 'Contractor Admin' : (user?.role || '')}</span>
             </div>
           </div>
-          <button className="btn btn-ghost btn-block" onClick={() => { logout(); navigate('/login') }}>
-            <LogOut size={16} /> Sign out
+          <button className="btn btn-ghost btn-block" title="Sign out" onClick={() => { logout(); navigate('/login') }}>
+            <LogOut size={16} /> <span className="nav-label">Sign out</span>
           </button>
         </div>
       </aside>
@@ -264,10 +299,26 @@ function Sidebar({ open, onClose }) {
   )
 }
 
-function Topbar({ onMenu, overdue }) {
+function topbarPageLabel(pathname) {
+  for (const item of NAV) {
+    if (item.to && pathMatches(item.to, pathname, item.end)) return item.label
+    if (item.children) {
+      const child = item.children.find((c) => pathMatches(c.to, pathname, c.end))
+      if (child) return child.label
+    }
+  }
+  return 'Dashboard'
+}
+
+function Topbar({ onMenu, overdue, collapsed }) {
   const [notifOpen, setNotifOpen] = useState(false)
   const ref = useRef(null)
   const navigate = useNavigate()
+  const loc = useLocation()
+  const { user } = useAuth()
+  const pageLabel = topbarPageLabel(loc.pathname)
+  const roleLabel = user?.role === 'admin' ? 'Contractor Admin' : (user?.role || '')
+  const initials = (user?.full_name || 'A').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase()
 
   useEffect(() => {
     const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setNotifOpen(false) }
@@ -277,7 +328,13 @@ function Topbar({ onMenu, overdue }) {
 
   return (
     <header className="topbar">
-      <button className="icon-btn menu-btn" onClick={onMenu} aria-label="Open menu"><Menu size={20} /></button>
+      <button className="icon-btn menu-btn" onClick={onMenu} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+        aria-expanded={!collapsed} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}><Menu size={20} /></button>
+      <div className="topbar-crumbs" aria-label="Breadcrumb">
+        <span>Workspace</span>
+        <ChevronRight size={13} />
+        <strong>{pageLabel}</strong>
+      </div>
       <GlobalSearch />
       <div className="topbar-right">
         <div className="notif" ref={ref}>
@@ -307,6 +364,13 @@ function Topbar({ onMenu, overdue }) {
           <span>Today</span>
           <strong>{fmtDate(new Date().toISOString().slice(0, 10))}</strong>
         </div>
+        <div className="topbar-user" title={user?.full_name || ''}>
+          <span className="avatar topbar-avatar">{initials}</span>
+          <span className="topbar-user-meta">
+            <strong>{user?.full_name || 'Administrator'}</strong>
+            <small>{roleLabel}</small>
+          </span>
+        </div>
       </div>
     </header>
   )
@@ -314,18 +378,36 @@ function Topbar({ onMenu, overdue }) {
 
 function Shell() {
   const { stockEnabled } = useSettings()
+  const isMobile = useMediaQuery('(max-width: 960px)')
   const [menuOpen, setMenuOpen] = useState(false)
+  const [collapsed, setCollapsed] = useState(readSidebarCollapsed)
   const [overdue, setOverdue] = useState(0)
 
   useEffect(() => {
     api.get('/dashboard').then((d) => setOverdue(d.metrics.overdue || 0)).catch(() => {})
   }, [])
 
+  const toggleSidebar = () => {
+    if (isMobile) {
+      setMenuOpen((v) => !v)
+      return
+    }
+    setCollapsed((prev) => {
+      const next = !prev
+      writeSidebarCollapsed(next)
+      return next
+    })
+  }
+
+  const handleSidebarClose = () => {
+    if (isMobile) setMenuOpen(false)
+  }
+
   return (
-    <div className="shell">
-      <Sidebar open={menuOpen} onClose={() => setMenuOpen(false)} />
+    <div className={`shell ${collapsed ? 'sidebar-collapsed' : ''}`}>
+      <Sidebar open={menuOpen} onClose={handleSidebarClose} collapsed={collapsed} onExpand={() => setCollapsed(false)} />
       <div className="main">
-        <Topbar onMenu={() => setMenuOpen(true)} overdue={overdue} />
+        <Topbar onMenu={toggleSidebar} overdue={overdue} collapsed={collapsed} />
         <main className="content">
           <Routes>
             <Route path="/" element={<Dashboard />} />

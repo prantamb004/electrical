@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft, Pencil, Plus, Printer, Download, Eye, Trash2, ClipboardList,
   IndianRupee, Wallet, TrendingUp, CalendarDays, MapPin, Package, FileText,
-  Receipt, Upload, CheckCircle2, AlertTriangle, Undo2, FileSpreadsheet,
+  Receipt, Upload, CheckCircle2, AlertTriangle, Undo2, FileSpreadsheet, ChevronDown,
 } from 'lucide-react'
 import {
   api, downloadAttachment, openAttachmentPreview, openOrderPdf, downloadOrderPdf,
@@ -38,6 +38,49 @@ const newScrapRow = (date, overrides = {}) => ({
   ...overrides,
 })
 
+function HeroMenu({ label, icon: Icon, items }) {
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef(null)
+
+  useEffect(() => {
+    if (!open) return undefined
+    const onDown = (e) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false)
+    }
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  return (
+    <div className="hero-menu-wrap" ref={wrapRef}>
+      <button type="button" className={`btn btn-ghost ${open ? 'is-open' : ''}`}
+        aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <Icon size={15} /> {label} <ChevronDown size={13} />
+      </button>
+      {open && (
+        <div className="hero-menu" role="menu">
+          {(items || []).map((item) => {
+            const ItemIcon = item.icon
+            return (
+              <button key={item.key} type="button" role="menuitem" className="hero-menu-item"
+                disabled={item.disabled}
+                onClick={() => { setOpen(false); item.onSelect?.() }}>
+                {ItemIcon ? <ItemIcon size={15} /> : null}
+                <span>{item.label}</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function OrderDetail() {
   const { id } = useParams()
   const navigate = useNavigate()
@@ -53,7 +96,7 @@ export default function OrderDetail() {
   const [meta, setMeta] = useState(null)
   const [editOpen, setEditOpen] = useState(false)
   const [assignOpen, setAssignOpen] = useState(false)
-  const [tab, setTab] = useState('assignments')
+  const [tab, setTab] = useState('overview')
   const [pdfBusy, setPdfBusy] = useState(false)
   const [returnOpen, setReturnOpen] = useState(false)
   const [returnDate, setReturnDate] = useState(todayISO())
@@ -140,7 +183,7 @@ export default function OrderDetail() {
         <p>{companyName} · Labour value {inr(o.labour_value)} · Scheme value {inr(o.scheme_value)} · Status {o.status}</p>
       </div>
 
-      <div className="detail-hero">
+      <div className="detail-hero od-hero">
         <div>
           <div className="code">{o.order_number}</div>
           <h1>{o.project_name || 'Work Order'}</h1>
@@ -158,43 +201,54 @@ export default function OrderDetail() {
           </div>
         </div>
         <div className="page-actions no-print">
-          <button className={`btn ${receiptOpen && !editingReceipt ? 'btn-primary' : 'btn-ghost'}`} onClick={() => {
-            setReceiptError('')
-            setEditingReceipt(null)
-            setReceiptDate(todayISO())
-            setReceiptNumber(o.next_receipt_number || '')
-            setReceiptRemarks('')
-            setReceiptQty({})
-            setReceiptOpen((v) => !v)
-            setReturnOpen(false)
-            setEditingReturn(null)
-          }}>
-            <ClipboardList size={15} /> Record Receipt
-          </button>
-          <button className={`btn ${returnOpen && !editingReturn ? 'btn-primary' : 'btn-ghost'}`} onClick={() => {
-            if (returnOpen && !editingReturn) {
-              setReturnOpen(false)
-              return
-            }
-            openReturnPanel()
-          }}>
-            <Plus size={15} /> Return Material
-          </button>
-          <button className="btn btn-ghost" disabled={exportBusy} onClick={async () => {
-            if (exportBusy) return
-            setExportBusy(true)
-            try {
-              await downloadWorkOrderReport(o.id, o.order_number)
-              toast.success('Work order report downloaded')
-            } catch (e) { toast.error(e.message || 'Unable to export work order report') }
-            finally { setExportBusy(false) }
-          }}>
-            {exportBusy ? <Spinner size={15} /> : <FileSpreadsheet size={15} />}
-            {exportBusy ? 'Exporting...' : 'Export Work Order Report'}
-          </button>
-          <button className="btn btn-ghost" onClick={() => window.print()}><Printer size={15} /> Print / Save as PDF</button>
-          <button className="btn btn-ghost" onClick={() => setEditOpen(true)}><Pencil size={15} /> Edit order</button>
           <button className="btn btn-primary" onClick={() => setAssignOpen(true)}><Plus size={15} /> Add assignment</button>
+          <button className="btn btn-ghost" onClick={() => setEditOpen(true)}><Pencil size={15} /> Edit order</button>
+          <HeroMenu label="Export / Print" icon={FileSpreadsheet} items={[
+            {
+              key: 'export',
+              icon: FileSpreadsheet,
+              label: exportBusy ? 'Exporting...' : 'Export work order report',
+              disabled: exportBusy,
+              onSelect: async () => {
+                if (exportBusy) return
+                setExportBusy(true)
+                try {
+                  await downloadWorkOrderReport(o.id, o.order_number)
+                  toast.success('Work order report downloaded')
+                } catch (e) { toast.error(e.message || 'Unable to export work order report') }
+                finally { setExportBusy(false) }
+              },
+            },
+            { key: 'print', icon: Printer, label: 'Print / Save as PDF', onSelect: () => window.print() },
+          ]} />
+          <HeroMenu label="Material Actions" icon={ClipboardList} items={[
+            {
+              key: 'receipt',
+              icon: ClipboardList,
+              label: editingReceipt ? 'Edit receipt' : 'Record receipt',
+              onSelect: () => {
+                setReceiptError('')
+                setEditingReceipt(null)
+                setReceiptDate(todayISO())
+                setReceiptNumber(o.next_receipt_number || '')
+                setReceiptRemarks('')
+                setReceiptQty({})
+                setReceiptOpen(true)
+                setReturnOpen(false)
+                setEditingReturn(null)
+                setTab('receipts')
+              },
+            },
+            {
+              key: 'return',
+              icon: Plus,
+              label: 'Return material',
+              onSelect: () => {
+                openReturnPanel()
+                setTab('receipts')
+              },
+            },
+          ]} />
         </div>
       </div>
 
@@ -322,7 +376,7 @@ export default function OrderDetail() {
         />
       )}
 
-      <div className="stats-grid">
+      <div className="stats-grid od-kpi-strip">
         <div className="stat-card stat-primary">
           <div className="stat-top"><span className="stat-label">Labour value</span><span className="stat-icon"><IndianRupee size={17} /></span></div>
           <div className="stat-value">{inr(o.labour_value)}</div>
@@ -345,8 +399,20 @@ export default function OrderDetail() {
         </div>
       </div>
 
-      <div className="grid-1-2" style={{ marginBottom: 16 }}>
-        <Card>
+      <Card className="od-tabs-card">
+        <Tabs active={tab} onChange={setTab} tabs={[
+          { key: 'overview', label: 'Overview' },
+          { key: 'materials', label: 'Material / Service', count: (o.order_materials || []).filter((r) => (r.kind || 'material_service') !== 'material_description').length },
+          { key: 'description', label: 'Description of Material', count: (o.order_materials || []).filter((r) => (r.kind || '') === 'material_description').length },
+          { key: 'receipts', label: 'Receipts & Returns', count: (o.material_receipts || []).length + (o.material_returns || []).length },
+          { key: 'assignments', label: 'Assignments', count: o.assignments.length },
+          { key: 'expenses', label: 'Expenses', count: o.expenses.length },
+          { key: 'files', label: 'Documents', count: o.attachments.length },
+        ]} />
+
+        {tab === 'overview' && (
+      <div className="grid-1-2 od-overview" style={{ marginBottom: 16 }}>
+        <Card className="od-info-card">
           <div className="card-head"><h3>Order information</h3></div>
           <div className="card-body">
             <div className="kv-grid">
@@ -406,6 +472,51 @@ export default function OrderDetail() {
         </Card>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <Card className="od-scheme-calc-card">
+            <div className="card-head"><h3>Scheme cost calculation</h3></div>
+            <div className="card-body" style={{ paddingTop: 12 }}>
+              {(() => {
+                const c = o.scheme_calc || {}
+                return (
+                  <div className="scheme-calc">
+                    <div className="form-grid cols-2">
+                      <div className="reg-edit-static">
+                        <span>Material Cost (₹)</span>
+                        <strong>{inr2(c.material_cost)}</strong>
+                        <em className="reg-edit-preview">Description of Material total including {c.sundry_charges_percent || 0}% sundry charges ({inr2(c.sundry_charges_amount)})</em>
+                      </div>
+                      <div className="reg-edit-static">
+                        <span>Labour Cost (₹)</span>
+                        <strong>{inr2(c.material_service_total)}</strong>
+                        <em className="reg-edit-preview">Sum of Material / Service Details amounts</em>
+                      </div>
+                      <div className="reg-edit-static">
+                        <span>Supervision Charges @ {c.supervision_charges_percent || 0}%</span>
+                        <strong>{inr2(c.supervision_charges_amount)}</strong>
+                        <em className="reg-edit-preview">On Material + Labour</em>
+                      </div>
+                      <div className="reg-edit-static">
+                        <span>Cess @ {c.cess_percent || 0}%</span>
+                        <strong>{inr2(c.cess_amount)}</strong>
+                        <em className="reg-edit-preview">On Material + Labour + Supervision</em>
+                      </div>
+                      <div className="reg-edit-static">
+                        <span>GST @ {c.gst_rate_percent || 18}% on Labour (₹)</span>
+                        <strong>{inr2(c.tax_amount)}</strong>
+                        <em className="reg-edit-preview">Fixed {c.gst_rate_percent || 18}% on Labour Cost</em>
+                      </div>
+                      <div className="reg-edit-static">
+                        <span>Total Scheme Value (₹)</span>
+                        <strong>{inr2(c.scheme_value ?? o.scheme_value)}</strong>
+                        <em className="reg-edit-preview">Material + Labour + Supervision + Cess + GST</em>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })()}
+            </div>
+          </Card>
+
           <Card>
             <div className="card-head"><h3>Cost breakdown</h3></div>
             <div className="card-body" style={{ paddingTop: 10 }}>
@@ -515,43 +626,51 @@ export default function OrderDetail() {
           </Card>
         </div>
       </div>
+        )}
 
-      <OrderMaterialsView order={o} orderId={o.id} rows={o.order_materials || []} onSaved={load} onReturn={() => openReturnPanel()} />
-      <MaterialReceiptHistory
-        orderId={o.id}
-        receipts={o.material_receipts || []}
-        totalQty={o.material_receipt_qty || 0}
-        totalAmount={o.material_receipt_amount || 0}
-        onSaved={load}
-        onDelete={async (row) => {
-          try {
-            await api.del(`/orders/${o.id}/receipts/${row.id}`)
-            toast.success('Receipt removed')
-            load()
-          } catch (e) { toast.error(e.message) }
-        }}
-      />
-      <ReturnedMaterialTable
-        orderId={o.id}
-        rows={o.material_returns || []}
-        totalQty={o.material_return_qty || 0}
-        onEdit={(row) => openReturnPanel(row)}
-        onDelete={async (row) => {
-          try {
-            await api.del(`/orders/${o.id}/returns/${row.id}`)
-            toast.success('Return row removed')
-            load()
-          } catch (e) { toast.error(e.message) }
-        }}
-      />
+        {tab === 'materials' && (
+          <div className="od-tab-section">
+            <OrderMaterialsView order={o} orderId={o.id} rows={o.order_materials || []} onSaved={load} onReturn={() => openReturnPanel()} section="service" />
+          </div>
+        )}
 
-      <Card className="no-print">
-        <Tabs active={tab} onChange={setTab} tabs={[
-          { key: 'assignments', label: 'Assignments', count: o.assignments.length },
-          { key: 'materials', label: 'Assignment materials', count: o.materials.length },
-          { key: 'expenses', label: 'Expenses', count: o.expenses.length },
-          { key: 'files', label: 'Documents', count: o.attachments.length },
-        ]} />
+        {tab === 'description' && (
+          <div className="od-tab-section">
+            <OrderMaterialsView order={o} orderId={o.id} rows={o.order_materials || []} onSaved={load} onReturn={() => openReturnPanel()} section="description" />
+          </div>
+        )}
+
+        {tab === 'receipts' && (
+          <div className="od-tab-section">
+            <MaterialReceiptHistory
+              orderId={o.id}
+              receipts={o.material_receipts || []}
+              totalQty={o.material_receipt_qty || 0}
+              totalAmount={o.material_receipt_amount || 0}
+              onSaved={load}
+              onDelete={async (row) => {
+                try {
+                  await api.del(`/orders/${o.id}/receipts/${row.id}`)
+                  toast.success('Receipt removed')
+                  load()
+                } catch (e) { toast.error(e.message) }
+              }}
+            />
+            <ReturnedMaterialTable
+              orderId={o.id}
+              rows={o.material_returns || []}
+              totalQty={o.material_return_qty || 0}
+              onEdit={(row) => openReturnPanel(row)}
+              onDelete={async (row) => {
+                try {
+                  await api.del(`/orders/${o.id}/returns/${row.id}`)
+                  toast.success('Return row removed')
+                  load()
+                } catch (e) { toast.error(e.message) }
+              }}
+            />
+          </div>
+        )}
 
         {tab === 'assignments' && (
           <div className="table-wrap">
@@ -583,29 +702,6 @@ export default function OrderDetail() {
             </table>
             {o.assignments.length === 0 && <Empty icon={CalendarCheckIcon} title="No assignments yet"
               message="Add a daily assignment to start tracking work against this order." />}
-          </div>
-        )}
-
-        {tab === 'materials' && (
-          <div className="table-wrap">
-            <table className="data">
-              <thead><tr><th>Material</th><th>Assignment</th><th className="num">Required</th><th className="num">Est. total</th>
-                <th className="num">Used</th><th className="num">Actual total</th><th>Status</th></tr></thead>
-              <tbody>
-                {o.materials.map((m) => (
-                  <tr key={m.id} className="clickable" onClick={() => navigate(`/assignments/${m.assignment_id}`)}>
-                    <td><div className="cell-main"><strong>{m.name}</strong><small>{m.specification}</small></div></td>
-                    <td className="mono">{m.assignment_code}</td>
-                    <td className="num">{m.qty_required} {m.unit}</td>
-                    <td className="num">{inr(m.estimated_total)}</td>
-                    <td className="num">{m.qty_used} {m.unit}</td>
-                    <td className="num">{inr(m.actual_total)}</td>
-                    <td><Badge tone={statusTone(m.status)} dot>{m.status}</Badge></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {o.materials.length === 0 && <Empty icon={Package} title="No materials" message="Materials are added on individual assignments." />}
           </div>
         )}
 
@@ -1536,7 +1632,7 @@ function AssetIdsView({ material }) {
   )
 }
 
-function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn }) {
+function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn, section = 'both' }) {
   const toast = useToast()
   const { user } = useAuth()
   const isAdmin = (user?.role || '').toLowerCase() === 'admin'
@@ -1617,6 +1713,7 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginBottom: 16 }}>
+      {section !== 'description' && (
       <EditableSheetCard
         title="Material / Service Details"
         count={`${serviceRows.length} row${serviceRows.length === 1 ? '' : 's'}`}
@@ -1668,6 +1765,8 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn }) {
           </div>
         )}
       </EditableSheetCard>
+      )}
+      {section !== 'service' && (
       <EditableSheetCard
         title="Description of Material"
         count={`${descRows.length} row${descRows.length === 1 ? '' : 's'}`}
@@ -1764,6 +1863,7 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn }) {
           </>
         )}
       </EditableSheetCard>
+      )}
     </div>
   )
 }
