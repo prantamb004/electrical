@@ -52,15 +52,15 @@ class OfficialCanvas(pdfcanvas.Canvas):
         page_w, _page_h = self._pagesize
         left = float(meta.get("left") or 28)
         right = page_w - float(meta.get("right_m") or 28)
-        y = 12
+        y = float(meta.get("y") or 12)
         self.saveState()
         if meta.get("rule", True) is not False:
-            self.setStrokeColor(OFFICIAL_RULE)
+            self.setStrokeColor(meta.get("rule_color") or OFFICIAL_RULE)
             self.setLineWidth(0.45)
             rule_left = float(meta.get("rule_left", left))
             self.line(rule_left, y + 10, right, y + 10)
-        self.setFillColor(OFFICIAL_MUTED)
-        self.setFont(OFFICIAL_FONT, 7.5)
+        self.setFillColor(meta.get("color") or OFFICIAL_MUTED)
+        self.setFont(meta.get("font") or OFFICIAL_FONT, meta.get("font_size") or 7.5)
         generated = meta.get("generated") or ""
         document = (meta.get("document") or "").strip()
         order = (meta.get("order") or "").strip()
@@ -1825,199 +1825,366 @@ def _mcs_layout(sin_count):
     return pagesize, widths, left_margin, right_margin
 
 
+def _mcs_bal_text(value):
+    if value in (None, ""):
+        return "Nil"
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if abs(number) < 1e-9:
+        return "Nil"
+    return _mcs_qty_text(number)
+
+
+def _mcs_short_date(value):
+    text = _mcs_dot_date(value)
+    parts = text.split(".")
+    if len(parts) == 3 and len(parts[2]) == 4:
+        return f"{parts[0]}.{parts[1]}.{parts[2][2:]}"
+    return text
+
+
+def _mcs_title_party(party):
+    text = " ".join(str(party or "").split())
+    if not text:
+        return ""
+    if not text.upper().startswith(("M/S", "M/S.")):
+        text = f"M/S {text}"
+    return text
+
+
+def _mcs_col_widths(usable, sin_count):
+    sl_w, unit_w, eo_w, total_w, cons_w, bal_w = 28, 40, 48, 46, 62, 62
+    fixed = sl_w + unit_w + eo_w + total_w + cons_w + bal_w
+    if sin_count:
+        sin_w = 58 if sin_count <= 6 else max(42, (usable - fixed - 150) / sin_count)
+        desc_w = usable - fixed - sin_w * sin_count
+        if desc_w < 140:
+            desc_w = 140
+            sin_w = max(36, (usable - fixed - desc_w) / sin_count)
+            desc_w = usable - fixed - sin_w * sin_count
+    else:
+        sin_w = 0
+        desc_w = usable - fixed
+    widths = [sl_w, desc_w, unit_w, eo_w] + [sin_w] * sin_count + [total_w, cons_w, bal_w]
+    drift = usable - sum(widths)
+    widths[1] += drift
+    return widths
+
+
 def build_mcs_pdf(payload):
     sins = payload.get("sins") or []
     rows = payload.get("rows") or []
-    generated = payload.get("generated") or datetime.now()
-    generated_text = generated.strftime("%d-%m-%Y %H:%M") if hasattr(generated, "strftime") else str(generated)
+    table_b = payload.get("table_b") or {}
+    notes_b = table_b.get("notes") or []
+    rows_b = table_b.get("rows") or []
     n_sins = len(sins)
-    pagesize, col_widths, left_margin, right_margin = _mcs_layout(n_sins)
-    page_w = pagesize[0] - left_margin - right_margin
-    if n_sins <= 4:
-        head_size, sin_size, cell_size = 8.2, 7.4, 8.2
-    elif n_sins <= 8:
-        head_size, sin_size, cell_size = 7.6, 6.8, 7.6
+    n_notes_b = len(notes_b)
+
+    if n_sins <= 8:
+        pagesize = landscape(A4)
+        left_margin = right_margin = 22
+        top_margin, bottom_margin = 22, 26
     else:
-        head_size, sin_size, cell_size = 7.2, 6.4, 7.2
+        pagesize = landscape(A3)
+        left_margin = right_margin = 26
+        top_margin, bottom_margin = 24, 28
+
+    page_w = pagesize[0] - left_margin - right_margin
+    usable = page_w
+
+    if n_sins <= 4:
+        cell_size, head_size, sin_size = 8.0, 8.4, 7.6
+    elif n_sins <= 8:
+        cell_size, head_size, sin_size = 7.4, 7.8, 7.0
+    else:
+        cell_size, head_size, sin_size = 7.0, 7.4, 6.6
 
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
         buf, pagesize=pagesize,
-        leftMargin=left_margin, rightMargin=right_margin, topMargin=20, bottomMargin=30,
-        title="MATERIAL CONSUMPTION STATEMENT",
+        leftMargin=left_margin, rightMargin=right_margin,
+        topMargin=top_margin, bottomMargin=bottom_margin,
+        title="Material Consumption Statement",
     )
+
     base = official_styles()
-    title_style = base["title"]
-    party_style = base["party"]
-    label_style = base["label"]
-    value_style = base["value"]
-    sub_style = ParagraphStyle("McsSub", parent=base["value"], fontSize=9, leading=12)
-    head_style = ParagraphStyle(
-        "McsHead", parent=base["head"], fontSize=head_size, leading=head_size + 2.4,
-    )
-    sin_head_style = ParagraphStyle(
-        "McsSinHead", parent=base["head"], fontSize=sin_size, leading=sin_size + 2.4,
-    )
-    cell_style = ParagraphStyle(
-        "McsCell", parent=base["cell"], fontSize=cell_size, leading=cell_size + 3,
-    )
-    unit_style = ParagraphStyle(
-        "McsUnit", parent=base["cell_c"], fontSize=cell_size, leading=cell_size + 3,
-    )
-    sl_style = ParagraphStyle(
-        "McsSl", parent=base["cell_c"], fontSize=cell_size, leading=cell_size + 3,
-    )
-    num_style = ParagraphStyle(
-        "McsNum", parent=base["cell_r"], fontSize=cell_size, leading=cell_size + 3,
-    )
-    empty_style = base["empty"]
 
-    def kv(label, value):
-        return [
-            Paragraph(_mcs_xml(label), label_style),
-            Paragraph(_mcs_xml(value), value_style),
-        ]
+    def _font_name(bold, italic):
+        if bold and italic:
+            return "Times-BoldItalic"
+        if bold:
+            return OFFICIAL_BOLD
+        if italic:
+            return OFFICIAL_ITALIC
+        return OFFICIAL_FONT
 
+    def P(text, size, bold=False, italic=False, align=0, leading=None, color=OFFICIAL_INK):
+        style = ParagraphStyle(
+            f"Mcs{size}{bold}{italic}{align}",
+            fontName=_font_name(bold, italic),
+            fontSize=size, leading=leading or (size + 2.4), alignment=align, textColor=color,
+        )
+        return Paragraph(_mcs_xml(text), style)
+
+    def Phtml(html, size, bold=False, italic=False, align=0, leading=None, color=OFFICIAL_INK):
+        style = ParagraphStyle(
+            f"McsH{size}{bold}{italic}{align}",
+            fontName=_font_name(bold, italic),
+            fontSize=size, leading=leading or (size + 2.4), alignment=align, textColor=color,
+        )
+        return Paragraph(html, style)
+
+    elements = []
+
+    # ---- Header block (MEMO / title / dates) ----
+    left_w, right_lbl_w, right_val_w = 190, 54, 96
+    center_w = usable - left_w - right_lbl_w - right_val_w
+    memo_number = (payload.get("memo_number") or "").strip()
+    po_number = (payload.get("po_number") or "").strip()
     project_id = (payload.get("project_id") or "").strip()
     order_number = (payload.get("order_number") or "").strip()
     if project_id and order_number and project_id != order_number:
-        project_order = f"{project_id} / {order_number}"
+        proj_order = f"{project_id}/ {order_number}"
     else:
-        project_order = project_id or order_number
-    meta_data = [
-        kv("Memo No.", payload.get("memo_number")) + kv("Dated", _mcs_dot_date(payload.get("dated"))),
-        kv("PO No.", payload.get("po_number")) + kv("Network No.", payload.get("network_number")),
-        kv("Project ID & Order No.", project_order) + kv("Computer No.", payload.get("computer_no")),
-        kv("Reservation No.", payload.get("reservation_number")) + kv("Req No.", payload.get("req_no")),
-        [
-            Paragraph("SUB", label_style),
-            Paragraph(_mcs_xml(payload.get("subject")), sub_style),
-            "",
-            "",
-        ],
-    ]
-    meta_table = Table(meta_data, colWidths=[page_w * 0.16, page_w * 0.42, page_w * 0.14, page_w * 0.28])
-    meta_table.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("SPAN", (1, 4), (3, 4)),
-        ("LEFTPADDING", (0, 0), (-1, -1), 6),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-        ("TOPPADDING", (0, 0), (-1, -1), 5),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-        ("BOX", (0, 0), (-1, -1), 0.6, OFFICIAL_GRID),
-        ("INNERGRID", (0, 0), (-1, -1), 0.4, OFFICIAL_GRID),
-        ("BACKGROUND", (0, 0), (0, -1), OFFICIAL_HEAD_BG),
-        ("BACKGROUND", (2, 0), (2, 3), OFFICIAL_HEAD_BG),
-    ]))
+        proj_order = project_id or order_number
+    computer_no = (payload.get("computer_no") or "").strip()
+    memo_date = payload.get("memo_date") or ""
+    order_date = payload.get("order_date") or payload.get("po_date") or ""
+    req_no = (payload.get("req_no") or "").strip()
+    rev_no = payload.get("rev_no") or payload.get("reservation_number") or ""
+    party = _mcs_title_party(payload.get("party"))
+    title_html = "Material Consumption Statement i.r.o"
+    if party:
+        title_html += f"&nbsp;&nbsp;&nbsp;{_mcs_xml(party)}"
 
-    header_top = [
-        Paragraph("SL No.", head_style),
-        Paragraph("Description", head_style),
-        Paragraph("Unit", head_style),
-        Paragraph("Qty as<br/>Per E.O.", head_style),
+    h_size = 8.8
+    left_lines = [
+        f"MEMO No - {memo_number}" if memo_number else "MEMO No - ",
+        f"PO NO- {po_number}" if po_number else "PO NO- ",
+        f"Project ID/ Order No- {proj_order}" if proj_order else "Project ID/ Order No- ",
+        f"Computer no- {computer_no}" if computer_no else "Computer no- ",
     ]
+    right_rows = [
+        ("Dated-", str(memo_date or "")),
+        ("Dated-", str(order_date or "")),
+        ("Req No-", req_no),
+        ("REV NO-", str(rev_no or "")),
+    ]
+
+    header_data = [[P("", h_size), P("", h_size), P("", h_size), P("", h_size)]]
+    for i, (label, value) in enumerate(right_rows):
+        header_data.append([
+            P(left_lines[i], h_size, bold=True),
+            Phtml(title_html, 14.5, bold=True, italic=True, align=1, leading=17) if i == 0 else "",
+            P(label, h_size, bold=True, align=1),
+            P(value, h_size),
+        ])
+
+    header_tbl = Table(
+        header_data,
+        colWidths=[left_w, center_w, right_lbl_w, right_val_w],
+        rowHeights=[9, 21, 21, 21, 21],
+    )
+    header_tbl.setStyle(TableStyle([
+        ("SPAN", (0, 0), (-1, 0)),
+        ("SPAN", (1, 1), (1, 4)),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+        ("TOPPADDING", (0, 0), (-1, -1), 2),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+        ("BOX", (0, 0), (-1, -1), 0.9, OFFICIAL_GRID),
+        ("LINEBELOW", (0, 0), (-1, 0), 0.7, OFFICIAL_GRID),
+        ("INNERGRID", (0, 1), (-1, -1), 0.5, OFFICIAL_GRID),
+    ]))
+    elements.append(header_tbl)
+
+    # ---- Subject row ----
+    sub_label_w = 38
+    subject = (payload.get("subject") or "").strip()
+    sub_tbl = Table(
+        [[P("SUB:", 8.8, bold=True), P(subject, 8.8, bold=True, italic=True, leading=11)]],
+        colWidths=[sub_label_w, usable - sub_label_w],
+    )
+    sub_tbl.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("ALIGN", (1, 0), (1, 0), "CENTER"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("BOX", (0, 0), (-1, -1), 0.9, OFFICIAL_GRID),
+        ("LINEAFTER", (0, 0), (0, 0), 0.5, OFFICIAL_GRID),
+    ]))
+    elements.append(sub_tbl)
+
+    # ---- Table A: consumption from store issues ----
+    col_widths = _mcs_col_widths(usable, n_sins)
     if n_sins:
-        header_top.append(Paragraph("Store Issue Note &amp; Date", head_style))
-        header_top.extend([""] * (n_sins - 1))
-        header_bottom = ["", "", "", ""]
+        sin_start = 4
+        sin_end = 4 + n_sins - 1
+        right_start = 4 + n_sins
+
+        row0 = [P("", head_size) for _ in range(4)]
+        row0.append(Phtml("Store Issue Note &amp; Date", head_size, bold=True, align=1, leading=head_size + 2))
+        row0.extend(P("", head_size) for _ in range(n_sins - 1))
+        row0.extend(P("", head_size) for _ in range(3))
+
+        row1 = [P("", head_size) for _ in range(4)]
         for sin in sins:
             number = sin.get("number") or ""
-            dated = _mcs_dot_date(sin.get("date"))
-            header_bottom.append(Paragraph(
-                f"{_mcs_xml(number)}<br/>Dt-{dated}<br/>Receive Qty" if dated else f"{_mcs_xml(number)}<br/>Receive Qty",
-                sin_head_style,
-            ))
-        header_top.extend([
-            Paragraph("Total", head_style),
-            Paragraph("Consumption", head_style),
-            Paragraph("Balance /<br/>Return Qty", head_style),
+            dt_short = _mcs_short_date(sin.get("date"))
+            label = f"{number}<br/>Dt-{dt_short}" if dt_short else f"{number}"
+            row1.append(Phtml(label, sin_size, bold=True, align=1, leading=sin_size + 2))
+        row1.extend(P("", head_size) for _ in range(3))
+
+        row2 = [
+            P("Sl No", head_size, bold=True, align=1),
+            P("Description", head_size, bold=True, align=1),
+            P("Unit", head_size, bold=True, align=1),
+            Phtml("Qty as<br/>Per P.O.", head_size, bold=True, align=1),
+        ]
+        row2.extend(Phtml("Receive<br/>Qty", sin_size, bold=True, align=1, leading=sin_size + 2) for _ in range(n_sins))
+        row2.extend([
+            P("Total", head_size, bold=True, align=1),
+            P("Consumption", head_size, bold=True, align=1),
+            Phtml("Balance /<br/>Return Qty", head_size, bold=True, align=1, leading=head_size + 2),
         ])
-        header_bottom.extend(["", "", ""])
-        table_data = [header_top, header_bottom]
-        header_rows = 2
+        table_data = [row0, row1, row2]
+        header_rows = 3
     else:
-        header_top.extend([
-            Paragraph("Total", head_style),
-            Paragraph("Consumption", head_style),
-            Paragraph("Balance /<br/>Return Qty", head_style),
-        ])
-        table_data = [header_top]
+        sin_start = sin_end = None
+        right_start = 4
+        table_data = [[
+            P("Sl No", head_size, bold=True, align=1),
+            P("Description", head_size, bold=True, align=1),
+            P("Unit", head_size, bold=True, align=1),
+            Phtml("Qty as<br/>Per P.O.", head_size, bold=True, align=1),
+            P("Total", head_size, bold=True, align=1),
+            P("Consumption", head_size, bold=True, align=1),
+            Phtml("Balance /<br/>Return Qty", head_size, bold=True, align=1, leading=head_size + 2),
+        ]]
         header_rows = 1
 
-    for row in rows:
+    for idx, row in enumerate(rows, start=1):
         cells = [
-            Paragraph(str(row.get("sl_no") or ""), sl_style),
-            Paragraph(_mcs_xml(row.get("description")), cell_style),
-            Paragraph(_mcs_xml(row.get("unit")), unit_style),
-            Paragraph(_mcs_qty_text(row.get("eo_qty")), num_style),
+            P(str(row.get("sl_no") or idx), cell_size, align=1),
+            P(row.get("description") or "", cell_size),
+            P(row.get("unit") or "", cell_size, align=1),
+            P(_mcs_qty_text(row.get("eo_qty")), cell_size, align=2),
         ]
-        for qty in (row.get("sin_quantities") or []):
-            cells.append(Paragraph(_mcs_qty_text(qty, blank_zero=True), num_style))
+        for qty in (row.get("sin_quantities") or [])[:n_sins]:
+            cells.append(P(_mcs_qty_text(qty, blank_zero=True), cell_size, align=2))
         cells.extend([
-            Paragraph(_mcs_qty_text(row.get("total")), num_style),
-            Paragraph(_mcs_qty_text(row.get("consumption")), num_style),
-            Paragraph(_mcs_qty_text(row.get("balance")), num_style),
+            P(_mcs_qty_text(row.get("total")), cell_size, align=2),
+            P(_mcs_qty_text(row.get("consumption")), cell_size, align=2),
+            P(_mcs_bal_text(row.get("balance")), cell_size, align=2),
         ])
         table_data.append(cells)
 
     if not rows:
         empty_cols = 7 + n_sins
-        empty_row = [Paragraph("No Description of Material records for this work order.", empty_style)] + [""] * (empty_cols - 1)
-        table_data.append(empty_row)
+        table_data.append([P("No Description of Material records for this work order.", cell_size, italic=True)] + [P("", cell_size)] * (empty_cols - 1))
 
-    table = Table(table_data, colWidths=col_widths, repeatRows=header_rows, splitByRow=1)
-    last_three_start = 4 + n_sins
-    style_cmds = [
-        ("BACKGROUND", (0, 0), (-1, header_rows - 1), OFFICIAL_HEAD_BG),
+    tbl_a = Table(table_data, colWidths=col_widths, repeatRows=header_rows, splitByRow=1)
+    header_last = header_rows - 1
+    style_a = [
+        ("GRID", (0, 0), (-1, -1), 0.6, OFFICIAL_GRID),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("ALIGN", (0, 0), (-1, header_rows - 1), "CENTER"),
-        ("GRID", (0, 0), (-1, -1), 0.5, OFFICIAL_GRID),
-        ("LEFTPADDING", (0, 0), (-1, -1), 4),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
-        ("TOPPADDING", (0, 0), (-1, header_rows - 1), 5),
-        ("BOTTOMPADDING", (0, 0), (-1, header_rows - 1), 5),
-        ("TOPPADDING", (0, header_rows), (-1, -1), 4),
-        ("BOTTOMPADDING", (0, header_rows), (-1, -1), 4),
-        ("ALIGN", (0, header_rows), (0, -1), "CENTER"),
-        ("ALIGN", (2, header_rows), (2, -1), "CENTER"),
-        ("ALIGN", (3, header_rows), (-1, -1), "RIGHT"),
-        ("ALIGN", (1, header_rows), (1, -1), "LEFT"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 3),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+        ("TOPPADDING", (0, 0), (-1, header_last), 2),
+        ("BOTTOMPADDING", (0, 0), (-1, header_last), 2),
+        ("TOPPADDING", (0, header_rows), (-1, -1), 2),
+        ("BOTTOMPADDING", (0, header_rows), (-1, -1), 2),
     ]
     if n_sins:
-        style_cmds.extend([
-            ("SPAN", (0, 0), (0, 1)),
-            ("SPAN", (1, 0), (1, 1)),
-            ("SPAN", (2, 0), (2, 1)),
-            ("SPAN", (3, 0), (3, 1)),
-            ("SPAN", (4, 0), (3 + n_sins, 0)),
-            ("SPAN", (last_three_start, 0), (last_three_start, 1)),
-            ("SPAN", (last_three_start + 1, 0), (last_three_start + 1, 1)),
-            ("SPAN", (last_three_start + 2, 0), (last_three_start + 2, 1)),
+        style_a.extend([
+            ("SPAN", (4, 0), (4 + n_sins - 1, 0)),
         ])
     if not rows:
-        style_cmds.append(("SPAN", (0, header_rows), (-1, header_rows)))
-    table.setStyle(TableStyle(style_cmds))
+        style_a.append(("SPAN", (0, header_rows), (-1, header_rows)))
+    tbl_a.setStyle(TableStyle(style_a))
+    elements.append(tbl_a)
+    elements.append(Spacer(1, 4))
 
-    elements = [
-        Paragraph("MATERIAL CONSUMPTION STATEMENT", title_style),
-    ]
-    party_line = _mcs_party_line(payload.get("party"))
-    if party_line:
-        elements.append(Paragraph(_mcs_xml(party_line), party_style))
-    elements.extend([
-        HRFlowable(width="100%", thickness=0.7, color=OFFICIAL_RULE, spaceBefore=2, spaceAfter=8),
-        meta_table,
-        Spacer(1, 8),
-        table,
-    ])
-    footer_meta = {
-        "generated": generated_text,
-        "document": "MATERIAL CONSUMPTION STATEMENT",
-        "order": payload.get("order_number") or "",
-        "left": left_margin,
-        "right_m": right_margin,
-    }
-    doc.build(elements, canvasmaker=official_canvasmaker(footer_meta, pagesize))
+    # ---- Table B: store returns (original order + scrap) ----
+    if rows_b or notes_b:
+        b_sl_w, b_unit_w, b_eo_w, b_bal_w = 28, 40, 48, 62
+        b_total = min(usable, 430)
+        b_note_w = 92 if n_notes_b <= 2 else max(52, (b_total - (b_sl_w + b_unit_w + b_eo_w + b_bal_w + 120)) / n_notes_b)
+        b_desc_w = b_total - (b_sl_w + b_unit_w + b_eo_w + b_bal_w + b_note_w * n_notes_b)
+        if b_desc_w < 110:
+            b_desc_w = 110
+            b_total = b_sl_w + b_desc_w + b_unit_w + b_eo_w + b_bal_w + b_note_w * n_notes_b
+        b_widths = [b_sl_w, b_desc_w, b_unit_w, b_eo_w] + [b_note_w] * n_notes_b + [b_bal_w]
+
+        b_head0 = [P("", head_size) for _ in range(4)]
+        if n_notes_b:
+            b_head0.append(Phtml("Store Return Note &amp; Date", head_size, bold=True, align=1, leading=head_size + 2))
+            b_head0.extend(P("", head_size) for _ in range(n_notes_b - 1))
+        b_head0.append(P("", head_size))
+        b_head1 = [
+            P("Sl No", head_size, bold=True, align=1),
+            P("Description", head_size, bold=True, align=1),
+            P("UoM", head_size, bold=True, align=1),
+            Phtml("Qty as<br/>Per P.O.", head_size, bold=True, align=1),
+        ]
+        for note in notes_b:
+            number = note.get("number") or ""
+            dated = _mcs_short_date(note.get("date"))
+            label = f"{number}<br/>Dt-{dated}" if dated else f"{number}"
+            b_head1.append(Phtml(label, sin_size, bold=True, align=1, leading=sin_size + 2))
+        b_head1.append(Phtml("Balance /<br/>Return Qty", head_size, bold=True, align=1, leading=head_size + 2))
+
+        b_data = [b_head0, b_head1] if n_notes_b else [b_head1]
+        b_header_rows = 2 if n_notes_b else 1
+        for idx, row in enumerate(rows_b, start=1):
+            cells = [
+                P(str(row.get("sl_no") or idx), cell_size, align=1),
+                P(row.get("description") or "", cell_size),
+                P(row.get("unit") or "", cell_size, align=1),
+                P("N/A" if row.get("na") else _mcs_qty_text(row.get("eo_qty")), cell_size, align=2),
+            ]
+            for qty in (row.get("quantities") or [])[:n_notes_b]:
+                cells.append(P(_mcs_qty_text(qty, blank_zero=True), cell_size, align=2))
+            cells.append(P(_mcs_bal_text(row.get("balance")), cell_size, align=2))
+            b_data.append(cells)
+        if not rows_b:
+            b_data.append([P("No Store Return records.", cell_size, italic=True)] + [P("", cell_size)] * (len(b_widths) - 1))
+
+        tbl_b = Table(b_data, colWidths=b_widths, repeatRows=b_header_rows, splitByRow=1, hAlign="LEFT")
+        style_b = [
+            ("GRID", (0, 0), (-1, -1), 0.6, OFFICIAL_GRID),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 3),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+            ("TOPPADDING", (0, 0), (-1, b_header_rows - 1), 2),
+            ("BOTTOMPADDING", (0, 0), (-1, b_header_rows - 1), 2),
+            ("TOPPADDING", (0, b_header_rows), (-1, -1), 2),
+            ("BOTTOMPADDING", (0, b_header_rows), (-1, -1), 2),
+        ]
+        if n_notes_b:
+            style_b.append(("SPAN", (4, 0), (4 + n_notes_b - 1, 0)))
+        if not rows_b:
+            style_b.append(("SPAN", (0, b_header_rows), (-1, b_header_rows)))
+        tbl_b.setStyle(TableStyle(style_b))
+        elements.append(tbl_b)
+        elements.append(Spacer(1, 8))
+
+    # ---- Certified paragraph ----
+    certified = payload.get("certified") or (
+        "No other materials received by us from any store of DCL except shown in this MCS. "
+        "All the materials regulised against this order and shown MCS.\n"
+        "If subsiquently found irregularity of the same may be deducted from any bill laying in W.B.S.E.D.C.L."
+    )
+    elements.append(P("Certified that:-", 9.5, italic=False, leading=13))
+    for line in str(certified).split("\n"):
+        if line.strip():
+            elements.append(P(line.strip(), 9.5, leading=13))
+
+    doc.build(elements)
     buf.seek(0)
     return buf
 

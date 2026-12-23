@@ -1,3 +1,4 @@
+import base64
 import csv
 import io
 import json
@@ -33,6 +34,10 @@ import extract as extract_mod
 import payroll as payroll_mod
 import attendance as attendance_mod
 import mb_template as mb_template_mod
+import mb_grid
+import mb_excel_pdf
+import mb_workspace
+import mcs_workspace
 from reports import build_excel_report, build_pdf_report, build_assignment_workbook, build_payroll_workbook, build_labour_wise_salary_workbook, build_work_order_workbook, build_material_movement_workbook, build_mcs_pdf, build_mb_bill_pdf, build_smb_pdf, build_abstract_pdf, build_certificate_pdf, build_details_of_measurement_pdf, build_tax_invoice_pdf, build_material_return_pdf, amount_in_words_inr
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -546,9 +551,12 @@ def order_register_values(o, seq=0, material_asset_ids=None):
     loi_date = o.loi_date or (parse_date(inv_fallback["invoice_loi_date"]) if inv_fallback["invoice_loi_date"] else None)
     memo_date = o.memo_date or (parse_date(inv_fallback["invoice_memo_date"]) if inv_fallback["invoice_memo_date"] else None)
     subject = (o.description or o.project_name or "").strip()
+    ccc_division = (o.division.name or "").strip() if getattr(o, "division", None) else ""
     return {
         "order_number": (o.order_number or "").strip(),
         "ccc": order_ccc_label(o),
+        "ccc_client": order_client_short_name(o),
+        "ccc_division": ccc_division,
         "po_number": (o.po_number or "").strip(),
         "subject": subject,
         "eoffice": (o.wbs_number or "").strip(),
@@ -4124,21 +4132,36 @@ def _mcs_issued_qty(receipt, material):
     return round(total, 4) if matched else 0.0
 
 
+def _mcs_clean_text(value):
+    return " ".join(str(value or "").split())
+
+
+def _mcs_norm_desc(value):
+    text = str(value or "").replace("\u00d7", "x").replace("\u2715", "x")
+    return re.sub(r"\s+", " ", text).strip().lower()
+
+
 def mcs_statement_payload(o):
     generated_dt = datetime.now()
     materials = OrderMaterial.query.filter_by(
         order_id=o.id, kind=ORDER_MATERIAL_REGISTER_KIND
     ).order_by(OrderMaterial.table_index, OrderMaterial.row_index, OrderMaterial.id).all()
+    material_ids = [m.id for m in materials if m.id]
     receipts = MaterialReceipt.query.filter_by(order_id=o.id).order_by(
         MaterialReceipt.receipt_date.asc(), MaterialReceipt.id.asc()
     ).all()
-    received_map = receipt_progress_map([m.id for m in materials])
-    returned_map = return_progress_map([m.id for m in materials])
+    returns = MaterialReturn.query.filter_by(order_id=o.id).order_by(
+        MaterialReturn.return_date.asc(), MaterialReturn.id.asc()
+    ).all()
+    received_map = receipt_progress_map(material_ids)
+    returned_map = return_progress_map(material_ids)
+
     sins = [{
         "id": rec.id,
         "number": rec.receipt_number or "",
         "date": rec.receipt_date,
     } for rec in receipts]
+
     rows = []
     for idx, material in enumerate(materials, start=1):
         sin_quantities = [_mcs_issued_qty(rec, material) for rec in receipts]
@@ -4146,47 +4169,287 @@ def mcs_statement_payload(o):
         if issued_total <= 0:
             issued_total = round(float((received_map.get(material.id) or {}).get("qty") or 0), 4)
         returned_qty = round(float((returned_map.get(material.id) or {}).get("qty") or 0), 4)
-        balance = returned_qty
         consumed_qty = round(max(0.0, float(material.consumption or 0)), 4)
+        balance_qty = round(max(0.0, issued_total - consumed_qty), 4)
         rows.append({
+            "id": material.id,
             "sl_no": idx,
-            "description": (material.material_description or material.description or "").strip(),
-            "unit": material.unit or "",
+            "description": _mcs_clean_text(material.material_description or material.description),
+            "unit": _mcs_clean_text(material.unit),
             "eo_qty": round(approved_qty(material), 4),
             "sin_quantities": sin_quantities,
             "total": issued_total,
             "consumption": consumed_qty,
-            "balance": balance,
+            "returned": returned_qty,
+            "balance": balance_qty,
             "asset_ids": [a.asset_id for a in (material.assets or []) if a.active],
         })
-    party = (o.contractor_name or o.client_name or "").strip()
-    project_id = (o.project_id or "").strip()
-    subject = (o.description or "").strip()
+
+    # Table B lists every store return recorded against this order (both
+    # original order materials and other / scrap returns) with one column per
+    # unique Store Return Note.
+    note_list = []
+    note_keys = []
+    for r in returns:
+        number = (r.return_number or "").strip()
+        key = number if number else f"__date_{r.return_date}"
+        if key not in note_keys:
+            note_keys.append(key)
+            note_list.append((number, r.return_date))
+    notes = [{
+        "id": i,
+        "number": num or "",
+        "date": dt,
+    } for i, (num, dt) in enumerate(note_list)]
+    note_index = {key: i for i, key in enumerate(note_keys)}
+
+    id_map = {m.id: m for m in materials}
+    code_map = {}
+    desc_map = {}
+    for m in materials:
+        code_key = _normalize_code(m.material_code)
+        if code_key and code_key not in code_map:
+            code_map[code_key] = m
+        desc_key = _mcs_norm_desc(m.material_description or m.description)
+        if desc_key and desc_key not in desc_map:
+            desc_map[desc_key] = m
+
+    def _match_order_material(return_row):
+        if _row_return_type(return_row) != "original":
+            return None
+        if return_row.order_material_id and return_row.order_material_id in id_map:
+            return id_map[return_row.order_material_id]
+        code_key = _normalize_code(return_row.material_code)
+        if code_key and code_key in code_map:
+            return code_map[code_key]
+        desc_key = _mcs_norm_desc(return_row.description)
+        if desc_key and desc_key in desc_map:
+            return desc_map[desc_key]
+        return None
+
+    def _mcs_po_qty(material):
+        qty = round(approved_qty(material), 4)
+        if qty <= 0:
+            qty = round(float(material.quantity or 0), 4)
+        return qty
+
+    b_rows_map = {}
+    b_row_meta = {}
+    for r in returns:
+        material = _match_order_material(r)
+        if material is not None:
+            code = (material.material_code or "").strip()
+            desc = _mcs_clean_text(material.material_description or material.description)
+            unit = _mcs_clean_text(material.unit)
+        else:
+            code = (r.material_code or "").strip()
+            desc = _mcs_clean_text(r.description or r.material_code)
+            unit = _mcs_clean_text(r.unit)
+        key = f"{code}|{desc}|{unit}"
+        row = b_rows_map.get(key)
+        if row is None:
+            eo_qty = _mcs_po_qty(material) if material is not None else None
+            row = {
+                "key": key,
+                "description": desc,
+                "unit": unit,
+                "eo_qty": eo_qty,
+                "na": material is None,
+                "quantities": [0.0] * len(notes),
+                "returned": 0.0,
+                "balance": 0.0,
+                "code": code,
+                "order_material_id": material.id if material is not None else None,
+                "return_type_label": "Original Order" if material is not None else "Scrap / Other",
+            }
+            b_rows_map[key] = row
+            b_row_meta[key] = material
+        qty = round(float(r.quantity if r.quantity is not None else (r.total_quantity or 0)), 4)
+        number = (r.return_number or "").strip()
+        ni = note_index[number if number else f"__date_{r.return_date}"]
+        row["quantities"][ni] = round(row["quantities"][ni] + qty, 4)
+
+    b_rows = list(b_rows_map.values())
+    for row in b_rows:
+        material = b_row_meta.get(row["key"])
+        returned_total = round(sum(row["quantities"]), 4)
+        row["returned"] = returned_total
+        if material is not None:
+            po_qty = float(row.get("eo_qty") or 0)
+            consumed = round(max(0.0, float(material.consumption or 0)), 4)
+            available = round(po_qty - consumed, 4)
+            balance = round(max(0.0, available - returned_total), 4)
+            if abs(balance) < 1e-9:
+                balance = 0.0
+            row["balance"] = balance
+        else:
+            row["balance"] = 0.0
+    for idx, row in enumerate(b_rows, start=1):
+        row["sl_no"] = idx
+
+    party = _mcs_clean_text(o.contractor_name or o.client_name)
+    project_id = _mcs_clean_text(o.project_id)
+    subject = _mcs_clean_text(o.description or o.project_name)
     safe_number = (o.order_number or f"order-{o.id}").replace("/", "-").replace("\\", "-")
     return {
         "party": party,
-        "memo_number": o.memo_number or "",
-        "po_number": o.po_number or "",
+        "memo_number": _mcs_clean_text(o.memo_number),
+        "memo_date": mcs_workspace.dot_date(o.memo_date),
+        "po_number": _mcs_clean_text(o.po_number),
+        "po_date": mcs_workspace.dot_date(o.po_date),
+        "order_date": mcs_workspace.dot_date(o.order_date or o.po_date or o.memo_date),
         "project_id": project_id,
         "order_number": o.order_number or "",
+        "computer_no": _mcs_clean_text(o.serial_number),
+        "req_no": _mcs_clean_text(o.req_no),
+        "rev_no": _mcs_clean_text(o.reservation_number),
         "reservation_number": o.reservation_number or "",
-        "dated": generated_dt.date(),
         "network_number": o.network_number or "",
-        "computer_no": o.serial_number or "",
-        "req_no": o.req_no or "",
         "subject": subject,
+        "dated": generated_dt.date(),
         "sins": sins,
         "rows": rows,
+        "table_b": {"notes": notes, "rows": b_rows},
+        "certified": (
+            "No other materials received by us from any store of DCL except shown in this MCS. "
+            "All the materials regulised against this order and shown MCS.\n"
+            "If subsiquently found irregularity of the same may be deducted from any bill laying in W.B.S.E.D.C.L."
+        ),
         "generated": generated_dt,
         "filename": f"MCS_{_safe_filename_part(safe_number, f'order-{o.id}')}.pdf",
     }
+
+
+MCS_WORKSPACE_FIELDS = [
+    ("memo_number", "Memo No.", "Work order memo number", False),
+    ("memo_date", "Dated", "Work order memo date", False),
+    ("po_number", "PO No.", "Work order PO number", False),
+    ("po_date", "PO Dated", "Work order PO date", False),
+    ("project_id", "Project ID", "Work order project ID", False),
+    ("order_number", "Order No.", "Work order number", False),
+    ("computer_no", "Computer No.", "Order serial / computer number", False),
+    ("req_no", "Req No.", "Order requisition number", False),
+    ("rev_no", "REV No.", "Order revision / reservation number", False),
+    ("subject", "Subject (SUB)", "Work order description", True),
+]
+
+
+def _mcs_workspace_context(o):
+    base = mcs_statement_payload(o)
+    overrides = mcs_workspace.load_overrides(Setting, o.id)
+    effective = mcs_workspace.apply_overrides(base, overrides)
+    return base, effective, overrides
+
+
+def _mcs_workspace_response(o):
+    base, effective, overrides = _mcs_workspace_context(o)
+    saved_fields = overrides.get("fields") or {}
+    fields = []
+    for key, label, source, multiline in MCS_WORKSPACE_FIELDS:
+        auto_value = base.get(key) or ""
+        value = effective.get(key) or ""
+        edited = key in saved_fields and str(saved_fields.get(key) or "") != str(auto_value)
+        fields.append({
+            "key": key,
+            "label": label,
+            "source": source,
+            "multiline": multiline,
+            "value": value,
+            "auto_value": auto_value,
+            "edited": edited,
+            "blank": not str(value).strip(),
+        })
+    auto_filled = sum(1 for f in fields if str(f["auto_value"]).strip())
+    blank_keys = [f["key"] for f in fields if f["blank"] and f["key"] in ("memo_number", "po_number", "computer_no", "req_no")]
+    rows_a = [dict(r) for r in (effective.get("rows") or [])]
+    table_b = effective.get("table_b") or {}
+    rows_b = [dict(r) for r in (table_b.get("rows") or [])]
+    notes_b = [dict(n) for n in (table_b.get("notes") or [])]
+    auto_rows = {str(r.get("id")): r for r in (base.get("rows") or [])}
+    saved_rows = overrides.get("rows") or {}
+    saved_b = overrides.get("b_rows") or {}
+    for row in rows_a:
+        auto = auto_rows.get(str(row.get("id"))) or {}
+        row["edited"] = str(row.get("id")) in saved_rows
+        row["auto"] = auto
+    for row in rows_b:
+        row["edited"] = str(row.get("key")) in saved_b
+    return {
+        "order": {"id": o.id, "order_number": o.order_number or f"order-{o.id}"},
+        "fields": fields,
+        "rows_a": rows_a,
+        "sin_headers": [{
+            "id": s.get("id"),
+            "number": s.get("number") or "",
+            "date": mcs_workspace.dot_date(s.get("date"), two_digit=True),
+        } for s in (effective.get("sins") or [])],
+        "notes_b": [{
+            "id": n.get("id"),
+            "number": n.get("number") or "",
+            "date": mcs_workspace.dot_date(n.get("date"), two_digit=True),
+        } for n in notes_b],
+        "rows_b": rows_b,
+        "stats": {
+            "auto_filled": auto_filled,
+            "blank_to_review": len(blank_keys),
+            "blank_keys": blank_keys,
+            "row_count": len(rows_a),
+            "return_count": len(rows_b),
+        },
+        "saved": bool(overrides.get("fields") or overrides.get("rows") or overrides.get("b_rows")),
+        "download": {
+            "pdf": f"/api/orders/{o.id}/download-mcs",
+        },
+    }
+
+
+@app.get("/api/orders/<int:oid>/mcs-bill")
+@auth_required
+def get_mcs_bill_workspace(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    return jsonify(_mcs_workspace_response(o))
+
+
+@app.put("/api/orders/<int:oid>/mcs-bill")
+@auth_required
+def put_mcs_bill_workspace(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    body = request.get_json(silent=True) or {}
+    base = mcs_statement_payload(o)
+    existing = mcs_workspace.load_overrides(Setting, o.id)
+    overrides = mcs_workspace.build_overrides_from_body(body, base, existing)
+    mcs_workspace.save_overrides(db.session, Setting, o.id, overrides)
+    audit("order", o.id, "mcs-bill-save",
+          f"{len(overrides.get('fields') or {})} field(s), {len(overrides.get('rows') or {})} row(s)")
+    db.session.commit()
+    return jsonify(_mcs_workspace_response(o))
+
+
+@app.delete("/api/orders/<int:oid>/mcs-bill")
+@auth_required
+def delete_mcs_bill_workspace(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    key = f"{mcs_workspace.SETTING_PREFIX}{o.id}"
+    row = Setting.query.filter_by(key=key).first()
+    if row is not None:
+        row.value = "{}"
+    audit("order", o.id, "mcs-bill-reset", "")
+    db.session.commit()
+    return jsonify(_mcs_workspace_response(o))
+
+
+def _mcs_effective_payload(o, overrides=None):
+    base = mcs_statement_payload(o)
+    if overrides is None:
+        overrides = mcs_workspace.load_overrides(Setting, o.id)
+    return mcs_workspace.apply_overrides(base, overrides)
 
 
 @app.get("/api/orders/<int:oid>/download-mcs")
 @auth_required
 def download_mcs(oid):
     o = db.get_or_404(WorkOrder, oid)
-    payload = mcs_statement_payload(o)
+    payload = _mcs_effective_payload(o)
     buf = build_mcs_pdf(payload)
     return send_file(
         buf,
@@ -4357,6 +4620,202 @@ def mb_bill_payload(o):
         "generated": generated_dt,
         "filename": f"MB_Bill_{_safe_filename_part(safe_number, f'order-{o.id}')}.pdf",
     }
+
+
+MB_WORKSPACE_FIELDS = [
+    ("invoice_no", "Invoice No.", "Next available tax invoice number", False),
+    ("invoice_date", "Bill Date", "Bill date", False),
+    ("po_number", "PO No.", "Work order PO number", False),
+    ("vendor_code", "Vendor Code", "Client vendor code", False),
+    ("division", "Division", "Work order division", False),
+    ("sub_division", "Sub-Division", "Supply / site unit", False),
+    ("contractor_name", "Contractor / Supplier", "Work order contractor", True),
+    ("name_of_work", "Name of Work", "Order subject / description", True),
+    ("bill_serial", "Serial No. of this Bill", "Order serial number", False),
+    ("memo_line", "Memo / Agreement Reference", "Memo number and date", True),
+    ("commencement_date", "Date of Commencement", "Order commencement date", False),
+    ("completion_date", "Date of Completion", "Order completion date", False),
+    ("voucher_no", "Cash Book Voucher No.", "Manual entry", False),
+    ("voucher_date", "Voucher Date", "Manual entry", False),
+    ("purpose_of_supply", "Purpose of Supply", "Manual entry", True),
+    ("remarks", "Remarks (Section IV)", "Manual entry / order remarks", True),
+]
+
+
+def _mb_workspace_context(o):
+    base = mb_bill_payload(o)
+    overrides = mb_workspace.load_overrides(Setting, o.id)
+    helpers = {"preview_invoice_number": preview_tax_invoice_number}
+    auto = mb_workspace.resolve_header_fields(o, mb_workspace.recompute(dict(base)), helpers)
+    effective = mb_workspace.apply_overrides(dict(base), overrides)
+    effective = mb_workspace.resolve_header_fields(o, effective, helpers)
+    overrides = mb_workspace.normalize_overrides(overrides, auto)
+    cell_overrides = overrides.get("cell_overrides") or {}
+    grid = mb_grid.build_grid(effective, {"cell_overrides": cell_overrides})
+    if isinstance(cell_overrides, dict):
+        # The remarks row can move when extra item rows are inserted, so apply
+        # saved cell edits keyed by an explicit cell coordinate last.
+        for key, value in cell_overrides.items():
+            try:
+                r_s, c_s = str(key).split(",")
+                rr, cc = int(r_s), int(c_s)
+            except (TypeError, ValueError):
+                continue
+            if 1 <= rr <= len(grid["rows"]) and 1 <= cc <= mb_grid.GRID_COLS:
+                mb_grid._set_cell(grid, rr, cc, value)
+    return base, auto, effective, overrides, grid
+
+
+def _mb_grid_json(grid):
+    out = dict(grid)
+    images = []
+    for img in grid.get("images") or []:
+        item = {k: v for k, v in img.items() if k != "data"}
+        data = img.get("data") or b""
+        if isinstance(data, (bytes, bytearray)):
+            item["data"] = base64.b64encode(bytes(data)).decode("ascii")
+        else:
+            item["data"] = str(data)
+        images.append(item)
+    out["images"] = images
+    return out
+
+
+def _mb_workspace_response(o):
+    base, auto, effective, overrides, grid = _mb_workspace_context(o)
+    saved_fields = (overrides.get("fields") or {})
+    fields = []
+    for key, label, source, multiline in MB_WORKSPACE_FIELDS:
+        auto_value = auto.get(key) or ""
+        value = effective.get(key) or ""
+        edited = key in saved_fields and str(saved_fields.get(key) or "") != str(auto_value)
+        fields.append({
+            "key": key,
+            "label": label,
+            "source": source,
+            "multiline": multiline,
+            "value": value,
+            "auto_value": auto_value,
+            "edited": edited,
+            "blank": not str(value).strip(),
+        })
+    auto_filled = sum(1 for f in fields if str(f["auto_value"]).strip() and not str(f["auto_value"]).strip() == "0")
+    blank_keys = [f["key"] for f in fields if f["blank"] and f["key"] in
+                  ("sub_division", "bill_serial", "voucher_no", "voucher_date", "purpose_of_supply", "invoice_no", "invoice_date")]
+    saved_items = overrides.get("items")
+    items = [dict(it) for it in (effective.get("items") or [])]
+    item_edited = bool(saved_items)
+    remarks_row_no = mb_grid._remarks_row(grid)
+    positions = {k: [int(x) for x in v[0].split(",")] for k, v in mb_grid.HEADER_FIELDS.items()}
+    positions.update({
+        "memo_line": [19, 10],
+        "voucher_no": [10, 9],
+        "voucher_date": [10, 19],
+        "purpose_of_supply": [15, 9],
+        "remarks": [remarks_row_no, 1],
+    })
+    return {
+        "order": {"id": o.id, "order_number": o.order_number or f"order-{o.id}"},
+        "positions": positions,
+        "fields": fields,
+        "items": items,
+        "auto_items": base.get("items") or [],
+        "item_edited": item_edited,
+        "gst": {
+            "cgst_percent": effective.get("cgst_percent"),
+            "sgst_percent": effective.get("sgst_percent"),
+            "igst_percent": effective.get("igst_percent") or 0,
+        },
+        "totals": {
+            "work_total": effective.get("work_total"),
+            "cgst_amount": effective.get("cgst_amount"),
+            "sgst_amount": effective.get("sgst_amount"),
+            "igst_amount": effective.get("igst_amount"),
+            "bill_total": effective.get("bill_total"),
+            "amount_in_words": effective.get("amount_in_words"),
+        },
+        "stats": {
+            "auto_filled": auto_filled,
+            "blank_to_review": len(blank_keys),
+            "blank_keys": blank_keys,
+            "item_count": len(items),
+        },
+        "saved": bool(overrides.get("fields") or overrides.get("items") or overrides.get("cell_overrides")
+                      or overrides.get("cgst_percent") is not None or overrides.get("sgst_percent") is not None),
+        "grid": _mb_grid_json(grid),
+        "download": {
+            "excel": f"/api/orders/{o.id}/mb-bill/download?format=xlsx",
+            "pdf": f"/api/orders/{o.id}/mb-bill/download?format=pdf",
+        },
+    }
+
+
+@app.get("/api/orders/<int:oid>/mb-bill")
+@auth_required
+def get_mb_bill_workspace(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    return jsonify(_mb_workspace_response(o))
+
+
+@app.put("/api/orders/<int:oid>/mb-bill")
+@auth_required
+def put_mb_bill_workspace(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    body = request.get_json(silent=True) or {}
+    overrides = mb_workspace.build_overrides_from_body(o, body, Setting,
+        {"preview_invoice_number": preview_tax_invoice_number}, mb_bill_payload)
+    mb_workspace.save_overrides(db.session, Setting, o.id, overrides)
+    audit("order", o.id, "mb-bill-save", f"{len(overrides.get('fields') or {})} field(s)")
+    db.session.commit()
+    return jsonify(_mb_workspace_response(o))
+
+
+@app.delete("/api/orders/<int:oid>/mb-bill")
+@auth_required
+def delete_mb_bill_workspace(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    key = f"{mb_workspace.SETTING_PREFIX}{o.id}"
+    row = Setting.query.filter_by(key=key).first()
+    if row is not None:
+        row.value = "{}"
+    audit("order", o.id, "mb-bill-reset", "")
+    db.session.commit()
+    return jsonify(_mb_workspace_response(o))
+
+
+def _mb_export_overrides(o, body):
+    if body:
+        return mb_workspace.build_overrides_from_body(o, body, Setting,
+            {"preview_invoice_number": preview_tax_invoice_number}, mb_bill_payload)
+    return mb_workspace.load_overrides(Setting, o.id)
+
+
+@app.route("/api/orders/<int:oid>/mb-bill/download", methods=["GET", "POST"])
+@auth_required
+def download_mb_bill_workspace(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    fmt = (request.args.get("format") or "pdf").strip().lower()
+    paper = (request.args.get("paper") or "yellow").strip().lower()
+    body = request.get_json(silent=True) if request.method == "POST" else None
+    overrides = _mb_export_overrides(o, body)
+    base = mb_bill_payload(o)
+    effective = mb_workspace.resolve_header_fields(o, mb_workspace.apply_overrides(dict(base), overrides),
+        {"preview_invoice_number": preview_tax_invoice_number})
+    grid = mb_grid.build_grid(effective, {"cell_overrides": overrides.get("cell_overrides") or {}})
+    safe_no = _safe_filename_part((o.order_number or f"order-{o.id}").replace("/", "-"), f"order-{o.id}")
+    if fmt in ("xlsx", "excel"):
+        buf = mb_excel_pdf.build_xlsx(grid)
+        return send_file(
+            buf, as_attachment=True,
+            download_name=f"MB_Bill_{safe_no}.xlsx",
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+    buf = mb_excel_pdf.build_pdf(grid, paper="white" if paper == "white" else "yellow")
+    return send_file(
+        buf, as_attachment=True,
+        download_name=f"MB_Bill_{safe_no}.pdf",
+        mimetype="application/pdf",
+    )
 
 
 @app.get("/api/orders/<int:oid>/download-mb-bill")

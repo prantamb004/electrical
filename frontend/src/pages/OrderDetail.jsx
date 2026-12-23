@@ -1558,7 +1558,7 @@ function ReturnedMaterialTable({ orderId, rows, totalQty, onEdit, onDelete }) {
               <tbody>
                 {rows.map((m, i) => (
                   <tr key={m.id || `ret-${i}`}>
-                    <td>{m.serial_no || i + 1}</td>
+                    <td>{i + 1}</td>
                     <td className="mono">{m.return_number || '—'}</td>
                     <td className="nowrap">{fmtDate(m.return_date)}</td>
                     <td className="mono">{m.material_code || '—'}</td>

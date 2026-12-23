@@ -1044,9 +1044,13 @@ function buildRegister(o) {
     if (value !== undefined && value !== null && String(value).trim() !== '') return value
     return fallback
   }
+  const rawCcc = pick('ccc', o.client_name || '')
+  const cccParts = String(rawCcc || '').split('\u00b7').map((part) => part.trim()).filter(Boolean)
   return {
     order_number: pick('order_number', o.order_number || ''),
-    ccc: pick('ccc', o.client_name || ''),
+    ccc: rawCcc,
+    ccc_client: pick('ccc_client', cccParts[0] || o.client_name || ''),
+    ccc_division: pick('ccc_division', cccParts.length > 1 ? cccParts.slice(1).join(' \u00b7 ') : ''),
     po_number: pick('po_number', o.po_number || ''),
     eoffice: pick('eoffice', o.wbs_number || ''),
     asset_id: pick('asset_id', o.asset_id || (o.material_asset_ids || []).join(', ')),
@@ -1267,6 +1271,18 @@ function RowActionsMenu({ onView, onEdit, onDelete }) {
   )
 }
 
+function CccCell({ reg }) {
+  const primary = (reg.ccc_client || '').trim()
+  const secondary = (reg.ccc_division || '').trim()
+  if (!primary && !secondary) return <span className="reg-empty">—</span>
+  return (
+    <span className="reg-ccc-stack">
+      {primary && <span className="reg-ccc-primary">{primary}</span>}
+      {secondary && <span className="reg-ccc-secondary">{secondary}</span>}
+    </span>
+  )
+}
+
 function RegisterGrid({ items, columns, density, sort, onSort, onOpen, onEdit, onDelete, scrollRef }) {
   const visibleCols = columns.map((key) => COLUMN_BY_KEY[key]).filter(Boolean)
   const groups = REGISTER_GROUPS
@@ -1280,7 +1296,7 @@ function RegisterGrid({ items, columns, density, sort, onSort, onOpen, onEdit, o
       }
     })
     .filter((group) => group.cols.length > 0)
-  const tableWidth = visibleCols.reduce((sum, col) => sum + col.width, 0) + 54
+  const tableWidth = visibleCols.reduce((sum, col) => sum + col.width, 0) + 46
   const stickyMeta = useMemo(() => {
     const map = {}
     let left = 0
@@ -1298,7 +1314,7 @@ function RegisterGrid({ items, columns, density, sort, onSort, onOpen, onEdit, o
       <table className={`reg-table ${density === 'compact' ? 'compact' : ''}`} style={{ width: tableWidth }}>
         <colgroup>
           {visibleCols.map((col) => <col key={col.key} style={{ width: col.width }} />)}
-          <col style={{ width: 54 }} />
+          <col style={{ width: 46 }} />
         </colgroup>
         <thead>
           <tr className="reg-group-row">
@@ -1319,7 +1335,7 @@ function RegisterGrid({ items, columns, density, sort, onSort, onOpen, onEdit, o
                 )}
               </Fragment>
             ))}
-            <th rowSpan={2} className="reg-actions-head">Actions</th>
+            <th rowSpan={2} className="reg-actions-head" aria-label="Actions" />
           </tr>
           <tr className="reg-col-row">
             {visibleCols.map((col) => {
@@ -1359,6 +1375,16 @@ function RegisterGrid({ items, columns, density, sort, onSort, onOpen, onEdit, o
                   col.key === 'ccc' ? 'reg-wrap-ccc' : '',
                   col.key === 'subject' ? 'reg-wrap-sub' : '',
                 ].filter(Boolean).join(' ')
+                if (col.key === 'ccc') {
+                  const plain = [reg.ccc_client, reg.ccc_division].map((v) => String(v || '').trim()).filter(Boolean).join(' \u00b7 ')
+                  return (
+                    <td key={col.key} className={classes}
+                      style={sticky ? { left: sticky.left } : undefined}
+                      title={plain ? `Name of C.C.C: ${plain}` : 'Name of C.C.C: not recorded'}>
+                      <CccCell reg={reg} />
+                    </td>
+                  )
+                }
                 return (
                   <td key={col.key} className={classes}
                     style={sticky ? { left: sticky.left } : undefined}
@@ -1406,7 +1432,9 @@ function SmartRegisterView({ items, expanded, onToggleExpand, onOpen, onEdit, on
                 return (
                   <div className="smart-cell" key={key}>
                     <span className="smart-label">{col.label}</span>
-                    <span className={classes} title={text || 'Not recorded'}>{text || '—'}</span>
+                    {key === 'ccc'
+                      ? <CccCell reg={reg} />
+                      : <span className={classes} title={text || 'Not recorded'}>{text || '—'}</span>}
                     {key === 'ccc' && (
                       <small className="smart-sub">{o.order_date ? fmtDate(o.order_date) : 'No order date'}</small>
                     )}
@@ -1553,8 +1581,7 @@ function OrderRegisterDrawer({
 
   const client = (clients || []).find((c) => String(c.id) === String(form.company_client_id || o.company_client_id))
   const clientLabel = client?.short_name || (o.client_name || '').split(/\s+/).map((w) => w[0]).join('').toUpperCase()
-  const cccLabel = [clientLabel, form.division_id ? (divisions.find((d) => String(d.id) === String(form.division_id))?.name || '') : '']
-    .filter(Boolean).join(' · ')
+  const cccDivision = form.division_id ? (divisions.find((d) => String(d.id) === String(form.division_id))?.name || '') : ''
   const units = unitsForDivision(divisions, form.division_id)
 
   const dirty = editing && Object.keys(initial).some((key) => String(form[key] ?? '') !== String(initial[key] ?? ''))
@@ -1760,7 +1787,14 @@ function OrderRegisterDrawer({
                         <option key={c.id} value={c.id}>{c.short_name || c.name}</option>
                       ))}
                     </select>
-                    <em className="reg-edit-preview">{cccLabel || 'No C.C.C selected'}</em>
+                    {clientLabel || cccDivision ? (
+                      <em className="reg-edit-preview reg-ccc-stack">
+                        {clientLabel && <span className="reg-ccc-primary">{clientLabel}</span>}
+                        {cccDivision && <span className="reg-ccc-secondary">{cccDivision}</span>}
+                      </em>
+                    ) : (
+                      <em className="reg-edit-preview">No C.C.C selected</em>
+                    )}
                   </DrawerField>
                   {editField('po_number', { label: 'P.O. Number', placeholder: 'Enter P.O. Number' })}
                   <label className="reg-edit-field wide">
@@ -1861,7 +1895,10 @@ function OrderRegisterDrawer({
                 <RegSection title="Identity & Office" tone="identity">
                   <div className="reg-view-grid cols-3">
                     <div><span>Order ID</span><strong>{reg.order_number || '—'}</strong></div>
-                    <div><span>Name of C.C.C.</span><strong>{reg.ccc || '—'}</strong></div>
+                    <div>
+                      <span>Name of C.C.C.</span>
+                      <CccCell reg={reg} />
+                    </div>
                     <div><span>P.O. Number</span><strong>{reg.po_number || '—'}</strong></div>
                     <div className="wide"><span>Subject / Work Description</span><strong>{reg.subject || '—'}</strong></div>
                     <div><span>E-Office No.</span><strong>{reg.eoffice || '—'}</strong></div>

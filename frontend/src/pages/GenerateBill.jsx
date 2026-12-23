@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { FileText, Download, Search, FileSpreadsheet, Eye, Receipt } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import {
+  ArrowRight, Building2, CalendarClock, Check, ChevronDown, Copy, Download,
+  Eye, FileSpreadsheet, FileText, Hash, Lock, MapPin, Receipt, Search, User, X,
+} from 'lucide-react'
 import {
   api,
   fetchBillPdf,
@@ -14,19 +18,21 @@ import {
 import { useToast } from '../components/Toast'
 import { Card, Field, Spinner, Empty, Modal } from '../components/ui'
 import { fmtDate, inr2, todayISO } from '../utils'
+import MbBillWorkspace from '../components/MbBillWorkspace'
+import McsBillWorkspace from '../components/McsBillWorkspace'
 
 const DOCUMENTS = [
   {
     key: 'mb',
     title: 'MB Bill',
-    desc: 'Fills the admin-uploaded original MB Bill form with this order’s data, keeping the exact layout.',
-    path: (id) => `/orders/${id}/download-mb-bill`,
+    desc: 'Click to open the original MB Bill Excel, auto-fill & review, then preview or download PDF.',
+    path: (id) => `/orders/${id}/mb-bill/download?format=pdf&paper=yellow`,
     run: downloadMbBillPdf,
   },
   {
     key: 'mcs',
     title: 'MCS Bill',
-    desc: 'Material Consumption Statement from store issues and returns.',
+    desc: 'Click to review & edit the Material Consumption Statement, then preview or download PDF.',
     path: (id) => `/orders/${id}/download-mcs`,
     run: downloadMcsPdf,
   },
@@ -69,6 +75,11 @@ export default function GenerateBill() {
   const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState('')
+  const [comboOpen, setComboOpen] = useState(false)
+  const [comboIndex, setComboIndex] = useState(-1)
+  const [copiedKey, setCopiedKey] = useState('')
+  const comboRef = useRef(null)
+  const copiedTimerRef = useRef(null)
   const [order, setOrder] = useState(null)
   const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState('')
@@ -76,6 +87,8 @@ export default function GenerateBill() {
   const [measuredBy, setMeasuredBy] = useState('')
   const [savingMeasure, setSavingMeasure] = useState(false)
   const [preview, setPreview] = useState(null)
+  const [mbWorkspaceOpen, setMbWorkspaceOpen] = useState(false)
+  const [mcsWorkspaceOpen, setMcsWorkspaceOpen] = useState(false)
   const previewUrlRef = useRef('')
   const [invoices, setInvoices] = useState([])
   const [invoiceForm, setInvoiceForm] = useState({
@@ -147,6 +160,7 @@ export default function GenerateBill() {
           if (cancelled) return
           setOrder(row)
           setSelectedId(String(row.id))
+          setQuery(row.order_number || '')
           setMeasureDate(row.measurement_date || '')
           setMeasuredBy(row.measured_by || '')
           fillInvoiceForm(row, divs)
@@ -163,17 +177,125 @@ export default function GenerateBill() {
     if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
   }, [])
 
-  const filtered = useMemo(() => {
+  const selectedOrder = useMemo(
+    () => orders.find((o) => String(o.id) === String(selectedId)) || null,
+    [orders, selectedId],
+  )
+
+  const suggestions = useMemo(() => {
     const term = query.trim().toLowerCase()
-    const rows = !term
-      ? orders
-      : orders.filter((o) => `${o.order_number} ${o.contractor_name || ''} ${o.client_name || ''} ${o.vendor_code || ''} ${o.po_number || ''} ${o.project_id || ''}`.toLowerCase().includes(term))
-    if (selectedId && !rows.some((o) => String(o.id) === String(selectedId))) {
-      const current = orders.find((o) => String(o.id) === String(selectedId))
-      if (current) return [current, ...rows]
+    const selectedNumber = String(selectedOrder?.order_number || '').toLowerCase()
+    if (!term || (selectedNumber && term === selectedNumber)) return orders
+    return orders.filter((o) => (
+      String(o.order_number || '').toLowerCase().includes(term)
+      || String(o.po_number || '').toLowerCase().includes(term)
+    ))
+  }, [orders, query, selectedOrder])
+
+  useEffect(() => {
+    if (!comboOpen) return undefined
+    const onDown = (e) => {
+      if (comboRef.current && !comboRef.current.contains(e.target)) setComboOpen(false)
     }
-    return rows
-  }, [orders, query, selectedId])
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [comboOpen])
+
+  useEffect(() => () => {
+    if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+  }, [])
+
+  const comboDisplay = comboOpen
+    ? query
+    : (selectedOrder?.order_number || query)
+
+  const pickOrder = (row) => {
+    if (!row) return
+    setQuery(row.order_number || '')
+    setComboOpen(false)
+    setComboIndex(-1)
+    selectOrder(String(row.id))
+  }
+
+  const clearSelection = () => {
+    setQuery('')
+    setComboOpen(false)
+    setComboIndex(-1)
+    selectOrder('')
+  }
+
+  const onComboChange = (value) => {
+    setQuery(value)
+    setComboOpen(true)
+    setComboIndex(-1)
+    if (selectedId && selectedOrder && value === selectedOrder.order_number) return
+    if (selectedId && value !== selectedOrder?.order_number) {
+      setSelectedId('')
+      clearOrder()
+    }
+  }
+
+  const onComboKeyDown = (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      if (!comboOpen) { setComboOpen(true); return }
+      setComboIndex((idx) => (suggestions.length ? (idx + 1) % suggestions.length : -1))
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      if (!comboOpen) { setComboOpen(true); return }
+      setComboIndex((idx) => (suggestions.length ? (idx <= 0 ? suggestions.length - 1 : idx - 1) : -1))
+    } else if (e.key === 'Enter') {
+      if (comboOpen && comboIndex >= 0 && suggestions[comboIndex]) {
+        e.preventDefault()
+        pickOrder(suggestions[comboIndex])
+      } else if (comboOpen && suggestions.length === 1) {
+        e.preventDefault()
+        pickOrder(suggestions[0])
+      }
+    } else if (e.key === 'Escape') {
+      if (comboOpen) {
+        e.preventDefault()
+        setComboOpen(false)
+        setComboIndex(-1)
+      }
+    }
+  }
+
+  const copyField = async (key, value) => {
+    const text = String(value ?? '').trim()
+    if (!text) return
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text)
+      } else {
+        const area = document.createElement('textarea')
+        area.value = text
+        area.style.position = 'fixed'
+        area.style.top = '-1000px'
+        document.body.appendChild(area)
+        area.select()
+        const ok = document.execCommand('copy')
+        area.remove()
+        if (!ok) throw new Error('Copy failed')
+      }
+      setCopiedKey(key)
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+      copiedTimerRef.current = setTimeout(() => setCopiedKey(''), 1600)
+    } catch {
+      toast.error('Unable to copy')
+    }
+  }
+
+  const durationDays = useMemo(() => {
+    const start = order?.due_date || order?.commencement_date
+    const end = order?.completion_date
+    if (!start || !end) return null
+    const a = new Date(`${start}T00:00:00`)
+    const b = new Date(`${end}T00:00:00`)
+    if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return null
+    const diff = Math.round(Math.abs(b.getTime() - a.getTime()) / 86400000)
+    return diff
+  }, [order])
 
   const fillInvoiceForm = (row, divs = divisions) => {
     const work = (row.description || row.project_name || '').trim()
@@ -304,7 +426,20 @@ export default function GenerateBill() {
     if (!order) return
     setBusy(doc.key)
     try {
-      await doc.run(order.id, order.order_number)
+      if (doc.key === 'mb') {
+        const res = await api.blob(`/orders/${order.id}/mb-bill/download?format=pdf&paper=yellow`)
+        const blob = await res.blob()
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = `MB_Bill_${(order.order_number || `order-${order.id}`).replace(/[^\w.-]+/g, '-')}.pdf`
+        document.body.appendChild(a)
+        a.click()
+        a.remove()
+        setTimeout(() => URL.revokeObjectURL(url), 4000)
+      } else {
+        await doc.run(order.id, order.order_number)
+      }
       toast.success(`${doc.title} downloaded`)
     } catch (e) {
       toast.error(e.message)
@@ -387,54 +522,155 @@ export default function GenerateBill() {
       <Card>
         <div className="card-head"><h3>Order selection</h3></div>
         <div className="card-body">
-          <div className="form-grid">
-            <Field label="Filter existing orders" className="span-2">
-              <div className="search-box">
-                <Search size={16} />
-                <input value={query} onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Filter by order no., contractor, PO, project ID"
-                  autoComplete="off" />
-              </div>
-            </Field>
-            <Field label="Order No." required className="span-2" hint="Existing orders only. Details cannot be typed here.">
-              <select className="select" value={selectedId} disabled={loading || busy === 'load'}
-                onChange={(e) => selectOrder(e.target.value)}>
-                <option value="">{loading ? 'Loading orders...' : orders.length ? 'Select order number' : 'No orders yet'}</option>
-                {filtered.map((o) => (
-                  <option key={o.id} value={o.id}>{o.order_number}</option>
+          <div className="ob-combo" ref={comboRef}>
+            <label className="field-label" htmlFor="ob-order-search">Search existing order</label>
+            <div className={`ob-combo-box ${comboOpen ? 'open' : ''}`}>
+              <Search size={16} />
+              <input
+                id="ob-order-search"
+                role="combobox"
+                aria-expanded={comboOpen}
+                aria-controls="ob-order-listbox"
+                aria-autocomplete="list"
+                aria-activedescendant={comboIndex >= 0 ? `ob-order-opt-${comboIndex}` : undefined}
+                value={comboDisplay}
+                onChange={(e) => onComboChange(e.target.value)}
+                onFocus={(e) => {
+                  if (selectedOrder && query === selectedOrder.order_number) e.target.select()
+                  setComboOpen(true)
+                }}
+                onKeyDown={onComboKeyDown}
+                placeholder="Search by Order No. or P.O. No."
+                autoComplete="off"
+                disabled={loading || busy === 'load'}
+              />
+              {(selectedId || query) ? (
+                <button type="button" className="ob-combo-clear" onClick={clearSelection}
+                  aria-label="Clear order selection" title="Clear">
+                  <X size={15} />
+                </button>
+              ) : (
+                <ChevronDown size={15} className="ob-combo-caret" />
+              )}
+            </div>
+            {comboOpen && (
+              <div className="ob-combo-list" id="ob-order-listbox" role="listbox">
+                {loading ? (
+                  <div className="ob-combo-empty"><Spinner size={14} /> Loading orders...</div>
+                ) : suggestions.length === 0 ? (
+                  <div className="ob-combo-empty">No matching order found.</div>
+                ) : suggestions.map((o, idx) => (
+                  <button
+                    type="button"
+                    key={o.id}
+                    id={`ob-order-opt-${idx}`}
+                    role="option"
+                    aria-selected={String(o.id) === String(selectedId)}
+                    className={`ob-combo-opt ${idx === comboIndex ? 'active' : ''} ${String(o.id) === String(selectedId) ? 'selected' : ''}`}
+                    onMouseEnter={() => setComboIndex(idx)}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => pickOrder(o)}
+                  >
+                    <span className="ob-combo-opt-main">
+                      <strong className="mono">{o.order_number}</strong>
+                      {o.division_name ? <small>{o.division_name}</small> : null}
+                    </span>
+                    <span className="ob-combo-opt-po">
+                      {o.po_number ? `PO: ${o.po_number}` : 'No P.O. No.'}
+                    </span>
+                  </button>
                 ))}
-              </select>
-            </Field>
+              </div>
+            )}
           </div>
           {loadError && <div className="alert alert-danger mt-16">{loadError}</div>}
           <p className="small muted" style={{ marginTop: 12 }}>
-            Bills can only be generated for an order already in the register. Create or edit orders under Work Orders.
+            Only orders already in the register can be selected. <Link className="btn-link" to="/orders">Go to Work Orders</Link>
           </p>
         </div>
       </Card>
 
       {!order && !loading && (
         <div className="mt-16">
-          <Empty title="No order loaded" message={orders.length ? 'Choose an existing Order No. from the list. Order details cannot be typed here.' : 'Create a work order first. Bills cannot be generated by typing order fields here.'} />
+          <Empty title="No order loaded" message={orders.length ? 'Search and select an order above to preview its summary.' : 'Create a work order first. Bills cannot be generated by typing order fields here.'} />
         </div>
       )}
 
       {order && (
         <>
           <Card className="mt-16">
-            <div className="card-head"><h3>Order summary</h3><span className="small muted">{order.order_number} · read-only</span></div>
-            <div className="card-body">
-              <div className="kv-grid">
-                <div className="kv"><span className="kv-label">Order No.</span><span className="kv-value">{order.order_number || '—'}</span></div>
-                <div className="kv"><span className="kv-label">Division</span><span className="kv-value">{order.division_name || '—'}</span></div>
-                <div className="kv"><span className="kv-label">Project ID</span><span className="kv-value">{order.project_id || '—'}</span></div>
-                <div className="kv"><span className="kv-label">PO Number</span><span className="kv-value">{order.po_number || '—'}</span></div>
-                <div className="kv"><span className="kv-label">Contractor / Vendor</span><span className="kv-value">{order.contractor_name || '—'}</span></div>
-                <div className="kv"><span className="kv-label">Vendor Code</span><span className="kv-value">{order.vendor_code || '—'}</span></div>
-                <div className="kv"><span className="kv-label">Working Location</span><span className="kv-value">{order.work_location || '—'}</span></div>
-                <div className="kv"><span className="kv-label">Commencement</span><span className="kv-value">{fmtDate(order.due_date || order.commencement_date)}</span></div>
-                <div className="kv"><span className="kv-label">Completion</span><span className="kv-value">{fmtDate(order.completion_date)}</span></div>
-                <div className="kv span-2"><span className="kv-label">Work Description</span><span className="kv-value">{order.description || order.project_name || '—'}</span></div>
+            <div className="card-head os-head">
+              <div className="os-head-id">
+                <span className="os-orderno"><FileText size={15} /> {order.order_number || 'Unnumbered order'}</span>
+                <span className="os-readonly"><Lock size={12} /> Read-only</span>
+                {order.division_name ? <span className="os-divtag">{order.division_name}</span> : null}
+              </div>
+              <Link className="btn btn-ghost btn-sm" to={`/orders/${order.id}`}>
+                View Order <ArrowRight size={14} />
+              </Link>
+            </div>
+            <div className="card-body os-body">
+              <div className="os-metrics">
+                {[
+                  { key: 'po_number', label: 'P.O. Number', value: order.po_number, icon: Hash, copy: true },
+                  { key: 'project_id', label: 'Project ID', value: order.project_id, icon: Hash, copy: true },
+                  { key: 'vendor_code', label: 'Vendor Code', value: order.vendor_code, icon: Building2, copy: true },
+                  { key: 'division', label: 'Division', value: order.division_name, icon: Building2, copy: true },
+                ].map((item) => (
+                  <div className="os-metric" key={item.key}>
+                    <span className="os-metric-icon"><item.icon size={15} /></span>
+                    <div className="os-metric-text">
+                      <span className="os-metric-label">{item.label}</span>
+                      <span className="os-metric-value mono">{item.value || '—'}</span>
+                    </div>
+                    {item.copy && item.value ? (
+                      <button
+                        type="button"
+                        className={`os-copy ${copiedKey === item.key ? 'copied' : ''}`}
+                        onClick={() => copyField(item.key, item.value)}
+                        aria-label={`Copy ${item.label}`}
+                        title={copiedKey === item.key ? 'Copied' : `Copy ${item.label}`}
+                      >
+                        {copiedKey === item.key ? <Check size={14} /> : <Copy size={14} />}
+                        {copiedKey === item.key ? <span>Copied</span> : null}
+                      </button>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+
+              <div className="os-meta-row">
+                <div className="os-timeline">
+                  <div className="os-timeline-head">
+                    <span><CalendarClock size={14} /> Commencement</span>
+                    <span><CalendarClock size={14} /> Completion</span>
+                  </div>
+                  <div className="os-timeline-track">
+                    <strong>{fmtDate(order.due_date || order.commencement_date)}</strong>
+                    <ArrowRight size={15} />
+                    <strong>{fmtDate(order.completion_date)}</strong>
+                    {durationDays !== null ? (
+                      <span className="os-duration">
+                        {durationDays === 0 ? 'Same day' : `${durationDays} day${durationDays === 1 ? '' : 's'}`}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="os-pairs">
+                  <div className="os-pair">
+                    <span><User size={14} /> Contractor / Vendor</span>
+                    <strong>{order.contractor_name || '—'}</strong>
+                  </div>
+                  <div className="os-pair">
+                    <span><MapPin size={14} /> Working Location</span>
+                    <strong>{order.work_location || '—'}</strong>
+                  </div>
+                </div>
+              </div>
+
+              <div className="os-desc">
+                <span>Work Description</span>
+                <p>{order.description || order.project_name || '—'}</p>
               </div>
             </div>
           </Card>
@@ -601,29 +837,114 @@ export default function GenerateBill() {
           </Card>
 
           <div className="grid-3 mt-16">
-            {DOCUMENTS.map((doc) => (
-              <Card key={doc.key}>
-                <div className="card-body">
-                  <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
-                    <span className="stat-icon" style={{ width: 38, height: 38, flexBasis: 38 }}>
-                      {doc.key === 'mcs' ? <FileSpreadsheet size={18} /> : <FileText size={18} />}
-                    </span>
-                    <div style={{ minWidth: 0 }}>
-                      <h3 style={{ fontSize: 15 }}>{doc.title}</h3>
-                      <p className="small muted" style={{ marginTop: 4, lineHeight: 1.45 }}>{doc.desc}</p>
+            {DOCUMENTS.map((doc) => {
+              const isMb = doc.key === 'mb'
+              const isMcs = doc.key === 'mcs'
+              const isWorkspace = isMb || isMcs
+              const openWorkspace = () => {
+                if (isMb) setMbWorkspaceOpen(true)
+                else if (isMcs) setMcsWorkspaceOpen(true)
+              }
+              return (
+                <Card
+                  key={doc.key}
+                  className={isWorkspace ? 'mb-bill-card' : ''}
+                  role={isWorkspace ? 'button' : undefined}
+                  tabIndex={isWorkspace ? 0 : undefined}
+                  onClick={isWorkspace ? openWorkspace : undefined}
+                  onKeyDown={isWorkspace ? (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      openWorkspace()
+                    }
+                  } : undefined}
+                >
+                  <div className="card-body">
+                    <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+                      <span className="stat-icon" style={{ width: 38, height: 38, flexBasis: 38 }}>
+                        {doc.key === 'mcs' ? <FileSpreadsheet size={18} /> : <FileText size={18} />}
+                      </span>
+                      <div style={{ minWidth: 0 }}>
+                        <h3 style={{ fontSize: 15 }}>{doc.title}</h3>
+                        <p className="small muted" style={{ marginTop: 4, lineHeight: 1.45 }}>{doc.desc}</p>
+                      </div>
+                    </div>
+                    <div
+                      className="bill-card-actions"
+                      onClick={isWorkspace ? (e) => e.stopPropagation() : undefined}
+                      onKeyDown={isWorkspace ? (e) => e.stopPropagation() : undefined}
+                    >
+                      {isWorkspace ? (
+                        <>
+                          <button
+                            className="btn btn-ghost"
+                            onClick={async () => {
+                              setBusy(`preview-${doc.key}`)
+                              try {
+                                const path = isMb
+                                  ? `/orders/${order.id}/mb-bill/download?format=pdf&paper=yellow`
+                                  : `/orders/${order.id}/download-mcs`
+                                const blob = await fetchBillPdf(path)
+                                const url = URL.createObjectURL(blob)
+                                if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
+                                previewUrlRef.current = url
+                                setPreview({ title: doc.title, url, doc })
+                              } catch (e) {
+                                toast.error(e.message)
+                              } finally {
+                                setBusy('')
+                              }
+                            }}
+                            disabled={!!busy}
+                          >
+                            {busy === `preview-${doc.key}` ? <Spinner size={15} /> : <Eye size={15} />} Preview
+                          </button>
+                          <button
+                            className="btn btn-primary"
+                            onClick={async () => {
+                              setBusy(doc.key)
+                              try {
+                                const path = isMb
+                                  ? `/orders/${order.id}/mb-bill/download?format=pdf&paper=yellow`
+                                  : `/orders/${order.id}/download-mcs`
+                                const res = await api.blob(path)
+                                const blob = await res.blob()
+                                const url = URL.createObjectURL(blob)
+                                const a = document.createElement('a')
+                                a.href = url
+                                const prefix = isMb ? 'MB_Bill' : 'MCS'
+                                a.download = `${prefix}_${(order.order_number || `order-${order.id}`).replace(/[^\w.-]+/g, '-')}.pdf`
+                                document.body.appendChild(a)
+                                a.click()
+                                a.remove()
+                                setTimeout(() => URL.revokeObjectURL(url), 4000)
+                                toast.success(`${doc.title} downloaded`)
+                              } catch (e) {
+                                toast.error(e.message)
+                              } finally {
+                                setBusy('')
+                              }
+                            }}
+                            disabled={!!busy}
+                          >
+                            {busy === doc.key ? <Spinner size={15} /> : <Download size={15} />} Download PDF
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button className="btn btn-ghost" onClick={() => previewDoc(doc)} disabled={!!busy}>
+                            {busy === `preview-${doc.key}` ? <Spinner size={15} /> : <Eye size={15} />} Preview
+                          </button>
+                          <button className="btn btn-primary" onClick={() => downloadDoc(doc)} disabled={!!busy}>
+                            {busy === doc.key ? <Spinner size={15} /> : <Download size={15} />} Download PDF
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
-                  <div className="bill-card-actions">
-                    <button className="btn btn-ghost" onClick={() => previewDoc(doc)} disabled={!!busy}>
-                      {busy === `preview-${doc.key}` ? <Spinner size={15} /> : <Eye size={15} />} Preview
-                    </button>
-                    <button className="btn btn-primary" onClick={() => downloadDoc(doc)} disabled={!!busy}>
-                      {busy === doc.key ? <Spinner size={15} /> : <Download size={15} />} Download PDF
-                    </button>
-                  </div>
-                </div>
-              </Card>
-            ))}
+                </Card>
+              )
+            })}
           </div>
         </>
       )}
@@ -634,7 +955,7 @@ export default function GenerateBill() {
         title={preview ? `${preview.title} preview` : 'Preview'}
         subtitle={order?.order_number || ''}
         size="xl"
-        className="bill-preview-modal"
+        className={`bill-preview-modal ${preview?.doc?.key === 'mcs' ? 'mcs-preview-modal' : ''}`}
         footer={preview ? (
           <>
             <button className="btn btn-ghost" onClick={closePreview}>Close</button>
@@ -653,9 +974,25 @@ export default function GenerateBill() {
         ) : null}
       >
         {preview?.url ? (
-          <iframe className="bill-preview-frame" title={`${preview.title} preview`} src={preview.url} />
+          <iframe className={`bill-preview-frame ${preview?.doc?.key === 'mcs' ? 'mcs-preview-frame' : ''}`} title={`${preview.title} preview`} src={preview.url} />
         ) : null}
       </Modal>
+
+      {mbWorkspaceOpen && order ? (
+        <MbBillWorkspace
+          orderId={order.id}
+          orderNumber={order.order_number}
+          onClose={() => setMbWorkspaceOpen(false)}
+        />
+      ) : null}
+
+      {mcsWorkspaceOpen && order ? (
+        <McsBillWorkspace
+          orderId={order.id}
+          orderNumber={order.order_number}
+          onClose={() => setMcsWorkspaceOpen(false)}
+        />
+      ) : null}
     </>
   )
 }
