@@ -2645,6 +2645,24 @@ td.mcs-num .mcs-cell-input { text-align: right; min-width: 46px; }
   .mcs-preview-frame { height: auto; aspect-ratio: auto; }
 }
 
+/* ---------- Abstract landscape preview ---------- */
+.bill-preview-modal.abstract-preview-modal {
+  width: min(1320px, calc(100vw - 32px));
+  max-width: min(1320px, calc(100vw - 32px));
+  height: auto;
+  max-height: 92vh;
+}
+.bill-preview-frame.abstract-preview-frame {
+  display: block;
+  width: 100%;
+  height: min(72vh, 760px);
+  aspect-ratio: 1.414 / 1;
+  background: #eef2f0;
+}
+@media print {
+  .abstract-preview-frame { height: auto; aspect-ratio: auto; }
+}
+
 /* ---------- SMB preview + editor ---------- */
 .bill-preview-modal.smb-preview-modal {
   max-width: min(920px, calc(100vw - 32px));

@@ -5153,19 +5153,23 @@ def abstract_payload(o):
             "prior_amount": None,
             "upto_amount": amount,
         })
+    totals = mb.get("totals") or {}
+    gst = mb.get("gst") or {}
+    office_clean = " ".join(smb_default_office(o).split())
     return {
         "order_number": o.order_number or "",
         "po_number": o.po_number or "",
         "contractor_name": (o.contractor_name or "").strip(),
         "items": items,
-        "work_total": mb.get("work_total"),
-        "cgst_percent": mb.get("cgst_percent"),
-        "sgst_percent": mb.get("sgst_percent"),
-        "cgst_amount": mb.get("cgst_amount"),
-        "sgst_amount": mb.get("sgst_amount"),
-        "bill_total": mb.get("bill_total"),
-        "amount_in_words": mb.get("amount_in_words") or "",
-        "office_line": _bill_office_line(o),
+        "work_total": mb.get("work_total") if mb.get("work_total") is not None else totals.get("work_total"),
+        "cgst_percent": mb.get("cgst_percent") if mb.get("cgst_percent") is not None else gst.get("cgst_percent"),
+        "sgst_percent": mb.get("sgst_percent") if mb.get("sgst_percent") is not None else gst.get("sgst_percent"),
+        "cgst_amount": mb.get("cgst_amount") if mb.get("cgst_amount") is not None else totals.get("cgst_amount"),
+        "sgst_amount": mb.get("sgst_amount") if mb.get("sgst_amount") is not None else totals.get("sgst_amount"),
+        "bill_total": mb.get("bill_total") if mb.get("bill_total") is not None else totals.get("bill_total"),
+        "amount_in_words": mb.get("amount_in_words") or totals.get("amount_in_words") or "",
+        "designation": (o.smb_right_designation or "").strip() or SMB_DEFAULT_RIGHT_DESIGNATION,
+        "office_line": office_clean,
         "generated": generated_dt,
         "filename": f"Abstract_{_bill_order_filename(o)}.pdf",
     }

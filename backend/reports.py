@@ -60,7 +60,8 @@ class OfficialCanvas(pdfcanvas.Canvas):
             rule_left = float(meta.get("rule_left", left))
             self.line(rule_left, y + 10, right, y + 10)
         self.setFillColor(meta.get("color") or OFFICIAL_MUTED)
-        self.setFont(meta.get("font") or OFFICIAL_FONT, meta.get("font_size") or 7.5)
+        font = meta.get("font") or OFFICIAL_FONT
+        base_size = meta.get("font_size") or 7.5
         generated = meta.get("generated") or ""
         document = (meta.get("document") or "").strip()
         order = (meta.get("order") or "").strip()
@@ -86,10 +87,13 @@ class OfficialCanvas(pdfcanvas.Canvas):
             if right_text is None:
                 right_text = f"Page {page_n} of {total}" if total else f"Page {page_n}"
         if left_text:
+            self.setFont(font, meta.get("left_size") or base_size)
             self.drawString(left, y, left_text)
         if center:
+            self.setFont(font, meta.get("center_size") or base_size)
             self.drawCentredString((left + right) / 2, y, center)
         if right_text:
+            self.setFont(font, meta.get("right_size") or base_size)
             self.drawRightString(right, y, right_text)
         self.restoreState()
 
@@ -3057,171 +3061,325 @@ def build_smb_pdf(payload):
 def build_abstract_pdf(payload):
     generated = payload.get("generated") or datetime.now()
     generated_text = generated.strftime("%d-%m-%Y %H:%M") if hasattr(generated, "strftime") else str(generated)
-    items = payload.get("items") or []
-    pagesize = landscape(A4)
+    items = list(payload.get("items") or [])
+    page_w, page_h = landscape(A4)
+    order_no = str(payload.get("order_number") or payload.get("po_number") or "").strip()
+    ink = colors.HexColor("#111111")
+    muted = colors.HexColor("#444444")
+    grid = colors.HexColor("#BCBCBC")
+    alt = colors.HexColor("#F7F7F7")
+    badge_bg = colors.HexColor("#F2F2F2")
+    sub_head = colors.HexColor("#2B2B2B")
+    foot_muted = colors.HexColor("#555555")
+    body_font = "InvUnicode" if _UNICODE_FONT_READY else "Helvetica"
+    bold_font = "InvUnicodeBold" if _UNICODE_FONT_READY else "Helvetica-Bold"
+    serif_bold = "Times-Bold"
+    desc_size = 9.4
+    desc_line_h = 12.0
+    desc_max_w = 131.0
+
     buf = io.BytesIO()
-    base = official_styles()
-    title_style = base["title"]
-    cell = ParagraphStyle("AbsCell", parent=base["cell"], fontSize=7.2, leading=9.4)
-    cell_c = ParagraphStyle("AbsCellC", parent=base["cell_c"], fontSize=7.2, leading=9.4)
-    cell_r = ParagraphStyle("AbsCellR", parent=base["cell_r"], fontSize=7.2, leading=9.4)
-    head = ParagraphStyle("AbsHead", parent=base["head"], fontSize=6.8, leading=8.6)
-    total_lab = ParagraphStyle(
-        "AbsTotL", parent=base["label"], fontSize=8, leading=10, alignment=2,
-    )
-    total_val = ParagraphStyle(
-        "AbsTotV", parent=base["cell_r"], fontName=OFFICIAL_BOLD, fontSize=8, leading=10,
-    )
-    words_style = ParagraphStyle(
-        "AbsWords", parent=base["sig"], fontSize=8.5, leading=11,
-    )
-    sig = base["sig"]
-    sig_sub = base["sig_sub"]
-    blank = Paragraph("", cell)
-    header1 = [
-        Paragraph("Item No. asper PO", head),
-        Paragraph("Brief Description of Work Schedule", head),
-        Paragraph("Quantity", head),
-        blank, blank,
-        Paragraph("Unit", head),
-        Paragraph("Rate/Unit", head),
-        Paragraph("Actual Rate/Unit (applied)", head),
-        Paragraph("Reson for consideration of modified rate", head),
-        Paragraph("Amount", head),
-        blank, blank,
-    ]
-    header2 = [
-        blank, blank,
-        Paragraph("This Bill (a)", head),
-        Paragraph("Cumulative prior to this bill (b)", head),
-        Paragraph("Cumulative up to this bill ( C ) = ( a + b )", head),
-        blank, blank, blank, blank,
-        Paragraph("This Bill (d)", head),
-        Paragraph("Cumulative prior to this bill (e)", head),
-        Paragraph("Cumulative up to this bill (f=d+e)", head),
-    ]
-    data = [header1, header2]
-    for item in items:
-        data.append([
-            Paragraph(str(item.get("item_no") or ""), cell_c),
-            Paragraph(item.get("description") or "", cell),
-            Paragraph(_bill_qty(item.get("this_qty")), cell_r),
-            Paragraph(_bill_qty(item.get("prior_qty")), cell_r),
-            Paragraph(_bill_qty(item.get("upto_qty")), cell_r),
-            Paragraph(item.get("unit") or "", cell_c),
-            Paragraph(_bill_money(item.get("rate")), cell_r),
-            Paragraph(_bill_money(item.get("actual_rate")), cell_r),
-            Paragraph(item.get("rate_reason") or "", cell),
-            Paragraph(_bill_money(item.get("this_amount")), cell_r),
-            Paragraph(_bill_money(item.get("prior_amount")), cell_r),
-            Paragraph(_bill_money(item.get("upto_amount")), cell_r),
-        ])
-    def tax_label(kind, percent, amount):
-        if amount in (None, ""):
-            return None
-        if percent not in (None, "") and float(percent or 0) > 0:
-            return f"Add:-{kind} @{float(percent):g}%"
-        return f"Add:-{kind}"
-    totals = [
-        ("Grand Total", payload.get("work_total"), True),
-    ]
-    cgst = tax_label("CGST", payload.get("cgst_percent"), payload.get("cgst_amount"))
-    sgst = tax_label("SGST", payload.get("sgst_percent"), payload.get("sgst_amount"))
-    if cgst:
-        totals.append((cgst, payload.get("cgst_amount"), False))
-    if sgst:
-        totals.append((sgst, payload.get("sgst_amount"), False))
-    totals.append(("Total Bill Value", payload.get("bill_total"), True))
-    for label, amount, _bold in totals:
-        data.append([
-            blank, blank, blank, blank, blank, blank, blank, blank, blank,
-            Paragraph(label, total_lab),
-            blank,
-            Paragraph(_bill_money(amount), total_val),
-        ])
-    page_w = pagesize[0] - 32
-    widths = [page_w * x for x in (0.055, 0.20, 0.06, 0.07, 0.08, 0.045, 0.07, 0.075, 0.09, 0.08, 0.085, 0.09)]
-    table = Table(data, colWidths=widths, repeatRows=2)
-    last = len(data) - 1
-    item_last = last - len(totals)
-    style = [
-        ("FONTNAME", (0, 0), (-1, 1), OFFICIAL_BOLD),
-        ("GRID", (0, 0), (-1, item_last), 0.5, OFFICIAL_GRID),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("ALIGN", (0, 0), (-1, 1), "CENTER"),
-        ("BACKGROUND", (0, 0), (-1, 1), OFFICIAL_HEAD_BG),
-        ("SPAN", (0, 0), (0, 1)),
-        ("SPAN", (1, 0), (1, 1)),
-        ("SPAN", (2, 0), (4, 0)),
-        ("SPAN", (5, 0), (5, 1)),
-        ("SPAN", (6, 0), (6, 1)),
-        ("SPAN", (7, 0), (7, 1)),
-        ("SPAN", (8, 0), (8, 1)),
-        ("SPAN", (9, 0), (11, 0)),
-        ("LEFTPADDING", (0, 0), (-1, -1), 3),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 3),
-        ("TOPPADDING", (0, 0), (-1, -1), 4),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-        ("BOX", (9, item_last + 1), (11, last), 0.6, OFFICIAL_GRID),
-        ("LINEBELOW", (9, item_last + 1), (11, last - 1), 0.45, OFFICIAL_GRID),
-        ("LINEBEFORE", (9, item_last + 1), (9, last), 0.6, OFFICIAL_GRID),
-        ("ALIGN", (9, item_last + 1), (10, last), "RIGHT"),
-        ("ALIGN", (11, item_last + 1), (11, last), "RIGHT"),
-    ]
-    for i in range(len(totals)):
-        row = item_last + 1 + i
-        style.append(("SPAN", (9, row), (10, row)))
-        if i == 0 or i == len(totals) - 1:
-            style.append(("FONTNAME", (9, row), (11, row), "Times-Bold"))
-    table.setStyle(TableStyle(style))
-    words = (payload.get("amount_in_words") or "").strip().rstrip(".")
-    if words.endswith(" Only"):
-        words = words[:-5] + " only"
-    if words and not words.startswith("("):
-        words = f"({words}.)"
-    words_table = Table(
-        [[Paragraph(words, words_style)]],
-        colWidths=[page_w * 0.62],
-    )
-    words_table.setStyle(TableStyle([
-        ("BOX", (0, 0), (-1, -1), 0.6, OFFICIAL_GRID),
-        ("TOPPADDING", (0, 0), (-1, -1), 8),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
-        ("LEFTPADDING", (0, 0), (-1, -1), 8),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-    ]))
-    office = payload.get("office_line") or ""
-    office_html = office.replace("\n", "<br/>") if office else ""
-    right_sig = [
-        Paragraph("(Signature of the bill certifying authority)", sig_sub),
-        Paragraph("A.E. & S.M.", sig),
-        Paragraph(office_html, sig_sub) if office_html else Spacer(1, 1),
-    ]
-    foot = Table(
-        [[words_table, right_sig]],
-        colWidths=[page_w * 0.62, page_w * 0.38],
-    )
-    foot.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 4),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
-        ("TOPPADDING", (0, 0), (-1, -1), 4),
-    ]))
-    story = [
-        Paragraph("ABSTRACT", title_style),
-        table,
-        Spacer(1, 20),
-        KeepTogether([foot]),
-    ]
-    doc = SimpleDocTemplate(
-        buf, pagesize=pagesize,
-        leftMargin=20, rightMargin=20, topMargin=22, bottomMargin=30,
-        title="ABSTRACT",
-    )
-    doc.build(
-        story,
-        canvasmaker=official_canvasmaker(_bill_footer_meta("ABSTRACT", generated_text, payload, 20, 20), pagesize),
-    )
+    c = OfficialCanvas(buf, pagesize=(page_w, page_h), footer_meta={
+        "generated": generated_text,
+        "document": "ABSTRACT",
+        "order": order_no,
+        "left": 28.3,
+        "right_m": page_w - 813.7,
+        "y": 12.9,
+        "rule": False,
+        "color": foot_muted,
+        "font": body_font,
+        "font_size": 9,
+        "left_text": f"Generated: {generated_text}",
+        "left_size": 10,
+        "center_text": f"ABSTRACT \u00b7 Order No. {order_no}".strip(),
+        "center_size": 9,
+        "right_template": "Page {page} of {total}",
+        "right_size": 9,
+    })
+    c.setTitle("ABSTRACT")
+
+    def draw_frame():
+        c.setStrokeColor(ink)
+        c.setFillColor(colors.white)
+        c.setLineWidth(1.5)
+        c.rect(29.2, page_h - 559.5, 813.0 - 29.2, 559.5 - 26.2, stroke=1, fill=1)
+
+    def draw_header():
+        draw_frame()
+        c.setFillColor(muted)
+        c.setFont(bold_font, 9)
+        c.drawString(40.5, page_h - 43.5, "WBSEDCL  \u00b7  WORK-SCHEDULE BILLING ABSTRACT")
+        c.setFillColor(ink)
+        c.setFont(serif_bold, 18)
+        c.drawString(40.5, page_h - 62.2, "ABSTRACT")
+        box_l, box_r = 712.9, 801.4
+        box_t, box_b = page_h - 34.9, page_h - 66.4
+        c.setFillColor(badge_bg)
+        c.setStrokeColor(ink)
+        c.setLineWidth(0.75)
+        c.rect(box_l, box_b, box_r - box_l, box_t - box_b, stroke=1, fill=1)
+        c.setFillColor(muted)
+        c.setFont(body_font, 10)
+        c.drawRightString(793.0, page_h - 47.2, "ORDER NO.")
+        c.setFillColor(ink)
+        c.setFont(body_font, 10.5)
+        c.drawRightString(793.5, page_h - 60.0, order_no)
+        c.setFillColor(ink)
+        c.rect(40.5, page_h - 73.5, 801.8 - 40.5, 1.5, stroke=0, fill=1)
+
+    col_x = [40.5, 78.8, 223.5, 265.5, 309.0, 356.2, 393.0, 457.5,
+             523.5, 584.2, 657.0, 721.5, 801.8]
+
+    HEAD_TOP = page_h - 80.2
+    HEAD_GROUP_BOTTOM = page_h - 105.0
+    HEAD_BOTTOM = page_h - 137.2
+
+    def draw_table_header():
+        c.setFillColor(ink)
+        for x0, x1 in ((40.5, 223.5), (223.5, 356.2), (356.2, 393.0),
+                       (393.0, 457.5), (457.5, 523.5), (523.5, 584.2), (584.2, 801.8)):
+            c.rect(x0, HEAD_GROUP_BOTTOM, x1 - x0, HEAD_TOP - HEAD_GROUP_BOTTOM, stroke=0, fill=1)
+        for x0, x1 in ((40.5, 223.5), (356.2, 393.0), (393.0, 457.5), (457.5, 523.5), (523.5, 584.2)):
+            c.rect(x0, HEAD_BOTTOM, x1 - x0, HEAD_GROUP_BOTTOM - HEAD_BOTTOM, stroke=0, fill=1)
+        c.setFillColor(sub_head)
+        for x0, x1 in ((223.5, 265.5), (265.5, 309.0), (309.0, 356.2),
+                       (584.2, 657.0), (657.0, 721.5), (721.5, 801.8)):
+            c.rect(x0, HEAD_BOTTOM, x1 - x0, HEAD_GROUP_BOTTOM - HEAD_BOTTOM, stroke=0, fill=1)
+        c.setStrokeColor(muted)
+        c.setLineWidth(1)
+        c.line(223.5, HEAD_GROUP_BOTTOM, 356.2, HEAD_GROUP_BOTTOM)
+        c.line(584.2, HEAD_GROUP_BOTTOM, 801.8, HEAD_GROUP_BOTTOM)
+        for x in col_x:
+            c.line(x, HEAD_TOP, x, HEAD_BOTTOM)
+        c.line(40.5, HEAD_BOTTOM, 801.8, HEAD_BOTTOM)
+        c.setFillColor(colors.white)
+        c.setFont(bold_font, 10)
+        c.drawCentredString((223.5 + 356.2) / 2, page_h - 96.0, "Quantity")
+        amount_label = "Amount (" + _inv_rupee() + ")" if _UNICODE_FONT_READY else "Amount (Rs.)"
+        c.drawCentredString((584.2 + 801.8) / 2, page_h - 96.0, amount_label)
+        c.drawCentredString((40.5 + 78.8) / 2, page_h - 106.5, "Item")
+        c.drawCentredString((40.5 + 78.8) / 2, page_h - 117.8, "No.")
+        c.drawCentredString((78.8 + 223.5) / 2, page_h - 106.5, "Brief Description of Work")
+        c.drawCentredString((78.8 + 223.5) / 2, page_h - 117.8, "Schedule")
+        c.drawCentredString((356.2 + 393.0) / 2, page_h - 111.8, "Unit")
+        c.drawCentredString((393.0 + 457.5) / 2, page_h - 106.5, "Rate /")
+        c.drawCentredString((393.0 + 457.5) / 2, page_h - 117.8, "Unit")
+        c.drawCentredString((457.5 + 523.5) / 2, page_h - 100.5, "Actual")
+        c.drawCentredString((457.5 + 523.5) / 2, page_h - 111.8, "Rate")
+        c.drawCentredString((457.5 + 523.5) / 2, page_h - 123.8, "(applied)")
+        c.drawCentredString((523.5 + 584.2) / 2, page_h - 94.5, "Reason")
+        c.drawCentredString((523.5 + 584.2) / 2, page_h - 106.5, "for")
+        c.drawCentredString((523.5 + 584.2) / 2, page_h - 117.8, "Mod.")
+        c.drawCentredString((523.5 + 584.2) / 2, page_h - 129.8, "Rate")
+        c.drawCentredString((223.5 + 265.5) / 2, page_h - 118.5, "This")
+        c.drawCentredString((223.5 + 265.5) / 2, page_h - 129.8, "Bill (a)")
+        c.drawCentredString((265.5 + 309.0) / 2, page_h - 118.5, "Prior")
+        c.drawCentredString((265.5 + 309.0) / 2, page_h - 129.8, "(b)")
+        c.drawCentredString((309.0 + 356.2) / 2, page_h - 118.5, "Up to")
+        c.drawCentredString((309.0 + 356.2) / 2, page_h - 129.8, "(a+b)")
+        c.drawCentredString((584.2 + 657.0) / 2, page_h - 124.5, "This Bill (d)")
+        c.drawCentredString((657.0 + 721.5) / 2, page_h - 124.5, "Prior (e)")
+        c.drawCentredString((721.5 + 801.8) / 2, page_h - 124.5, "Up to (d+e)")
+
+    def qty_text(value):
+        if value in (None, ""):
+            return "\u2013"
+        text = _bill_qty(value)
+        return text if text else "\u2013"
+
+    def money_text(value):
+        text = _bill_money(value)
+        return text if text else "\u2013"
+
+    def desc_lines(text):
+        cleaned = " ".join(str(text or "").split())
+        cleaned = cleaned.replace("Cable(3C", "Cable (3C")
+        return _smb_wrap(cleaned, body_font, desc_size, desc_max_w) or [""]
+
+    row_specs = []
+    for it in items:
+        lines = desc_lines(it.get("description"))
+        weight = 22.0 + 11.5 * max(0, len(lines) - 1)
+        row_specs.append([it, lines, weight])
+
+    BODY_TOP = page_h - 137.2
+    TOTAL_TOP = page_h - 420.0
+    BODY_AVAIL = BODY_TOP - TOTAL_TOP
+    nat = sum(r[2] for r in row_specs)
+    if row_specs and nat > BODY_AVAIL and (BODY_AVAIL / nat) >= 0.80:
+        # Slightly compress rows so standard 9-10 row bills stay on one page.
+        scale = BODY_AVAIL / nat
+        chunks = [[(s[0], s[1], s[2] * scale) for s in row_specs]]
+    elif row_specs and nat > BODY_AVAIL:
+        # Too many rows to compress reasonably: paginate using natural heights.
+        chunks = []
+        cur = []
+        acc = 0.0
+        for spec in row_specs:
+            h = max(18.0, spec[2])
+            if cur and acc + h > BODY_AVAIL + 0.01:
+                chunks.append([(s[0], s[1], max(18.0, s[2])) for s in cur])
+                cur = []
+                acc = 0.0
+            cur.append(spec)
+            acc += h
+        if cur:
+            chunks.append([(s[0], s[1], max(18.0, s[2])) for s in cur])
+    else:
+        if row_specs and nat >= BODY_AVAIL * 0.85:
+            scale = BODY_AVAIL / nat
+            chunks = [[(s[0], s[1], s[2] * scale) for s in row_specs]]
+        else:
+            chunks = [[(s[0], s[1], max(18.0, s[2])) for s in row_specs]]
+    if not chunks:
+        chunks = [[]]
+
+    def draw_row(idx, it, lines, height, row_top):
+        row_bot = row_top - height
+        if idx % 2 == 1:
+            c.setFillColor(alt)
+            c.rect(40.5, row_bot, 801.8 - 40.5, height, stroke=0, fill=1)
+        c.setStrokeColor(grid)
+        c.setLineWidth(0.8)
+        for x in col_x:
+            c.line(x, row_top, x, row_bot)
+        c.line(40.5, row_bot, 801.8, row_bot)
+        center_y = (row_top + row_bot) / 2
+        num_base = center_y - 4.1
+        c.setFillColor(ink)
+        c.setFont(body_font, 10)
+        c.drawCentredString((40.5 + 78.8) / 2, num_base, str(it.get("item_no") or ""))
+        c.setFont(body_font, desc_size)
+        for li, line in enumerate(lines):
+            c.drawString(85.3, row_top - 15.0 - li * desc_line_h, line)
+        c.setFont(body_font, 10)
+        c.drawRightString(col_x[3] - 6.5, num_base, qty_text(it.get("this_qty")))
+        c.drawRightString(col_x[4] - 6.5, num_base, qty_text(it.get("prior_qty")))
+        c.drawRightString(col_x[5] - 6.5, num_base, qty_text(it.get("upto_qty")))
+        c.drawCentredString((356.2 + 393.0) / 2, num_base, str(it.get("unit") or "\u2013"))
+        c.drawRightString(col_x[7] - 6.5, num_base, money_text(it.get("rate")))
+        c.drawRightString(col_x[8] - 6.5, num_base, money_text(it.get("actual_rate")))
+        reason = str(it.get("rate_reason") or "").strip() or "\u2013"
+        c.drawCentredString((523.5 + 584.2) / 2, num_base, reason)
+        c.drawRightString(col_x[10] - 6.5, num_base, money_text(it.get("this_amount")))
+        c.drawRightString(col_x[11] - 6.5, num_base, money_text(it.get("prior_amount")))
+        c.drawRightString(col_x[12] - 6.5, num_base, money_text(it.get("upto_amount")))
+        return row_bot
+
+    def totals_rows():
+        rows = [("Grand Total", payload.get("work_total"), "normal")]
+        cgst_amt = payload.get("cgst_amount")
+        sgst_amt = payload.get("sgst_amount")
+        cgst_pct = payload.get("cgst_percent")
+        sgst_pct = payload.get("sgst_percent")
+        if cgst_amt not in (None, ""):
+            label = f"Add: CGST @ {float(cgst_pct):g}%" if cgst_pct not in (None, "") and float(cgst_pct or 0) > 0 else "Add: CGST"
+            rows.append((label, cgst_amt, "normal"))
+        if sgst_amt not in (None, ""):
+            label = f"Add: SGST @ {float(sgst_pct):g}%" if sgst_pct not in (None, "") and float(sgst_pct or 0) > 0 else "Add: SGST"
+            rows.append((label, sgst_amt, "normal"))
+        rows.append(("Total Bill Value", payload.get("bill_total"), "total"))
+        return rows
+
+    def draw_totals():
+        trows = totals_rows()
+        t_bottom = page_h - 489.8
+        if len(trows) == 4:
+            heights = [17.2, 18.0, 17.3, 17.3]
+        else:
+            heights = [(TOTAL_TOP - t_bottom) / max(1, len(trows))] * len(trows)
+        ty = TOTAL_TOP
+        for i, ((label, amount, kind), rh) in enumerate(zip(trows, heights)):
+            ttop, tbot = ty, ty - rh
+            solid = kind == "total"
+            c.setFillColor(colors.white)
+            c.rect(40.5, tbot, 584.2 - 40.5, rh, stroke=0, fill=1)
+            c.setFillColor(ink if solid else alt)
+            c.rect(584.2, tbot, 801.8 - 584.2, rh, stroke=0, fill=1)
+            c.setStrokeColor(ink if solid else grid)
+            c.setLineWidth(1 if solid else 0.8)
+            c.line(40.5, tbot, 801.8, tbot)
+            c.line(584.2, ttop, 584.2, tbot)
+            c.line(721.5, ttop, 721.5, tbot)
+            c.line(801.8, ttop, 801.8, tbot)
+            c.line(40.5, ttop, 40.5, tbot)
+            base = (ttop + tbot) / 2 - 4.2
+            c.setFillColor(colors.white if solid else ink)
+            c.setFont(bold_font, 10)
+            c.drawRightString(716.5, base, label)
+            c.drawRightString(796.5, base, _bill_money(amount))
+            ty = tbot
+
+    def draw_words_and_signature():
+        WORDS_L, WORDS_T, WORDS_R, WORDS_B = 40.9, page_h - 498.4, 481.9, page_h - 550.9
+        c.setFillColor(alt)
+        c.setStrokeColor(ink)
+        c.setLineWidth(0.75)
+        c.rect(WORDS_L, WORDS_B, WORDS_R - WORDS_L, WORDS_T - WORDS_B, stroke=1, fill=1)
+        c.setFillColor(muted)
+        c.setFont(bold_font, 10)
+        c.drawString(50.2, page_h - 514.5, "AMOUNT IN WORDS")
+        words_text = (payload.get("amount_in_words") or "").strip()
+        if words_text:
+            words_text = words_text.rstrip(".")
+            if words_text.lower().endswith(" only"):
+                words_text = words_text[:-5] + " only"
+            if not words_text.startswith("("):
+                words_text = f"({words_text}.)"
+        c.setFillColor(ink)
+        words_font = "Helvetica-Bold"
+        c.setFont(words_font, 10)
+        word_lines = _smb_wrap(words_text, words_font, 10, 410)
+        for wi, wl in enumerate(word_lines[:3]):
+            c.drawString(50.2, page_h - 528.0 - wi * 13.5, wl)
+
+        c.setFillColor(muted)
+        c.setFont(body_font, 9)
+        c.drawCentredString(657.7, page_h - 507.8, "(Signature of the bill certifying authority)")
+        c.setStrokeColor(colors.black)
+        c.setLineWidth(1.1)
+        c.line(528.8, page_h - 520.9, 785.2, page_h - 520.9)
+        designation = str(payload.get("designation") or "A.E. & S.M.").strip() or "A.E. & S.M."
+        c.setFillColor(colors.black)
+        c.setFont(serif_bold, 10.5)
+        c.drawCentredString(657.1, page_h - 534.8, designation)
+        office_single = " ".join(str(payload.get("office_line") or "").split())
+        office_single = office_single.replace("W.B.S.E.D.C.L.", "WBSEDCL")
+        c.setFillColor(muted)
+        c.setFont(body_font, 10)
+        if office_single:
+            office_lines = _smb_wrap(office_single, body_font, 10, 250)
+            for oi, ol in enumerate(office_lines[:2]):
+                c.drawCentredString(657.1, page_h - 548.2 - oi * 12.5, ol)
+
+    last_chunk_idx = len(chunks) - 1
+    drawn = 0
+    for ci, chunk in enumerate(chunks):
+        if ci > 0:
+            c.showPage()
+        draw_header()
+        draw_table_header()
+        y = BODY_TOP
+        for local_idx, (it, lines, height) in enumerate(chunk):
+            y = draw_row(drawn, it, lines, height, y)
+            drawn += 1
+        if ci == last_chunk_idx:
+            if chunk and y > TOTAL_TOP + 0.5:
+                c.setStrokeColor(grid)
+                c.setLineWidth(0.8)
+                for x in col_x:
+                    c.line(x, y, x, TOTAL_TOP)
+                c.line(40.5, TOTAL_TOP, 801.8, TOTAL_TOP)
+            draw_totals()
+            draw_words_and_signature()
+        else:
+            c.setStrokeColor(grid)
+            c.setLineWidth(0.8)
+            c.line(40.5, y, 801.8, y)
+
+    c.showPage()
+    c.save()
     buf.seek(0)
     return buf
 
