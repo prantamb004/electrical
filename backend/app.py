@@ -38,6 +38,7 @@ import mb_grid
 import mb_excel_pdf
 import mb_workspace
 import mcs_workspace
+import smb_workspace
 from reports import build_excel_report, build_pdf_report, build_assignment_workbook, build_payroll_workbook, build_labour_wise_salary_workbook, build_work_order_workbook, build_material_movement_workbook, build_mcs_pdf, build_mb_bill_pdf, build_smb_pdf, build_abstract_pdf, build_certificate_pdf, build_details_of_measurement_pdf, build_tax_invoice_pdf, build_material_return_pdf, amount_in_words_inr
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -52,7 +53,9 @@ ORDER_TEXT_FIELDS = [
     "client_name", "project_name", "work_location", "description", "remarks",
     "plant", "store_name", "memo_number", "po_number", "project_id", "wbs_number",
     "network_number", "reservation_number", "serial_number", "reference_number",
-    "contractor_name", "req_no", "measured_by", "asset_id", "loi_number",
+    "contractor_name", "req_no", "measured_by", "smb_left_designation",
+    "smb_left_office", "smb_right_designation", "smb_right_office",
+    "asset_id", "loi_number",
     "note_sheet_no", "bill_sent_company_memo", "bill_sent_memo_no",
     "division_memo_no", "mb_no", "br_no",
 ]
@@ -197,6 +200,10 @@ def ensure_schema():
             "substation_id": "ALTER TABLE work_orders ADD COLUMN substation_id INTEGER",
             "measurement_date": "ALTER TABLE work_orders ADD COLUMN measurement_date DATE",
             "measured_by": "ALTER TABLE work_orders ADD COLUMN measured_by VARCHAR(200) DEFAULT ''",
+            "smb_left_designation": "ALTER TABLE work_orders ADD COLUMN smb_left_designation VARCHAR(200) NULL",
+            "smb_left_office": "ALTER TABLE work_orders ADD COLUMN smb_left_office VARCHAR(300) NULL",
+            "smb_right_designation": "ALTER TABLE work_orders ADD COLUMN smb_right_designation VARCHAR(200) NULL",
+            "smb_right_office": "ALTER TABLE work_orders ADD COLUMN smb_right_office VARCHAR(300) NULL",
         }.items():
             if name not in cols:
                 db.session.execute(text(ddl))
@@ -4887,6 +4894,31 @@ def _bill_unique_notes(rows, number_attr, date_attr):
     return seen
 
 
+SMB_DEFAULT_LEFT_DESIGNATION = "JE-I"
+SMB_DEFAULT_RIGHT_DESIGNATION = "A.E. & S.M."
+SMB_DEFAULT_OFFICE_SUFFIX = "WBSEDCL"
+
+
+def _smb_clean_site(name):
+    text = " ".join((name or "").split()).upper()
+    for token in ("W.B.S.E.D.C.L.", "WBSEDCL"):
+        if text.endswith(token):
+            text = text[: -len(token)].strip(" -,")
+    return text
+
+
+def smb_default_office(o):
+    site = ""
+    if o.supply:
+        site = (o.supply.name or "").strip()
+    elif o.substation:
+        site = (o.substation.name or "").strip()
+    site = _smb_clean_site(site)
+    if site:
+        return f"{site}\n{SMB_DEFAULT_OFFICE_SUFFIX}"
+    return SMB_DEFAULT_OFFICE_SUFFIX
+
+
 def smb_payload(o):
     generated_dt = datetime.now()
     vendor = order_vendor_code(o)
@@ -4897,29 +4929,169 @@ def smb_payload(o):
     ot_ref = memo or reference
     if project_id and project_id not in ot_ref:
         ot_ref = f"{ot_ref} / {project_id}".strip(" /") if ot_ref else project_id
-    site = ""
-    if o.supply:
-        site = (o.supply.name or "").strip()
-    elif o.substation:
-        site = (o.substation.name or "").strip()
-    site_plain, site_dotted = _bill_site_names(site)
+
+    po_number = (o.po_number or "").strip()
+    po_date = _bill_dot_date(o.po_date)
+    if po_number and po_date:
+        po_value = f"{po_number} Dated- {po_date}"
+    else:
+        po_value = po_number or (f"Dated- {po_date}" if po_date else "")
+
+    office_default = smb_default_office(o)
+    left_designation = (o.smb_left_designation or "").strip() or SMB_DEFAULT_LEFT_DESIGNATION
+    left_office = (o.smb_left_office or "").strip() or office_default
+    right_designation = (o.smb_right_designation or "").strip() or SMB_DEFAULT_RIGHT_DESIGNATION
+    right_office = (o.smb_right_office or "").strip() or office_default
+
+    rows = [
+        {"id": "1", "label": "Name of the Work",
+         "value": (o.description or o.project_name or "").strip()},
+        {"id": "2", "label": "Reference OT & AA No. / Project ID",
+         "value": ot_ref},
+        {"id": "3", "label": "Reference PO", "value": po_value},
+        {"id": "4", "label": "Working Location",
+         "value": (o.work_location or "").strip()},
+        {"id": "5", "label": "Name of the Contractor / Vendor ID",
+         "value": contractor, "vendor_code": vendor, "bold": True},
+        {"id": "6", "label": "Date of Commencement of Work",
+         "value": _bill_dot_date(o.due_date)},
+        {"id": "7", "label": "Date of Completion of Work",
+         "value": _bill_dot_date(o.completion_date)},
+        {"id": "8", "label": "Date of Measurement",
+         "value": _bill_dot_date(o.measurement_date)},
+        {"id": "9", "label": "Measurement Taken by",
+         "value": (o.measured_by or "").strip()},
+    ]
+    signatures = [
+        {"id": "left", "designation": left_designation, "office": left_office},
+        {"id": "right", "designation": right_designation, "office": right_office},
+    ]
     return {
-        "name_of_work": (o.description or o.project_name or "").strip(),
-        "ot_ref": ot_ref,
-        "po_number": (o.po_number or "").strip(),
-        "po_date": _bill_dot_date(o.po_date),
-        "work_location": (o.work_location or "").strip(),
-        "contractor_name": contractor,
-        "vendor_code": vendor,
-        "commencement_date": _bill_dot_date(o.due_date),
-        "completion_date": _bill_dot_date(o.completion_date),
-        "measurement_date": _bill_dot_date(o.measurement_date),
-        "measured_by": (o.measured_by or "").strip(),
-        "office_site": site_plain,
-        "office_site_dotted": site_dotted,
+        "kicker": smb_workspace.SMB_TEXT_DEFAULTS["kicker"],
+        "title": smb_workspace.SMB_TEXT_DEFAULTS["title"],
+        "po_label": smb_workspace.SMB_TEXT_DEFAULTS["po_label"],
+        "section_title": smb_workspace.SMB_TEXT_DEFAULTS["section_title"],
+        "verification_title": smb_workspace.SMB_TEXT_DEFAULTS["verification_title"],
+        "po_number": po_number,
+        "rows": rows,
+        "signatures": signatures,
         "generated": generated_dt,
         "filename": f"SMB_{_bill_order_filename(o)}.pdf",
     }
+
+
+def _smb_context(o):
+    base = smb_payload(o)
+    overrides = smb_workspace.load_overrides(Setting, o.id)
+    effective = smb_workspace.apply_overrides(base, overrides)
+    return base, effective, overrides
+
+
+def _smb_workspace_response(o):
+    base, effective, overrides = _smb_context(o)
+    saved = bool(
+        overrides.get("texts")
+        or overrides.get("row_overrides")
+        or overrides.get("removed_rows")
+        or overrides.get("custom_rows")
+        or overrides.get("row_order")
+        or overrides.get("signature_overrides")
+        or overrides.get("custom_signatures")
+        or overrides.get("removed_signatures")
+    )
+    rows = []
+    for row in effective.get("rows") or []:
+        auto = next((r for r in (base.get("rows") or []) if str(r.get("id")) == str(row.get("id"))), None)
+        item = dict(row)
+        item["auto_value"] = auto.get("value") if auto else None
+        item["auto_label"] = auto.get("label") if auto else None
+        item["custom"] = auto is None
+        item["edited"] = bool(
+            auto and (
+                str(item.get("label") or "") != str(auto.get("label") or "")
+                or str(item.get("value") or "") != str(auto.get("value") or "")
+                or str(item.get("vendor_code") or "") != str(auto.get("vendor_code") or "")
+            )
+        )
+        rows.append(item)
+    base_sigs = {str(s.get("id")): s for s in (base.get("signatures") or [])}
+    signatures = []
+    for sig in effective.get("signatures") or []:
+        auto = base_sigs.get(str(sig.get("id")))
+        item = dict(sig)
+        item["custom"] = auto is None
+        item["auto_designation"] = auto.get("designation") if auto else None
+        item["auto_office"] = auto.get("office") if auto else None
+        item["edited"] = bool(
+            auto and (
+                str(item.get("designation") or "") != str(auto.get("designation") or "")
+                or str(item.get("office") or "") != str(auto.get("office") or "")
+            )
+        )
+        signatures.append(item)
+    texts = []
+    for key in smb_workspace.SMB_TEXT_KEYS:
+        texts.append({
+            "key": key,
+            "value": effective.get(key) or "",
+            "auto_value": base.get(key) or "",
+            "edited": str(effective.get(key) or "") != str(base.get(key) or ""),
+        })
+    return {
+        "order": {
+            "id": o.id,
+            "order_number": o.order_number or f"order-{o.id}",
+            "measurement_date": o.measurement_date.isoformat() if o.measurement_date else "",
+            "measured_by": o.measured_by or "",
+        },
+        "texts": texts,
+        "rows": rows,
+        "signatures": signatures,
+        "saved": saved,
+        "download": {"pdf": f"/api/orders/{o.id}/download-smb"},
+    }
+
+
+@app.get("/api/orders/<int:oid>/smb-bill")
+@auth_required
+def get_smb_bill_workspace(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    return jsonify(_smb_workspace_response(o))
+
+
+@app.put("/api/orders/<int:oid>/smb-bill")
+@auth_required
+def put_smb_bill_workspace(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    body = request.get_json(silent=True) or {}
+    base = smb_payload(o)
+    existing = smb_workspace.load_overrides(Setting, o.id)
+    overrides = smb_workspace.build_overrides_from_body(body, base, existing)
+    smb_workspace.save_overrides(db.session, Setting, o.id, overrides)
+    audit("order", o.id, "smb-bill-save",
+          f"{len(overrides.get('custom_rows') or [])} custom row(s), "
+          f"{len(overrides.get('custom_signatures') or [])} custom signature(s)")
+    db.session.commit()
+    return jsonify(_smb_workspace_response(o))
+
+
+@app.delete("/api/orders/<int:oid>/smb-bill")
+@auth_required
+def delete_smb_bill_workspace(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    key = f"{smb_workspace.SETTING_PREFIX}{o.id}"
+    row = Setting.query.filter_by(key=key).first()
+    if row is not None:
+        row.value = "{}"
+    audit("order", o.id, "smb-bill-reset", "")
+    db.session.commit()
+    return jsonify(_smb_workspace_response(o))
+
+
+def _smb_effective_payload(o):
+    base = smb_payload(o)
+    overrides = smb_workspace.load_overrides(Setting, o.id)
+    return smb_workspace.apply_overrides(base, overrides)
 
 
 def abstract_payload(o):
@@ -5024,7 +5196,7 @@ def _send_bill_pdf(payload, builder):
 @auth_required
 def download_smb(oid):
     o = db.get_or_404(WorkOrder, oid)
-    return _send_bill_pdf(smb_payload(o), build_smb_pdf)
+    return _send_bill_pdf(_smb_effective_payload(o), build_smb_pdf)
 
 
 @app.get("/api/orders/<int:oid>/download-abstract")
@@ -5622,6 +5794,10 @@ def create_order():
         contractor_name=(data.get("contractor_name") or "").strip() or (load_settings().get("company_name") or "").strip(),
         measured_by=(data.get("measured_by") or "").strip(),
         measurement_date=parse_date(data.get("measurement_date"), "Measurement date") if data.get("measurement_date") else None,
+        smb_left_designation=(data.get("smb_left_designation") or "").strip(),
+        smb_left_office=(data.get("smb_left_office") or "").strip(),
+        smb_right_designation=(data.get("smb_right_designation") or "").strip(),
+        smb_right_office=(data.get("smb_right_office") or "").strip(),
         tax_amount=money(data.get("tax_amount"), "Tax amount") if data.get("tax_amount") not in (None, "") else 0,
         document_total=money(data.get("document_total"), "Document total") if data.get("document_total") not in (None, "") else 0,
         sundry_charges_percent=parse_percent(data.get("sundry_charges_percent"), "Sundry charges"),

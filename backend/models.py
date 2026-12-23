@@ -303,6 +303,10 @@ class WorkOrder(db.Model):
     expected_end_date = db.Column(db.Date, nullable=True)
     measurement_date = db.Column(db.Date, nullable=True)
     measured_by = db.Column(db.String(200), default="")
+    smb_left_designation = db.Column(db.String(200), nullable=True)
+    smb_left_office = db.Column(db.String(300), nullable=True)
+    smb_right_designation = db.Column(db.String(200), nullable=True)
+    smb_right_office = db.Column(db.String(300), nullable=True)
     status = db.Column(db.String(40), default="Open")
     remarks = db.Column(db.Text, default="")
     created_at = db.Column(DateTime, default=datetime.utcnow)
@@ -378,6 +382,10 @@ class WorkOrder(db.Model):
             "expected_end_date": self.expected_end_date.isoformat() if self.expected_end_date else None,
             "measurement_date": self.measurement_date.isoformat() if self.measurement_date else None,
             "measured_by": self.measured_by or "",
+            "smb_left_designation": self.smb_left_designation or "",
+            "smb_left_office": self.smb_left_office or "",
+            "smb_right_designation": self.smb_right_designation or "",
+            "smb_right_office": self.smb_right_office or "",
             "status": self.status,
             "remarks": self.remarks or "",
             "created_at": self.created_at.isoformat() if self.created_at else None,

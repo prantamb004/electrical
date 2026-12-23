@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowRight, Building2, CalendarClock, Check, ChevronDown, Copy, Download,
-  Eye, FileSpreadsheet, FileText, Hash, Lock, MapPin, Receipt, Search, User, X,
+  Eye, FileSpreadsheet, FileText, Hash, Lock, MapPin, Pencil, Receipt, Search, User, X,
 } from 'lucide-react'
 import {
   api,
@@ -20,6 +20,7 @@ import { Card, Field, Spinner, Empty, Modal } from '../components/ui'
 import { fmtDate, inr2, todayISO } from '../utils'
 import MbBillWorkspace from '../components/MbBillWorkspace'
 import McsBillWorkspace from '../components/McsBillWorkspace'
+import SmbEditorModal from '../components/SmbEditorModal'
 
 const DOCUMENTS = [
   {
@@ -85,10 +86,15 @@ export default function GenerateBill() {
   const [busy, setBusy] = useState('')
   const [measureDate, setMeasureDate] = useState('')
   const [measuredBy, setMeasuredBy] = useState('')
+  const [smbLeftDesig, setSmbLeftDesig] = useState('')
+  const [smbLeftOffice, setSmbLeftOffice] = useState('')
+  const [smbRightDesig, setSmbRightDesig] = useState('')
+  const [smbRightOffice, setSmbRightOffice] = useState('')
   const [savingMeasure, setSavingMeasure] = useState(false)
   const [preview, setPreview] = useState(null)
   const [mbWorkspaceOpen, setMbWorkspaceOpen] = useState(false)
   const [mcsWorkspaceOpen, setMcsWorkspaceOpen] = useState(false)
+  const [smbEditorOpen, setSmbEditorOpen] = useState(false)
   const previewUrlRef = useRef('')
   const [invoices, setInvoices] = useState([])
   const [invoiceForm, setInvoiceForm] = useState({
@@ -161,8 +167,7 @@ export default function GenerateBill() {
           setOrder(row)
           setSelectedId(String(row.id))
           setQuery(row.order_number || '')
-          setMeasureDate(row.measurement_date || '')
-          setMeasuredBy(row.measured_by || '')
+          applyMeasureFields(row)
           fillInvoiceForm(row, divs)
           const invRows = await api.get(`/orders/${row.id}/invoices`)
           if (!cancelled) setInvoices(invRows)
@@ -176,6 +181,15 @@ export default function GenerateBill() {
   useEffect(() => () => {
     if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
   }, [])
+
+  const applyMeasureFields = (row) => {
+    setMeasureDate(row.measurement_date || '')
+    setMeasuredBy(row.measured_by || '')
+    setSmbLeftDesig(row.smb_left_designation || '')
+    setSmbLeftOffice(row.smb_left_office || '')
+    setSmbRightDesig(row.smb_right_designation || '')
+    setSmbRightOffice(row.smb_right_office || '')
+  }
 
   const selectedOrder = useMemo(
     () => orders.find((o) => String(o.id) === String(selectedId)) || null,
@@ -342,6 +356,10 @@ export default function GenerateBill() {
     setInvoiceDraft(null)
     setMeasureDate('')
     setMeasuredBy('')
+    setSmbLeftDesig('')
+    setSmbLeftOffice('')
+    setSmbRightDesig('')
+    setSmbRightOffice('')
     setLoadError('')
   }
 
@@ -363,8 +381,7 @@ export default function GenerateBill() {
       const row = await api.get(`/orders/${id}`)
       setOrder(row)
       setSelectedId(String(row.id))
-      setMeasureDate(row.measurement_date || '')
-      setMeasuredBy(row.measured_by || '')
+      applyMeasureFields(row)
       fillInvoiceForm(row, divisions)
       await loadInvoices(row.id)
     } catch (e) {
@@ -388,8 +405,20 @@ export default function GenerateBill() {
       const row = await api.put(`/orders/${order.id}`, {
         measurement_date: measureDate || '',
         measured_by: measuredBy,
+        smb_left_designation: smbLeftDesig,
+        smb_left_office: smbLeftOffice,
+        smb_right_designation: smbRightDesig,
+        smb_right_office: smbRightOffice,
       })
-      setOrder({ ...order, measurement_date: row.measurement_date, measured_by: row.measured_by })
+      setOrder({
+        ...order,
+        measurement_date: row.measurement_date,
+        measured_by: row.measured_by,
+        smb_left_designation: row.smb_left_designation,
+        smb_left_office: row.smb_left_office,
+        smb_right_designation: row.smb_right_designation,
+        smb_right_office: row.smb_right_office,
+      })
       toast.success('Measurement details saved')
     } catch (e) {
       toast.error(e.message)
@@ -676,24 +705,6 @@ export default function GenerateBill() {
           </Card>
 
           <Card className="mt-16">
-            <div className="card-head"><h3>Measurement details for SMB</h3></div>
-            <div className="card-body">
-              <p className="small muted" style={{ marginBottom: 12 }}>Optional. Saved on this order and printed on the SMB. Leave blank if not recorded.</p>
-              <div className="form-grid">
-                <Field label="Date of Measurement">
-                  <input type="date" className="input" value={measureDate} onChange={(e) => setMeasureDate(e.target.value)} />
-                </Field>
-                <Field label="Measurement Taken By">
-                  <input className="input" value={measuredBy} onChange={(e) => setMeasuredBy(e.target.value)} placeholder="Name / designation" />
-                </Field>
-              </div>
-              <button className="btn btn-ghost" style={{ marginTop: 12 }} onClick={saveMeasurement} disabled={savingMeasure}>
-                {savingMeasure ? <Spinner size={15} /> : null} Save measurement details
-              </button>
-            </div>
-          </Card>
-
-          <Card className="mt-16">
             <div className="card-head">
               <div style={{ display: 'flex', gap: 9, alignItems: 'center' }}>
                 <Receipt size={17} style={{ color: 'var(--primary-2)' }} />
@@ -935,6 +946,11 @@ export default function GenerateBill() {
                           <button className="btn btn-ghost" onClick={() => previewDoc(doc)} disabled={!!busy}>
                             {busy === `preview-${doc.key}` ? <Spinner size={15} /> : <Eye size={15} />} Preview
                           </button>
+                          {doc.key === 'smb' ? (
+                            <button className="btn btn-ghost" onClick={() => setSmbEditorOpen(true)} disabled={!!busy}>
+                              <Pencil size={15} /> Edit
+                            </button>
+                          ) : null}
                           <button className="btn btn-primary" onClick={() => downloadDoc(doc)} disabled={!!busy}>
                             {busy === doc.key ? <Spinner size={15} /> : <Download size={15} />} Download PDF
                           </button>
@@ -946,6 +962,37 @@ export default function GenerateBill() {
               )
             })}
           </div>
+
+          <Card className="mt-16 smb-measure-card">
+            <div className="card-head"><h3>Measurement details for SMB</h3></div>
+            <div className="card-body">
+              <p className="small muted" style={{ marginBottom: 12 }}>Optional. Saved on this order and printed on the SMB. Leave blank to fall back to defaults.</p>
+              <div className="form-grid">
+                <Field label="Date of Measurement">
+                  <input type="date" className="input" value={measureDate} onChange={(e) => setMeasureDate(e.target.value)} />
+                </Field>
+                <Field label="Measurement Taken By">
+                  <input className="input" value={measuredBy} onChange={(e) => setMeasuredBy(e.target.value)} placeholder="Name / designation" />
+                </Field>
+                <Field label="Left Signature — Designation">
+                  <input className="input" value={smbLeftDesig} onChange={(e) => setSmbLeftDesig(e.target.value)} placeholder="JE-I" />
+                </Field>
+                <Field label="Left Signature — Office / Organization">
+                  <input className="input" value={smbLeftOffice} onChange={(e) => setSmbLeftOffice(e.target.value)} placeholder="BASIRHAT CUSTOMER CARE CENTER WBSEDCL" />
+                </Field>
+                <Field label="Right Signature — Designation">
+                  <input className="input" value={smbRightDesig} onChange={(e) => setSmbRightDesig(e.target.value)} placeholder="A.E. & S.M." />
+                </Field>
+                <Field label="Right Signature — Office / Organization">
+                  <input className="input" value={smbRightOffice} onChange={(e) => setSmbRightOffice(e.target.value)} placeholder="BASIRHAT CUSTOMER CARE CENTER WBSEDCL" />
+                </Field>
+              </div>
+              <button className="btn btn-ghost" style={{ marginTop: 12 }} onClick={saveMeasurement} disabled={savingMeasure}>
+                {savingMeasure ? <Spinner size={15} /> : null} Save measurement details
+              </button>
+            </div>
+          </Card>
+
         </>
       )}
 
@@ -955,14 +1002,21 @@ export default function GenerateBill() {
         title={preview ? `${preview.title} preview` : 'Preview'}
         subtitle={order?.order_number || ''}
         size="xl"
-        className={`bill-preview-modal ${preview?.doc?.key === 'mcs' ? 'mcs-preview-modal' : ''}`}
+        className={`bill-preview-modal ${preview?.doc?.key === 'mcs' ? 'mcs-preview-modal' : ''} ${preview?.doc?.key === 'smb' ? 'smb-preview-modal' : ''}`.trim()}
         footer={preview ? (
           <>
             <button className="btn btn-ghost" onClick={closePreview}>Close</button>
             {preview.doc ? (
-              <button className="btn btn-primary" onClick={() => downloadDoc(preview.doc)} disabled={!!busy}>
-                {busy === preview.doc.key ? <Spinner size={15} /> : <Download size={15} />} Download PDF
-              </button>
+              <>
+                {preview.doc.key === 'smb' ? (
+                  <button className="btn btn-ghost" onClick={() => { closePreview(); setSmbEditorOpen(true) }} disabled={!!busy}>
+                    <Pencil size={15} /> Edit
+                  </button>
+                ) : null}
+                <button className="btn btn-primary" onClick={() => downloadDoc(preview.doc)} disabled={!!busy}>
+                  {busy === preview.doc.key ? <Spinner size={15} /> : <Download size={15} />} Download PDF
+                </button>
+              </>
             ) : preview.invoiceRow ? (
               <button type="button" className="btn btn-primary" onClick={() => downloadIssued(preview.invoiceRow)} disabled={!!busy}>
                 {busy === `inv-${preview.invoiceRow.id}` ? <Spinner size={15} /> : <Download size={15} />} Download PDF
@@ -974,7 +1028,7 @@ export default function GenerateBill() {
         ) : null}
       >
         {preview?.url ? (
-          <iframe className={`bill-preview-frame ${preview?.doc?.key === 'mcs' ? 'mcs-preview-frame' : ''}`} title={`${preview.title} preview`} src={preview.url} />
+          <iframe className={`bill-preview-frame ${preview?.doc?.key === 'mcs' ? 'mcs-preview-frame' : ''} ${preview?.doc?.key === 'smb' ? 'smb-preview-frame' : ''}`.trim()} title={`${preview.title} preview`} src={preview.url} />
         ) : null}
       </Modal>
 
@@ -991,6 +1045,14 @@ export default function GenerateBill() {
           orderId={order.id}
           orderNumber={order.order_number}
           onClose={() => setMcsWorkspaceOpen(false)}
+        />
+      ) : null}
+
+      {smbEditorOpen && order ? (
+        <SmbEditorModal
+          orderId={order.id}
+          orderNumber={order.order_number}
+          onClose={() => setSmbEditorOpen(false)}
         />
       ) : null}
     </>

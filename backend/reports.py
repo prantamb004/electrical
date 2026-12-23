@@ -2807,100 +2807,248 @@ def _bill_footer_meta(title, generated_text, payload=None, left=28, right_m=28):
     }
 
 
+SMB_INK = colors.HexColor("#111111")
+SMB_MUTED = colors.HexColor("#444444")
+SMB_GRID = colors.HexColor("#BCBCBC")
+SMB_ALT = colors.HexColor("#F7F7F7")
+SMB_CHIP = colors.HexColor("#F2F2F2")
+SMB_CHIP_BORDER = colors.HexColor("#888888")
+
+
+def _smb_wrap(text, font, size, width):
+    lines = []
+    for part in str(text or "").split("\n"):
+        part = " ".join(part.split())
+        if not part:
+            lines.append("")
+            continue
+        words = part.split(" ")
+        cur = ""
+        for word in words:
+            trial = word if not cur else f"{cur} {word}"
+            if pdfmetrics.stringWidth(trial, font, size) <= width or not cur:
+                cur = trial
+            else:
+                lines.append(cur)
+                cur = word
+        if cur:
+            lines.append(cur)
+    return lines or [""]
+
+
 def build_smb_pdf(payload):
     generated = payload.get("generated") or datetime.now()
     generated_text = generated.strftime("%d-%m-%Y %H:%M") if hasattr(generated, "strftime") else str(generated)
-    buf = io.BytesIO()
     page_w, page_h = A4
-    c = OfficialCanvas(buf, pagesize=A4, footer_meta=_bill_footer_meta(
-        "SMB (Standard Measurement Book)", generated_text, payload, left=48, right_m=48,
-    ))
+    footer_order = payload.get("footer_order") or payload.get("order_number") or payload.get("po_number") or ""
+    buf = io.BytesIO()
+    c = OfficialCanvas(buf, pagesize=A4, footer_meta={
+        "generated": generated_text,
+        "document": "SMB (Standard Measurement Book)",
+        "order": footer_order,
+        "left": 45,
+        "right_m": 45,
+        "y": 22,
+        "rule": False,
+        "color": colors.HexColor("#555555"),
+        "font": "Helvetica",
+        "font_size": 9,
+        "left_text": f"Generated: {generated_text}",
+        "center_text": f"SMB \u00b7 Order No. {footer_order}".strip(),
+    })
     c.setTitle("SMB (Standard Measurement Book)")
-    left, right_m = 48, 48
-    usable = page_w - left - right_m
-    right = page_w - right_m
-    y = page_h - 36
-    title = "SMB (Standard Measurement Book)"
-    _mb_text(c, left + usable / 2, y, title, "Times-Bold", 14, "center")
-    tw = pdfmetrics.stringWidth(title, "Times-Bold", 14)
-    c.setStrokeColor(OFFICIAL_RULE)
-    c.setLineWidth(0.7)
-    c.line(left + usable / 2 - tw / 2, y - 4, left + usable / 2 + tw / 2, y - 4)
-    y -= 30
-    heading = "CONTRACT DETAILS"
-    _mb_text(c, left, y, heading, "Times-Bold", 11)
-    c.line(left, y - 3, left + pdfmetrics.stringWidth(heading, "Times-Bold", 11), y - 3)
-    y -= 22
-    indent = left + 18
-    wrap_w = usable - 18
 
-    def field_block(num, label, value, extra=None, extra_right=None, value_bold=True):
+    FRAME_L, FRAME_R = 45.8, 549.0
+    FRAME_TOP = page_h - 45.8
+    FRAME_BOT = page_h - 714.8
+    CONTENT_L, CONTENT_R = 64.5, 530.2
+    CONTENT_W = CONTENT_R - CONTENT_L
+    COL_NUM_X = 93.0
+    COL_LABEL_X = 250.5
+    COL_VALUE_X = 260.2
+    BANNER_H = 27.7
+    BANNER_TEXT_BASELINE_OFFSET = 10.5
+
+    kicker = payload.get("kicker") or ""
+    title = payload.get("title") or ""
+    po_label = payload.get("po_label") or ""
+    section_title = payload.get("section_title") or ""
+    verification_title = payload.get("verification_title") or ""
+    po_number = str(payload.get("po_number") or "")
+
+    def draw_frame():
+        c.setStrokeColor(SMB_INK)
+        c.setFillColor(colors.white)
+        c.setLineWidth(1.5)
+        c.rect(FRAME_L, FRAME_BOT, FRAME_R - FRAME_L, FRAME_TOP - FRAME_BOT, stroke=1, fill=1)
+
+    def draw_banner(y_top):
+        banner_top = y_top
+        c.setFillColor(SMB_INK)
+        c.rect(CONTENT_L, banner_top - BANNER_H, CONTENT_W, BANNER_H, stroke=0, fill=1)
+        c.setFillColor(colors.white)
+        c.setFont("Helvetica-Bold", 10.5)
+        c.drawString(CONTENT_L + 9, banner_top - 17.2, section_title or "")
+        return banner_top - BANNER_H
+
+    def draw_first_header():
+        draw_frame()
+        c.setFillColor(SMB_MUTED)
+        c.setFont("Helvetica-Bold", 9)
+        c.drawString(CONTENT_L, page_h - 74.2, kicker or "")
+        c.setFillColor(SMB_INK)
+        c.setFont("Times-Bold", 21)
+        c.drawString(CONTENT_L, page_h - 100.5, title or "")
+        box_l, box_r = 408.4, 529.9
+        box_b, box_t = page_h - 105.4, page_h - 67.1
+        c.setFillColor(SMB_CHIP)
+        c.setStrokeColor(SMB_INK)
+        c.setLineWidth(0.75)
+        c.rect(box_l, box_b, box_r - box_l, box_t - box_b, stroke=1, fill=1)
+        c.setFillColor(SMB_MUTED)
+        c.setFont("Helvetica-Bold", 10)
+        c.drawString(box_l + 9.4, page_h - 82.5, po_label or "")
+        c.setFillColor(SMB_INK)
+        c.setFont("Helvetica-Bold", 11.5)
+        c.drawRightString(box_r - 9.4, page_h - 96.0, po_number)
+        c.setStrokeColor(SMB_INK)
+        c.setLineWidth(1.6)
+        c.line(CONTENT_L, page_h - 117.0, CONTENT_R, page_h - 117.0)
+        return draw_banner(page_h - 132.8)
+
+    def new_page():
+        c.showPage()
+        draw_frame()
+        return draw_banner(page_h - 66.0)
+
+    rows = list(payload.get("rows") or [])
+    y = draw_first_header()
+    table_open = False
+    for idx, row in enumerate(rows):
+        label = str(row.get("label") or "")
+        value = str(row.get("value") or "")
+        vendor_code = str(row.get("vendor_code") or "")
+        bold_value = bool(row.get("bold"))
+        chip_text = f"Vendor Code \u2013 {vendor_code}" if vendor_code else ""
+        chip_w = (pdfmetrics.stringWidth(chip_text, "Helvetica-Bold", 10) + 20.8) if chip_text else 0
+        chip_x = CONTENT_R - 10 - chip_w if chip_text else 0
+        label_lines = _smb_wrap(label, "Helvetica-Bold", 10.5, 135)
+        value_font = "Helvetica-Bold" if bold_value else "Helvetica"
+        value_limit = (CONTENT_R - COL_VALUE_X - 9) - ((chip_w + 10) if chip_text else 0)
+        value_lines = _smb_wrap(value, value_font, 10.5, max(80, min(233, value_limit)))
+        nlines = max(1, len(label_lines), len(value_lines))
+        row_h = 31.1 + 15.5 * (nlines - 1)
+        if table_open and y - row_h < FRAME_BOT + 26:
+            c.setStrokeColor(SMB_INK)
+            c.setLineWidth(0.8)
+            c.line(CONTENT_L, y, CONTENT_R, y)
+            y = new_page()
+            table_open = False
+        row_top = y
+        row_bottom = row_top - row_h
+        if idx % 2 == 1:
+            c.setFillColor(SMB_ALT)
+            c.rect(CONTENT_L, row_bottom, COL_NUM_X - CONTENT_L, row_h, stroke=0, fill=1)
+            c.rect(COL_NUM_X, row_bottom, COL_LABEL_X - COL_NUM_X, row_h, stroke=0, fill=1)
+            c.rect(COL_LABEL_X, row_bottom, CONTENT_R - COL_LABEL_X, row_h, stroke=0, fill=1)
+        c.setStrokeColor(SMB_GRID)
+        c.setLineWidth(0.7)
+        c.line(CONTENT_L, row_bottom, CONTENT_R, row_bottom)
+        for vx in (CONTENT_L, COL_NUM_X, COL_LABEL_X, CONTENT_R):
+            c.line(vx, row_top, vx, row_bottom)
+        base_y = row_top - 19.3
+        c.setFillColor(SMB_INK)
+        c.setFont("Helvetica-Bold", 10.5)
+        c.drawCentredString((CONTENT_L + COL_NUM_X) / 2, base_y, str(idx + 1))
+        c.setFont("Helvetica-Bold", 10.5)
+        for i, line in enumerate(label_lines[:2] if nlines == 2 and len(label_lines) > 2 else label_lines):
+            c.drawString(COL_NUM_X + 9.14, base_y - i * 15.3, line)
+        if value.strip():
+            c.setFont(value_font, 10.5)
+            for i, line in enumerate(value_lines):
+                c.drawString(COL_VALUE_X + 0.04, base_y - i * 15.3, line)
+        elif str(row.get("id")) in ("8", "9"):
+            c.saveState()
+            c.setStrokeColor(colors.HexColor("#555555"))
+            c.setLineWidth(0.8)
+            c.setDash([2.5, 2.5], 0)
+            c.line(COL_VALUE_X, row_top - 21.3, CONTENT_R - 9.7, row_top - 21.3)
+            c.restoreState()
+        if chip_text:
+            c.setFillColor(SMB_CHIP)
+            c.setStrokeColor(SMB_CHIP_BORDER)
+            c.setLineWidth(0.75)
+            c.rect(chip_x, row_top - 25.9, chip_w, 18, stroke=1, fill=1)
+            c.setFillColor(colors.black)
+            c.setFont("Helvetica-Bold", 10)
+            c.drawString(chip_x + 6.7, row_top - 20.25, chip_text)
+        y = row_bottom
+        table_open = True
+    if table_open:
+        c.setStrokeColor(SMB_INK)
+        c.setLineWidth(0.8)
+        c.line(CONTENT_L, y, CONTENT_R, y)
+    if not rows:
+        y -= 2
+        c.setStrokeColor(SMB_INK)
+        c.setLineWidth(0.8)
+        c.line(CONTENT_L, y, CONTENT_R, y)
+
+    table_bottom = y
+
+    def draw_sig_heading(y_top):
         nonlocal y
-        prefix = f"{num}) {label}: "
-        prefix_w = pdfmetrics.stringWidth(prefix, "Times-Bold", 10)
-        first_w = max(40, wrap_w - prefix_w)
-        value_font = "Times-Bold" if value_bold else "Times-Roman"
-        lines = _mb_wrap(value or "", value_font, 10, first_w)
-        if not (value or "").strip():
-            lines = [""]
-        _mb_text(c, indent, y, prefix, "Times-Bold", 10)
-        _mb_text(c, indent + prefix_w, y, lines[0], value_font, 10)
-        y -= 14
-        for line in lines[1:6]:
-            _mb_text(c, indent + 22, y, line, value_font, 10)
-            y -= 13
-        if extra or extra_right:
-            if extra:
-                _mb_text(c, indent + 22, y, extra, "Times-Bold", 10)
-            if extra_right:
-                _mb_text(c, right, y, extra_right, "Times-Bold", 10, "right")
-            y -= 14
-        y -= 6
+        c.setFillColor(SMB_MUTED)
+        c.setFont("Helvetica-Bold", 10)
+        c.drawString(CONTENT_L, y_top - 33.8, verification_title or "")
+        c.setStrokeColor(SMB_GRID)
+        c.setLineWidth(0.8)
+        c.line(CONTENT_L, y_top - 42.4, CONTENT_R, y_top - 42.4)
+        return y_top - 106.2
 
-    field_block("1", "Name of the Work", payload.get("name_of_work") or "")
-    field_block("2", "Reference OT & AA No./Project ID", payload.get("ot_ref") or "")
-    po_number = payload.get("po_number") or ""
-    po_date = payload.get("po_date") or ""
-    po_value = po_number
-    if po_number and po_date:
-        po_value = f"{po_number} Dated- {po_date}"
-    elif po_date:
-        po_value = f"Dated- {po_date}"
-    field_block("3", "Reference PO", po_value, value_bold=True)
-    field_block("4", "Working Location", payload.get("work_location") or "")
-    contractor = payload.get("contractor_name") or ""
-    vendor = payload.get("vendor_code") or ""
-    vendor_extra = f"Vendor Code – {vendor}" if vendor else None
-    field_block("5", "Name of The Contractor /Vendor ID", contractor, extra_right=vendor_extra)
-    field_block("6", "Date of Commencement of Work", payload.get("commencement_date") or "")
-    field_block("7", "Date of Completion of Work", payload.get("completion_date") or "")
-    field_block("8", "Date of Measurement", payload.get("measurement_date") or "")
-    field_block("9", "Measurement Taken by", payload.get("measured_by") or "")
-
-    y -= 36
-    site_plain = (payload.get("office_site") or "").strip()
-    site_dotted = (payload.get("office_site_dotted") or site_plain).strip()
-    je_lines = ["JE-I"]
-    ae_lines = ["A.E. & S.M."]
-    if site_plain:
-        je_lines.append(site_plain)
-    if site_dotted:
-        ae_lines.append(site_dotted)
-    je_lines.append("WBSEDCL")
-    ae_lines.append("W.B.S.E.D.C.L.")
-    mid = left + usable / 2
-    je_x = mid - 110
-    ae_x = mid + 110
-    c.setStrokeColor(OFFICIAL_RULE)
-    c.setLineWidth(0.45)
-    c.line(je_x - 70, y + 28, je_x + 70, y + 28)
-    c.line(ae_x - 70, y + 28, ae_x + 70, y + 28)
-    for i, line in enumerate(je_lines):
-        font = "Times-Bold" if i == 0 else "Times-Roman"
-        _mb_text(c, je_x, y - i * 13, line, font, 9, "center")
-    for i, line in enumerate(ae_lines):
-        font = "Times-Bold" if i == 0 else "Times-Roman"
-        _mb_text(c, ae_x, y - i * 13, line, font, 9, "center")
+    signatures = [s for s in (payload.get("signatures") or []) if str(s.get("designation") or "").strip() or str(s.get("office") or "").strip()]
+    if not signatures:
+        if table_bottom - 60 < FRAME_BOT + 10:
+            y = new_page()
+        _ = draw_sig_heading(table_bottom)
+    else:
+        y = table_bottom
+        sig_started = False
+        sig_line_y = None
+        usable_center = (CONTENT_L + CONTENT_R) / 2
+        for group_start in range(0, len(signatures), 2):
+            group = signatures[group_start:group_start + 2]
+            blocks = []
+            for sig in group:
+                office_lines = _smb_wrap(sig.get("office") or "", "Helvetica", 10, 200)
+                blocks.append((str(sig.get("designation") or ""), office_lines))
+            block_bottom = 19.1 + 17.3 + (max(len(b[1]) for b in blocks) - 1) * 13.4
+            if sig_line_y is None:
+                if table_bottom - 106.2 - block_bottom < FRAME_BOT + 10:
+                    y = new_page()
+                    table_bottom = y
+                sig_line_y = draw_sig_heading(table_bottom)
+                sig_started = True
+            elif sig_line_y - block_bottom < FRAME_BOT + 10:
+                y = new_page()
+                sig_line_y = draw_sig_heading(y) + 24
+            if len(blocks) == 1:
+                positions = [usable_center]
+            else:
+                positions = [165.35, 387.7]
+            for pos_x, (designation, office_lines) in zip(positions, blocks):
+                half = 94.85
+                c.setStrokeColor(colors.black)
+                c.setLineWidth(0.8)
+                c.line(pos_x - half, sig_line_y, pos_x + half, sig_line_y)
+                c.setFillColor(colors.black)
+                c.setFont("Times-Bold", 11.5)
+                c.drawCentredString(pos_x, sig_line_y - 19.1, designation)
+                c.setFillColor(SMB_MUTED)
+                c.setFont("Helvetica", 10)
+                for i, line in enumerate(office_lines):
+                    c.drawCentredString(pos_x, sig_line_y - 19.1 - 17.3 - i * 13.4, line)
+            sig_line_y = sig_line_y - 19.1 - 17.3 - (max(len(b[1]) for b in blocks) - 1) * 13.4 - 34
     c.save()
     buf.seek(0)
     return buf
