@@ -84,13 +84,6 @@ export default function GenerateBill() {
   const [order, setOrder] = useState(null)
   const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState('')
-  const [measureDate, setMeasureDate] = useState('')
-  const [measuredBy, setMeasuredBy] = useState('')
-  const [smbLeftDesig, setSmbLeftDesig] = useState('')
-  const [smbLeftOffice, setSmbLeftOffice] = useState('')
-  const [smbRightDesig, setSmbRightDesig] = useState('')
-  const [smbRightOffice, setSmbRightOffice] = useState('')
-  const [savingMeasure, setSavingMeasure] = useState(false)
   const [preview, setPreview] = useState(null)
   const [mbWorkspaceOpen, setMbWorkspaceOpen] = useState(false)
   const [mcsWorkspaceOpen, setMcsWorkspaceOpen] = useState(false)
@@ -167,7 +160,6 @@ export default function GenerateBill() {
           setOrder(row)
           setSelectedId(String(row.id))
           setQuery(row.order_number || '')
-          applyMeasureFields(row)
           fillInvoiceForm(row, divs)
           const invRows = await api.get(`/orders/${row.id}/invoices`)
           if (!cancelled) setInvoices(invRows)
@@ -181,15 +173,6 @@ export default function GenerateBill() {
   useEffect(() => () => {
     if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
   }, [])
-
-  const applyMeasureFields = (row) => {
-    setMeasureDate(row.measurement_date || '')
-    setMeasuredBy(row.measured_by || '')
-    setSmbLeftDesig(row.smb_left_designation || '')
-    setSmbLeftOffice(row.smb_left_office || '')
-    setSmbRightDesig(row.smb_right_designation || '')
-    setSmbRightOffice(row.smb_right_office || '')
-  }
 
   const selectedOrder = useMemo(
     () => orders.find((o) => String(o.id) === String(selectedId)) || null,
@@ -354,12 +337,6 @@ export default function GenerateBill() {
     setOrder(null)
     setInvoices([])
     setInvoiceDraft(null)
-    setMeasureDate('')
-    setMeasuredBy('')
-    setSmbLeftDesig('')
-    setSmbLeftOffice('')
-    setSmbRightDesig('')
-    setSmbRightOffice('')
     setLoadError('')
   }
 
@@ -381,7 +358,6 @@ export default function GenerateBill() {
       const row = await api.get(`/orders/${id}`)
       setOrder(row)
       setSelectedId(String(row.id))
-      applyMeasureFields(row)
       fillInvoiceForm(row, divisions)
       await loadInvoices(row.id)
     } catch (e) {
@@ -396,35 +372,6 @@ export default function GenerateBill() {
     setSelectedId(id)
     if (id) loadOrder(id)
     else clearOrder()
-  }
-
-  const saveMeasurement = async () => {
-    if (!order) return
-    setSavingMeasure(true)
-    try {
-      const row = await api.put(`/orders/${order.id}`, {
-        measurement_date: measureDate || '',
-        measured_by: measuredBy,
-        smb_left_designation: smbLeftDesig,
-        smb_left_office: smbLeftOffice,
-        smb_right_designation: smbRightDesig,
-        smb_right_office: smbRightOffice,
-      })
-      setOrder({
-        ...order,
-        measurement_date: row.measurement_date,
-        measured_by: row.measured_by,
-        smb_left_designation: row.smb_left_designation,
-        smb_left_office: row.smb_left_office,
-        smb_right_designation: row.smb_right_designation,
-        smb_right_office: row.smb_right_office,
-      })
-      toast.success('Measurement details saved')
-    } catch (e) {
-      toast.error(e.message)
-    } finally {
-      setSavingMeasure(false)
-    }
   }
 
   const closePreview = () => {
@@ -963,35 +910,6 @@ export default function GenerateBill() {
             })}
           </div>
 
-          <Card className="mt-16 smb-measure-card">
-            <div className="card-head"><h3>Measurement details for SMB</h3></div>
-            <div className="card-body">
-              <p className="small muted" style={{ marginBottom: 12 }}>Optional. Saved on this order and printed on the SMB. Leave blank to fall back to defaults.</p>
-              <div className="form-grid">
-                <Field label="Date of Measurement">
-                  <input type="date" className="input" value={measureDate} onChange={(e) => setMeasureDate(e.target.value)} />
-                </Field>
-                <Field label="Measurement Taken By">
-                  <input className="input" value={measuredBy} onChange={(e) => setMeasuredBy(e.target.value)} placeholder="Name / designation" />
-                </Field>
-                <Field label="Left Signature — Designation">
-                  <input className="input" value={smbLeftDesig} onChange={(e) => setSmbLeftDesig(e.target.value)} placeholder="JE-I" />
-                </Field>
-                <Field label="Left Signature — Office / Organization">
-                  <input className="input" value={smbLeftOffice} onChange={(e) => setSmbLeftOffice(e.target.value)} placeholder="BASIRHAT CUSTOMER CARE CENTER WBSEDCL" />
-                </Field>
-                <Field label="Right Signature — Designation">
-                  <input className="input" value={smbRightDesig} onChange={(e) => setSmbRightDesig(e.target.value)} placeholder="A.E. & S.M." />
-                </Field>
-                <Field label="Right Signature — Office / Organization">
-                  <input className="input" value={smbRightOffice} onChange={(e) => setSmbRightOffice(e.target.value)} placeholder="BASIRHAT CUSTOMER CARE CENTER WBSEDCL" />
-                </Field>
-              </div>
-              <button className="btn btn-ghost" style={{ marginTop: 12 }} onClick={saveMeasurement} disabled={savingMeasure}>
-                {savingMeasure ? <Spinner size={15} /> : null} Save measurement details
-              </button>
-            </div>
-          </Card>
 
         </>
       )}

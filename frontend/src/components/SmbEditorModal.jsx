@@ -16,6 +16,12 @@ function newId(prefix) {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
 }
 
+function dotDate(iso) {
+  if (!iso) return ''
+  const [y, m, d] = String(iso).split('-')
+  return y && m && d ? `${d}.${m}.${y}` : ''
+}
+
 export default function SmbEditorModal({ orderId, orderNumber, onClose }) {
   const toast = useToast()
   const [loading, setLoading] = useState(true)
@@ -25,6 +31,8 @@ export default function SmbEditorModal({ orderId, orderNumber, onClose }) {
   const [texts, setTexts] = useState({})
   const [rows, setRows] = useState([])
   const [signatures, setSignatures] = useState([])
+  const [measureDate, setMeasureDate] = useState('')
+  const [measuredBy, setMeasuredBy] = useState('')
   const [confirmRow, setConfirmRow] = useState('')
   const [confirmSig, setConfirmSig] = useState('')
   const savedRef = useRef(false)
@@ -47,6 +55,8 @@ export default function SmbEditorModal({ orderId, orderNumber, onClose }) {
       office: s.office || '',
       custom: !!s.custom,
     })))
+    setMeasureDate(res.order?.measurement_date || '')
+    setMeasuredBy(res.order?.measured_by || '')
     setConfirmRow('')
     setConfirmSig('')
   }
@@ -101,10 +111,12 @@ export default function SmbEditorModal({ orderId, orderNumber, onClose }) {
 
   const payloadBody = () => ({
     fields: { ...texts },
+    measurement_date: measureDate || '',
+    measured_by: measuredBy,
     rows: rows.map((r) => ({
       id: r.id,
       label: r.label ?? '',
-      value: r.value ?? '',
+      value: r.id === '8' ? dotDate(measureDate) : r.id === '9' ? measuredBy : (r.value ?? ''),
       ...(r.vendor_code !== undefined && r.vendor_code !== '' ? { vendor_code: r.vendor_code } : {}),
     })),
     signatures: signatures.map((s) => ({
@@ -175,6 +187,32 @@ export default function SmbEditorModal({ orderId, orderNumber, onClose }) {
         <div className="smb-ed">
           <section className="smb-ed-section">
             <div className="smb-ed-head">
+              <h4>Measurement details</h4>
+            </div>
+            <div className="smb-ed-grid-2">
+              <label className="field">
+                <span className="field-label">Date of Measurement</span>
+                <input
+                  type="date"
+                  className="input"
+                  value={measureDate}
+                  onChange={(e) => setMeasureDate(e.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">Measurement Taken By</span>
+                <input
+                  className="input"
+                  value={measuredBy}
+                  placeholder="Name / designation"
+                  onChange={(e) => setMeasuredBy(e.target.value)}
+                />
+              </label>
+            </div>
+          </section>
+
+          <section className="smb-ed-section">
+            <div className="smb-ed-head">
               <h4>Document title / header</h4>
             </div>
             <div className="smb-ed-grid-2">
@@ -208,8 +246,9 @@ export default function SmbEditorModal({ orderId, orderNumber, onClose }) {
                   />
                   <input
                     className="input smb-ed-value-input"
-                    value={row.value}
-                    placeholder="Value"
+                    value={row.id === '8' ? dotDate(measureDate) : row.id === '9' ? measuredBy : row.value}
+                    placeholder={row.id === '8' || row.id === '9' ? 'Set in Measurement details above' : 'Value'}
+                    readOnly={row.id === '8' || row.id === '9'}
                     onChange={(e) => setRow(row.id, 'value', e.target.value)}
                   />
                   {row.vendor_code ? (

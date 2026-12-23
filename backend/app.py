@@ -5064,6 +5064,43 @@ def get_smb_bill_workspace(oid):
 def put_smb_bill_workspace(oid):
     o = db.get_or_404(WorkOrder, oid)
     body = request.get_json(silent=True) or {}
+
+    # Measurement metadata lives on the work order itself (single source of truth).
+    if "measurement_date" in body:
+        raw = body.get("measurement_date")
+        o.measurement_date = parse_date(raw, "Measurement date") if raw not in (None, "") else None
+    if "measured_by" in body:
+        o.measured_by = (body.get("measured_by") or "").strip()
+
+    base_sig_fields = {
+        "left": ("smb_left_designation", "smb_left_office"),
+        "right": ("smb_right_designation", "smb_right_office"),
+    }
+    for raw in body.get("signatures") or []:
+        if not isinstance(raw, dict):
+            continue
+        sid = str(raw.get("id") or "")
+        if sid not in base_sig_fields:
+            continue
+        desig_field, office_field = base_sig_fields[sid]
+        if "designation" in raw:
+            setattr(o, desig_field, (raw.get("designation") or "").strip())
+        if "office" in raw:
+            setattr(o, office_field, (raw.get("office") or "").strip())
+
+    # Rows 8/9 mirror the order's measurement fields; normalize so stale modal
+    # values do not overwrite the freshly saved measurement details.
+    derived_rows = {
+        "8": _bill_dot_date(o.measurement_date),
+        "9": (o.measured_by or "").strip(),
+    }
+    if isinstance(body.get("rows"), list):
+        for raw in body["rows"]:
+            if isinstance(raw, dict):
+                rid = str(raw.get("id") or "")
+                if rid in derived_rows:
+                    raw["value"] = derived_rows[rid]
+
     base = smb_payload(o)
     existing = smb_workspace.load_overrides(Setting, o.id)
     overrides = smb_workspace.build_overrides_from_body(body, base, existing)
