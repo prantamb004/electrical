@@ -25,6 +25,7 @@ import SmbEditorModal from '../components/SmbEditorModal'
 import AbstractEditorModal from '../components/AbstractEditorModal'
 import DeclarationEditorModal from '../components/DeclarationEditorModal'
 import CertificateEditorModal from '../components/CertificateEditorModal'
+import MeasurementEditorModal from '../components/MeasurementEditorModal'
 
 const DOCUMENTS = [
   {
@@ -65,7 +66,7 @@ const DOCUMENTS = [
   {
     key: 'details',
     title: 'Details of Measurement',
-    desc: 'PO item list with final PO quantity and measured quantity.',
+    desc: 'Official A4 measurement sheet with order metadata and editable signature blocks.',
     path: (id) => `/orders/${id}/download-details-of-measurement`,
     run: downloadDetailsOfMeasurementPdf,
   },
@@ -105,6 +106,8 @@ export default function GenerateBill() {
   const [declarationFromPreview, setDeclarationFromPreview] = useState(false)
   const [certificateEditorOpen, setCertificateEditorOpen] = useState(false)
   const [certificateFromPreview, setCertificateFromPreview] = useState(false)
+  const [measurementEditorOpen, setMeasurementEditorOpen] = useState(false)
+  const [measurementFromPreview, setMeasurementFromPreview] = useState(false)
   const previewUrlRef = useRef('')
   const [invoices, setInvoices] = useState([])
   const [invoiceForm, setInvoiceForm] = useState({
@@ -740,12 +743,12 @@ export default function GenerateBill() {
             </div>
           </Card>
 
-          <Card className="mt-16">
+          <Card className="mt-16 issued-invoices-card">
             <div className="card-head"><h3>Issued invoices</h3><span className="small muted">{invoices.length ? `${invoices.length} stored` : 'None yet'}</span></div>
             <div className="card-body" style={{ padding: invoices.length ? 0 : undefined }}>
               {invoices.length ? (
-                <div className="table-wrap">
-                  <table className="data">
+                <div className="table-wrap issued-invoices-scroll">
+                  <table className="data compact">
                     <thead>
                       <tr>
                         <th>Invoice No.</th>
@@ -782,7 +785,10 @@ export default function GenerateBill() {
                   </table>
                 </div>
               ) : (
-                <Empty title="No invoices issued" message="Preview a draft, then issue to allocate a permanent invoice number." />
+                <div className="issued-invoices-empty">
+                  <span className="empty-icon-sm"><Receipt size={20} /></span>
+                  <p><strong>No invoices issued</strong> <span className="muted"> — Preview a draft, then issue to allocate a permanent invoice number.</span></p>
+                </div>
               )}
             </div>
           </Card>
@@ -906,6 +912,11 @@ export default function GenerateBill() {
                               <Pencil size={15} /> Edit
                             </button>
                           ) : null}
+                          {doc.key === 'details' ? (
+                            <button className="btn btn-ghost" onClick={() => { setMeasurementFromPreview(false); setMeasurementEditorOpen(true) }} disabled={!!busy}>
+                              <Pencil size={15} /> Edit signatures
+                            </button>
+                          ) : null}
                           <button className="btn btn-primary" onClick={() => downloadDoc(doc)} disabled={!!busy}>
                             {busy === doc.key ? <Spinner size={15} /> : <Download size={15} />} Download PDF
                           </button>
@@ -928,7 +939,7 @@ export default function GenerateBill() {
         title={preview ? `${preview.title} preview` : 'Preview'}
         subtitle={order?.order_number || ''}
         size="xl"
-        className={`bill-preview-modal ${preview?.doc?.key === 'mcs' ? 'mcs-preview-modal' : ''} ${preview?.doc?.key === 'smb' ? 'smb-preview-modal' : ''} ${preview?.doc?.key === 'abstract' ? 'abstract-preview-modal' : ''} ${['declaration', 'certificate'].includes(preview?.doc?.key) ? 'smb-preview-modal' : ''}`.trim()}
+        className={`bill-preview-modal ${preview?.doc?.key === 'mcs' ? 'mcs-preview-modal' : ''} ${preview?.doc?.key === 'smb' ? 'smb-preview-modal' : ''} ${preview?.doc?.key === 'abstract' ? 'abstract-preview-modal' : ''} ${['declaration', 'certificate', 'details'].includes(preview?.doc?.key) ? 'smb-preview-modal' : ''}`.trim()}
         footer={preview ? (
           <>
             <button className="btn btn-ghost" onClick={closePreview}>Close</button>
@@ -954,6 +965,11 @@ export default function GenerateBill() {
                     <Pencil size={15} /> Edit
                   </button>
                 ) : null}
+                {preview.doc.key === 'details' ? (
+                  <button className="btn btn-ghost" onClick={() => { setMeasurementFromPreview(true); setMeasurementEditorOpen(true) }} disabled={!!busy}>
+                    <Pencil size={15} /> Edit signatures
+                  </button>
+                ) : null}
                 <button className="btn btn-primary" onClick={() => downloadDoc(preview.doc)} disabled={!!busy}>
                   {busy === preview.doc.key ? <Spinner size={15} /> : <Download size={15} />} Download PDF
                 </button>
@@ -969,7 +985,7 @@ export default function GenerateBill() {
         ) : null}
       >
         {preview?.url ? (
-          <iframe className={`bill-preview-frame ${preview?.doc?.key === 'mcs' ? 'mcs-preview-frame' : ''} ${preview?.doc?.key === 'smb' ? 'smb-preview-frame' : ''} ${preview?.doc?.key === 'abstract' ? 'abstract-preview-frame' : ''} ${['declaration', 'certificate'].includes(preview?.doc?.key) ? 'smb-preview-frame' : ''}`.trim()} title={`${preview.title} preview`} src={preview.url} />
+          <iframe className={`bill-preview-frame ${preview?.doc?.key === 'mcs' ? 'mcs-preview-frame' : ''} ${preview?.doc?.key === 'smb' ? 'smb-preview-frame' : ''} ${preview?.doc?.key === 'abstract' ? 'abstract-preview-frame' : ''} ${['declaration', 'certificate', 'details'].includes(preview?.doc?.key) ? 'smb-preview-frame' : ''}`.trim()} title={`${preview.title} preview`} src={preview.url} />
         ) : null}
       </Modal>
 
@@ -1057,6 +1073,27 @@ export default function GenerateBill() {
             }
           }}
           onClose={() => { setCertificateEditorOpen(false); setCertificateFromPreview(false) }}
+        />
+      ) : null}
+
+      {measurementEditorOpen && order ? (
+        <MeasurementEditorModal
+          orderId={order.id}
+          orderNumber={order.order_number}
+          resumePreview={measurementFromPreview}
+          onSaved={async () => {
+            if (!measurementFromPreview || !preview?.doc) return
+            try {
+              const blob = await fetchBillPdf(preview.doc.path(order.id))
+              const url = URL.createObjectURL(blob)
+              if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
+              previewUrlRef.current = url
+              setPreview((prev) => (prev ? { ...prev, url } : prev))
+            } catch (e) {
+              toast.error(e.message)
+            }
+          }}
+          onClose={() => { setMeasurementEditorOpen(false); setMeasurementFromPreview(false) }}
         />
       ) : null}
     </>

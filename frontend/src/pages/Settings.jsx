@@ -22,8 +22,6 @@ export default function SettingsPage() {
   const padInput = useRef(null)
   const padPreviewRef = useRef('')
   const [padPreview, setPadPreview] = useState('')
-  const templateInput = useRef(null)
-  const [templateBusy, setTemplateBusy] = useState(false)
   const [profile, setProfile] = useState({ full_name: user?.full_name || '', username: user?.username || '' })
   const [profileBusy, setProfileBusy] = useState(false)
   const [profileError, setProfileError] = useState('')
@@ -173,10 +171,14 @@ export default function SettingsPage() {
 
   const padSrc = padPreview
 
+  const padIsPdf = /\.pdf$/i.test(settings.company_pad || '')
+
   const pickPad = async (file) => {
     if (!file) return
-    if (!['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp'].includes(file.type)) {
-      toast.error('Company pad must be a PNG, JPG, GIF or WEBP image')
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '')
+    const isImage = ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp'].includes(file.type)
+    if (!isPdf && !isImage) {
+      toast.error('Company pad must be a PNG, JPG, GIF, WEBP image or PDF')
       return
     }
     if (file.size > 10 * 1024 * 1024) {
@@ -217,61 +219,6 @@ export default function SettingsPage() {
     }
   }
 
-  const pickTemplate = async (file) => {
-    if (!file) return
-    if (file.type && file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
-      toast.error('MB Bill template must be the original PDF')
-      return
-    }
-    if (file.size > 10 * 1024 * 1024) {
-      toast.error('MB Bill template exceeds the 10 MB limit')
-      return
-    }
-    setTemplateBusy(true)
-    try {
-      const fd = new FormData()
-      fd.append('file', file)
-      const row = await api.upload('/settings/mb-bill-template', fd)
-      apply(row)
-      setSettings(row)
-      const logsRow = await api.get('/audit-logs')
-      setLogs(logsRow)
-      toast.success('MB Bill template saved. Bills now use the original document.')
-    } catch (e) {
-      toast.error(e.message)
-    } finally {
-      setTemplateBusy(false)
-      if (templateInput.current) templateInput.current.value = ''
-    }
-  }
-
-  const removeTemplate = async () => {
-    setTemplateBusy(true)
-    try {
-      const row = await api.del('/settings/mb-bill-template')
-      apply(row)
-      setSettings(row)
-      const logsRow = await api.get('/audit-logs')
-      setLogs(logsRow)
-      toast.success('MB Bill template removed. Falling back to the bundled original.')
-    } catch (e) {
-      toast.error(e.message)
-    } finally {
-      setTemplateBusy(false)
-    }
-  }
-
-  const openTemplate = async (event) => {
-    event.preventDefault()
-    try {
-      const url = await fetchAuthedBlobUrl('/settings/mb-bill-template')
-      window.open(url, '_blank', 'noopener')
-      setTimeout(() => URL.revokeObjectURL(url), 60000)
-    } catch (e) {
-      toast.error(e.message)
-    }
-  }
-
   return (
     <>
       <div className="page-head">
@@ -291,7 +238,12 @@ export default function SettingsPage() {
               {formError && <div className="alert alert-danger mb-16">{formError}</div>}
               <div className="photo-field pad-field">
                 <div className="photo-preview pad-preview">
-                  {padSrc ? (
+                  {padSrc && padIsPdf ? (
+                    <div className="pad-pdf-thumb">
+                      <FileText size={24} />
+                      <span>PDF</span>
+                    </div>
+                  ) : padSrc ? (
                     <img src={padSrc} alt="Company pad" />
                   ) : (
                     <div className="photo-placeholder"><ImagePlus size={22} /><span>No pad</span></div>
@@ -299,58 +251,29 @@ export default function SettingsPage() {
                 </div>
                 <div className="photo-actions">
                   <strong style={{ fontSize: 13 }}>Scanned company pad</strong>
-                  <span className="small muted">PNG, JPG, GIF or WEBP · max 10 MB. Used as Tax Invoice letterhead.</span>
-                  <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                  <span className="small muted">PNG, JPG, GIF, WEBP or PDF · max 10 MB. Used as Tax Invoice letterhead.</span>
+                  <div style={{ display: 'flex', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
                     <button type="button" className="btn btn-ghost btn-sm" disabled={padBusy}
                       onClick={() => padInput.current?.click()}>
-                      {padBusy ? <Spinner size={14} /> : <ImagePlus size={14} />} {padSrc ? 'Change pad' : 'Upload pad'}
+                      {padBusy ? <Spinner size={14} /> : <ImagePlus size={14} />} {padIsPdf ? 'Replace' : (padSrc ? 'Change pad' : 'Upload pad')}
                     </button>
+                    {padSrc && padIsPdf && (
+                      <button type="button" className="btn btn-ghost btn-sm" disabled={padBusy}
+                        onClick={() => window.open(padSrc, '_blank', 'noopener')}>
+                        <Eye size={14} /> View
+                      </button>
+                    )}
                     {padSrc && (
                       <button type="button" className="btn btn-ghost btn-sm" disabled={padBusy} onClick={removePad}>
                         <X size={14} /> Remove
                       </button>
                     )}
                   </div>
-                  <input ref={padInput} type="file" accept="image/png,image/jpeg,image/jpg,image/gif,image/webp"
+                  <input ref={padInput} type="file" accept=".pdf,application/pdf,image/png,image/jpeg,image/jpg,image/gif,image/webp"
                     style={{ display: 'none' }} onChange={(e) => pickPad(e.target.files?.[0])} />
                 </div>
               </div>
 
-              <div className="photo-field pad-field" style={{ marginTop: 16 }}>
-                <div className="photo-preview pad-preview" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <FileText size={26} style={{ color: 'var(--primary-2)' }} />
-                </div>
-                <div className="photo-actions">
-                  <strong style={{ fontSize: 13 }}>MB Bill original template</strong>
-                  <span className="small muted">
-                    Upload the exact original MB Bill (PDF). Preview / Download fills this same file with each order's data, keeping its layout, tables and design unchanged.
-                    {settings.mb_bill_template_source === 'custom'
-                      ? ' Currently using your uploaded template.'
-                      : settings.mb_bill_template_url
-                        ? ' Currently using the bundled original template.'
-                        : ''}
-                  </span>
-                  <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-                    <button type="button" className="btn btn-ghost btn-sm" disabled={templateBusy}
-                      onClick={() => templateInput.current?.click()}>
-                      {templateBusy ? <Spinner size={14} /> : <FileText size={14} />} {settings.mb_bill_template_source === 'custom' ? 'Replace template' : 'Upload template'}
-                    </button>
-                    {settings.mb_bill_template_source === 'custom' && (
-                      <button type="button" className="btn btn-ghost btn-sm" disabled={templateBusy} onClick={removeTemplate}>
-                        <X size={14} /> Remove
-                      </button>
-                    )}
-                    {settings.mb_bill_template_url && (
-                      <a className="btn btn-ghost btn-sm" href={settings.mb_bill_template_url}
-                        target="_blank" rel="noreferrer" onClick={(e) => openTemplate(e)}>
-                        <Eye size={14} /> View template
-                      </a>
-                    )}
-                  </div>
-                  <input ref={templateInput} type="file" accept="application/pdf,.pdf"
-                    style={{ display: 'none' }} onChange={(e) => pickTemplate(e.target.files?.[0])} />
-                </div>
-              </div>
               <div className="form-grid">
                 <Field label="Company name" className="span-2" required>
                   <input className="input" value={settings.company_name || ''} onChange={(e) => set('company_name', e.target.value)} />

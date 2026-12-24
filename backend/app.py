@@ -42,6 +42,7 @@ import smb_workspace
 import abstract_workspace
 import declaration_workspace
 import certificate_workspace
+import measurement_workspace
 from reports import build_excel_report, build_pdf_report, build_assignment_workbook, build_payroll_workbook, build_labour_wise_salary_workbook, build_work_order_workbook, build_material_movement_workbook, build_mcs_pdf, build_mb_bill_pdf, build_smb_pdf, build_abstract_pdf, build_declaration_pdf, build_certificate_pdf, build_details_of_measurement_pdf, build_tax_invoice_pdf, build_material_return_pdf, amount_in_words_inr
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -50,6 +51,7 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp", "pdf", "xlsx", "xls"}
 PHOTO_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp"}
+PAD_EXTENSIONS = PHOTO_EXTENSIONS | {"pdf"}
 EXTRACT_EXTENSIONS = {"pdf", "png", "jpg", "jpeg", "xlsx", "xls"}
 EXCEL_EXTENSIONS = {"xlsx", "xls"}
 ORDER_TEXT_FIELDS = [
@@ -5342,8 +5344,58 @@ def delete_certificate_workspace(oid):
     return jsonify(_certificate_workspace_response(o))
 
 
-def details_of_measurement_payload(o):
-    generated_dt = datetime.now()
+def _measurement_office_text(o):
+    site = ""
+    if o.supply:
+        site = (o.supply.name or "").strip()
+    elif o.substation:
+        site = (o.substation.name or "").strip()
+    clean = _certificate_clean_office(site)
+    text = clean.upper()
+    for token in ("CUSTOMER CARE CENTER", "CUSTOMER CARE CENTRE", "CUSTOMER CARE"):
+        text = text.replace(token, "C.C.C.")
+    while "  " in text:
+        text = text.replace("  ", " ")
+    if text.endswith(" CCC"):
+        text = text[:-4] + " C.C.C."
+    return " ".join(text.split()).strip(" ,-")
+
+
+def _measurement_site_display(o):
+    site = ""
+    if o.supply:
+        site = (o.supply.name or "").strip()
+    elif o.substation:
+        site = (o.substation.name or "").strip()
+    clean = _certificate_clean_office(site)
+    for token in ("Customer Care Center", "Customer Care Centre", "customer care center", "customer care centre"):
+        clean = clean.replace(token, "C.C.C.")
+    if clean.upper().endswith(" CCC"):
+        clean = clean[:-4] + " C.C.C."
+    return " ".join(clean.split()).strip(" ,-")
+
+
+def _measurement_division_line(o):
+    site = _measurement_site_display(o)
+    division = (o.division.name or "").strip() if o.division else ""
+    parts = [p for p in (site, division) if p]
+    return ", ".join(parts)
+
+
+def _measurement_scheme_line(o):
+    parts = []
+    project_id = (o.project_id or "").strip()
+    wbs_number = (o.wbs_number or "").strip()
+    if project_id:
+        parts.append(project_id)
+    if wbs_number:
+        parts.append(wbs_number)
+    if not parts and (o.project_name or "").strip():
+        parts.append(o.project_name.strip())
+    return " \u00b7 ".join(parts)
+
+
+def _measurement_items(o):
     materials = OrderMaterial.query.filter_by(
         order_id=o.id, kind=ORDER_MATERIAL_REGISTER_KIND
     ).order_by(OrderMaterial.table_index, OrderMaterial.row_index, OrderMaterial.id).all()
@@ -5362,13 +5414,128 @@ def details_of_measurement_payload(o):
             "measured_qty": None,
             "remarks": (row.remarks or "").strip(),
         })
+    return items
+
+
+def _measurement_auto(o):
+    office_text = _measurement_office_text(o)
+    division_name = (o.division.name or "").strip() if o.division else ""
+    middle_office = " ".join(x for x in (office_text, division_name) if x).strip()
     return {
-        "contractor_name": (o.contractor_name or "").strip(),
-        "office_line": _bill_office_line(o),
-        "items": items,
+        "show_middle": False,
+        "signatures": {
+            "left": {
+                "caption": measurement_workspace.DEFAULT_LEFT_CAPTION,
+                "org": (o.contractor_name or "").strip() or measurement_workspace.DEFAULT_LEFT_ORG,
+                "name": "",
+                "designation": "",
+                "office": "",
+                "date_line": False,
+            },
+            "right": {
+                "caption": measurement_workspace.DEFAULT_RIGHT_CAPTION,
+                "org": measurement_workspace.DEFAULT_RIGHT_ORG,
+                "name": "",
+                "designation": measurement_workspace.DEFAULT_RIGHT_DESIGNATION,
+                "office": office_text,
+                "date_line": False,
+            },
+            "middle": {
+                "caption": measurement_workspace.DEFAULT_MIDDLE_CAPTION,
+                "org": measurement_workspace.DEFAULT_MIDDLE_ORG,
+                "name": "",
+                "designation": measurement_workspace.DEFAULT_MIDDLE_DESIGNATION,
+                "office": middle_office,
+                "date_line": False,
+            },
+        },
+    }
+
+
+def _measurement_context(o):
+    auto = measurement_workspace.normalize_document(_measurement_auto(o))
+    overrides = measurement_workspace.load_overrides(Setting, o.id)
+    effective = measurement_workspace.apply_overrides(auto, overrides)
+    return auto, overrides, effective
+
+
+def _measurement_meta(o):
+    return {
+        "agency_name": (o.contractor_name or "").strip() or measurement_workspace.DEFAULT_LEFT_ORG,
+        "client_name": "W.B.S.E.D.C.L.",
+        "order_number": (o.order_number or "").strip(),
+        "order_date": _bill_dot_date(o.order_date),
+        "po_number": (o.po_number or "").strip(),
+        "po_date": _bill_dot_date(o.po_date),
+        "division_line": _measurement_division_line(o),
+        "scheme_line": _measurement_scheme_line(o),
+        "work_name": (o.description or o.project_name or o.work_location or "").strip(),
+    }
+
+
+def details_of_measurement_payload(o, context=None):
+    generated_dt = datetime.now()
+    _auto, _overrides, effective = context or _measurement_context(o)
+    payload = _measurement_meta(o)
+    payload.update({
+        "items": _measurement_items(o),
+        "show_middle": effective.get("show_middle", False),
+        "signatures": effective.get("signatures") or {},
         "generated": generated_dt,
         "filename": f"Details_of_Measurement_{_bill_order_filename(o)}.pdf",
+    })
+    return payload
+
+
+def _measurement_workspace_response(o):
+    auto, overrides, effective = _measurement_context(o)
+    return {
+        "order": {
+            "id": o.id,
+            "order_number": o.order_number or f"order-{o.id}",
+        },
+        "meta": _measurement_meta(o),
+        "item_count": len(_measurement_items(o)),
+        "auto": auto,
+        "overrides": overrides,
+        "effective": effective,
+        "saved": bool(overrides),
+        "download": {"pdf": f"/api/orders/{o.id}/download-details-of-measurement"},
     }
+
+
+@app.get("/api/orders/<int:oid>/measurement")
+@auth_required
+def get_measurement_workspace(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    return jsonify(_measurement_workspace_response(o))
+
+
+@app.put("/api/orders/<int:oid>/measurement")
+@auth_required
+def put_measurement_workspace(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    body = request.get_json(silent=True) or {}
+    auto = measurement_workspace.normalize_document(_measurement_auto(o))
+    existing = measurement_workspace.load_overrides(Setting, o.id)
+    overrides = measurement_workspace.build_overrides_from_body(body, auto, existing)
+    measurement_workspace.save_overrides(db.session, Setting, o.id, overrides)
+    audit("order", o.id, "measurement-save", f"{len(overrides)} saved field(s)")
+    db.session.commit()
+    return jsonify(_measurement_workspace_response(o))
+
+
+@app.delete("/api/orders/<int:oid>/measurement")
+@auth_required
+def delete_measurement_workspace(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    key = f"{measurement_workspace.SETTING_PREFIX}{o.id}"
+    row = Setting.query.filter_by(key=key).first()
+    if row is not None:
+        row.value = "{}"
+    audit("order", o.id, "measurement-reset", "")
+    db.session.commit()
+    return jsonify(_measurement_workspace_response(o))
 
 
 def _send_bill_pdf(payload, builder):
@@ -5613,6 +5780,7 @@ def declaration_payload(o, context=None):
 def _declaration_workspace_response(o):
     auto, overrides, effective = _declaration_context(o)
     saved = bool(overrides)
+    defaults = declaration_workspace.default_content(effective)
     return {
         "order": {
             "id": o.id,
@@ -5621,6 +5789,7 @@ def _declaration_workspace_response(o):
         "auto": auto,
         "overrides": overrides,
         "effective": effective,
+        "defaults": defaults,
         "saved": saved,
         "download": {"pdf": f"/api/orders/{o.id}/download-declaration"},
     }
@@ -11388,8 +11557,8 @@ def upload_company_pad():
     if not f.filename:
         return jsonify({"error": "No file selected"}), 400
     ext = f.filename.rsplit(".", 1)[-1].lower() if "." in f.filename else ""
-    if ext not in PHOTO_EXTENSIONS:
-        return jsonify({"error": "Company pad must be a PNG, JPG, GIF or WEBP image"}), 400
+    if ext not in PAD_EXTENSIONS:
+        return jsonify({"error": "Company pad must be a PNG, JPG, GIF, WEBP image or PDF"}), 400
     data = f.read()
     if len(data) > MAX_FILE_BYTES:
         return jsonify({"error": "Company pad exceeds the 10 MB limit"}), 400
@@ -11412,7 +11581,8 @@ def get_company_pad():
     path = company_pad_file(load_settings().get("company_pad"))
     if not path:
         abort(404)
-    return send_file(path, max_age=86400)
+    mimetype = "application/pdf" if path.suffix.lower() == ".pdf" else None
+    return send_file(path, max_age=86400, mimetype=mimetype)
 
 
 @app.delete("/api/settings/company-pad")

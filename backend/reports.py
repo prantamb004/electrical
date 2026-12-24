@@ -15,15 +15,17 @@ from reportlab.pdfgen import canvas as pdfcanvas
 from reportlab.platypus import (HRFlowable, KeepTogether, Paragraph, SimpleDocTemplate,
                                 Spacer, Table, TableStyle)
 
+import print_theme as pt
 
-OFFICIAL_INK = colors.black
-OFFICIAL_RULE = colors.HexColor("#222222")
-OFFICIAL_MUTED = colors.HexColor("#333333")
-OFFICIAL_GRID = colors.HexColor("#2A2A2A")
-OFFICIAL_HEAD_BG = colors.HexColor("#F2F2F2")
-OFFICIAL_FONT = "Times-Roman"
-OFFICIAL_BOLD = "Times-Bold"
-OFFICIAL_ITALIC = "Times-Italic"
+
+OFFICIAL_INK = pt.INK
+OFFICIAL_RULE = pt.RULE
+OFFICIAL_MUTED = pt.MUTED
+OFFICIAL_GRID = pt.GRID
+OFFICIAL_HEAD_BG = pt.HEAD
+OFFICIAL_FONT = pt.BODY_FONT
+OFFICIAL_BOLD = pt.BOLD_FONT
+OFFICIAL_ITALIC = pt.ITALIC_FONT
 
 
 class OfficialCanvas(pdfcanvas.Canvas):
@@ -163,23 +165,29 @@ def official_styles():
     }
 
 
-def official_table_style(header_rows=1, font_size=8):
-    return TableStyle([
+def official_table_style(header_rows=1, font_size=8, row_count=None):
+    style = [
         ("FONTNAME", (0, 0), (-1, header_rows - 1), OFFICIAL_BOLD),
         ("FONTNAME", (0, header_rows), (-1, -1), OFFICIAL_FONT),
         ("FONTSIZE", (0, 0), (-1, -1), font_size),
-        ("BACKGROUND", (0, 0), (-1, header_rows - 1), OFFICIAL_HEAD_BG),
+        ("BACKGROUND", (0, 0), (-1, header_rows - 1), pt.TEAL_SOFT),
         ("TEXTCOLOR", (0, 0), (-1, -1), OFFICIAL_INK),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("ALIGN", (0, 0), (-1, header_rows - 1), "CENTER"),
         ("GRID", (0, 0), (-1, -1), 0.5, OFFICIAL_GRID),
+        ("BOX", (0, 0), (-1, -1), 0.9, pt.TEAL),
+        ("LINEBELOW", (0, header_rows - 1), (-1, header_rows - 1), 0.9, pt.TEAL),
         ("LEFTPADDING", (0, 0), (-1, -1), 4),
         ("RIGHTPADDING", (0, 0), (-1, -1), 4),
         ("TOPPADDING", (0, 0), (-1, header_rows - 1), 5),
         ("BOTTOMPADDING", (0, 0), (-1, header_rows - 1), 5),
         ("TOPPADDING", (0, header_rows), (-1, -1), 4),
         ("BOTTOMPADDING", (0, header_rows), (-1, -1), 4),
-    ])
+    ]
+    if row_count and row_count > header_rows:
+        for r in range(header_rows + 1, row_count, 2):
+            style.append(("BACKGROUND", (0, r), (-1, r), pt.ALT))
+    return TableStyle(style)
 
 
 def payroll_qty_or_present(row):
@@ -1999,8 +2007,8 @@ def build_mcs_pdf(payload):
         ("RIGHTPADDING", (0, 0), (-1, -1), 5),
         ("TOPPADDING", (0, 0), (-1, -1), 2),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
-        ("BOX", (0, 0), (-1, -1), 0.9, OFFICIAL_GRID),
-        ("LINEBELOW", (0, 0), (-1, 0), 0.7, OFFICIAL_GRID),
+        ("BOX", (0, 0), (-1, -1), 0.9, pt.TEAL),
+        ("LINEBELOW", (0, 0), (-1, 0), 0.7, pt.TEAL),
         ("INNERGRID", (0, 1), (-1, -1), 0.5, OFFICIAL_GRID),
     ]))
     elements.append(header_tbl)
@@ -2018,8 +2026,9 @@ def build_mcs_pdf(payload):
         ("LEFTPADDING", (0, 0), (-1, -1), 5),
         ("TOPPADDING", (0, 0), (-1, -1), 4),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-        ("BOX", (0, 0), (-1, -1), 0.9, OFFICIAL_GRID),
-        ("LINEAFTER", (0, 0), (0, 0), 0.5, OFFICIAL_GRID),
+        ("BOX", (0, 0), (-1, -1), 0.9, pt.TEAL),
+        ("BACKGROUND", (0, 0), (0, 0), pt.TEAL_SOFT),
+        ("LINEAFTER", (0, 0), (0, 0), 0.5, pt.TEAL),
     ]))
     elements.append(sub_tbl)
 
@@ -2094,7 +2103,10 @@ def build_mcs_pdf(payload):
     tbl_a = Table(table_data, colWidths=col_widths, repeatRows=header_rows, splitByRow=1)
     header_last = header_rows - 1
     style_a = [
-        ("GRID", (0, 0), (-1, -1), 0.6, OFFICIAL_GRID),
+        ("GRID", (0, 0), (-1, -1), 0.5, OFFICIAL_GRID),
+        ("BOX", (0, 0), (-1, -1), 0.9, pt.TEAL),
+        ("BACKGROUND", (0, 0), (-1, header_last), pt.TEAL_SOFT),
+        ("LINEBELOW", (0, header_last), (-1, header_last), 0.9, pt.TEAL),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("LEFTPADDING", (0, 0), (-1, -1), 3),
         ("RIGHTPADDING", (0, 0), (-1, -1), 3),
@@ -2160,7 +2172,10 @@ def build_mcs_pdf(payload):
 
         tbl_b = Table(b_data, colWidths=b_widths, repeatRows=b_header_rows, splitByRow=1, hAlign="LEFT")
         style_b = [
-            ("GRID", (0, 0), (-1, -1), 0.6, OFFICIAL_GRID),
+            ("GRID", (0, 0), (-1, -1), 0.5, OFFICIAL_GRID),
+            ("BOX", (0, 0), (-1, -1), 0.9, pt.TEAL),
+            ("BACKGROUND", (0, 0), (-1, b_header_rows - 1), pt.TEAL_SOFT),
+            ("LINEBELOW", (0, b_header_rows - 1), (-1, b_header_rows - 1), 0.9, pt.TEAL),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
             ("LEFTPADDING", (0, 0), (-1, -1), 3),
             ("RIGHTPADDING", (0, 0), (-1, -1), 3),
@@ -2811,12 +2826,15 @@ def _bill_footer_meta(title, generated_text, payload=None, left=28, right_m=28):
     }
 
 
-SMB_INK = colors.HexColor("#111111")
-SMB_MUTED = colors.HexColor("#444444")
-SMB_GRID = colors.HexColor("#BCBCBC")
-SMB_ALT = colors.HexColor("#F7F7F7")
-SMB_CHIP = colors.HexColor("#F2F2F2")
-SMB_CHIP_BORDER = colors.HexColor("#888888")
+SMB_INK = pt.INK
+SMB_MUTED = pt.MUTED
+SMB_GRID = pt.GRID
+SMB_ALT = pt.ALT
+SMB_CHIP = pt.TEAL_SOFT
+SMB_CHIP_BORDER = pt.TEAL
+SMB_TEAL = pt.TEAL
+SMB_TEAL_SOFT = pt.TEAL_SOFT
+SMB_FOOT = pt.FOOT_MUTED
 
 
 def _smb_wrap(text, font, size, width):
@@ -2854,9 +2872,9 @@ def build_smb_pdf(payload):
         "right_m": 45,
         "y": 22,
         "rule": False,
-        "color": colors.HexColor("#555555"),
+        "color": SMB_FOOT,
         "font": "Helvetica",
-        "font_size": 9,
+        "font_size": 8,
         "left_text": f"Generated: {generated_text}",
         "center_text": f"SMB \u00b7 Order No. {footer_order}".strip(),
     })
@@ -2881,16 +2899,18 @@ def build_smb_pdf(payload):
     po_number = str(payload.get("po_number") or "")
 
     def draw_frame():
-        c.setStrokeColor(SMB_INK)
+        c.setStrokeColor(SMB_TEAL)
         c.setFillColor(colors.white)
-        c.setLineWidth(1.5)
+        c.setLineWidth(1.2)
         c.rect(FRAME_L, FRAME_BOT, FRAME_R - FRAME_L, FRAME_TOP - FRAME_BOT, stroke=1, fill=1)
 
     def draw_banner(y_top):
         banner_top = y_top
+        c.setFillColor(SMB_TEAL_SOFT)
+        c.setStrokeColor(SMB_TEAL)
+        c.setLineWidth(0.9)
+        c.rect(CONTENT_L, banner_top - BANNER_H, CONTENT_W, BANNER_H, stroke=1, fill=1)
         c.setFillColor(SMB_INK)
-        c.rect(CONTENT_L, banner_top - BANNER_H, CONTENT_W, BANNER_H, stroke=0, fill=1)
-        c.setFillColor(colors.white)
         c.setFont("Helvetica-Bold", 10.5)
         c.drawString(CONTENT_L + 9, banner_top - 17.2, section_title or "")
         return banner_top - BANNER_H
@@ -2900,14 +2920,14 @@ def build_smb_pdf(payload):
         c.setFillColor(SMB_MUTED)
         c.setFont("Helvetica-Bold", 9)
         c.drawString(CONTENT_L, page_h - 74.2, kicker or "")
-        c.setFillColor(SMB_INK)
+        c.setFillColor(SMB_TEAL)
         c.setFont("Times-Bold", 21)
         c.drawString(CONTENT_L, page_h - 100.5, title or "")
         box_l, box_r = 408.4, 529.9
         box_b, box_t = page_h - 105.4, page_h - 67.1
         c.setFillColor(SMB_CHIP)
-        c.setStrokeColor(SMB_INK)
-        c.setLineWidth(0.75)
+        c.setStrokeColor(SMB_TEAL)
+        c.setLineWidth(0.9)
         c.rect(box_l, box_b, box_r - box_l, box_t - box_b, stroke=1, fill=1)
         c.setFillColor(SMB_MUTED)
         c.setFont("Helvetica-Bold", 10)
@@ -2915,7 +2935,7 @@ def build_smb_pdf(payload):
         c.setFillColor(SMB_INK)
         c.setFont("Helvetica-Bold", 11.5)
         c.drawRightString(box_r - 9.4, page_h - 96.0, po_number)
-        c.setStrokeColor(SMB_INK)
+        c.setStrokeColor(SMB_TEAL)
         c.setLineWidth(1.6)
         c.line(CONTENT_L, page_h - 117.0, CONTENT_R, page_h - 117.0)
         return draw_banner(page_h - 132.8)
@@ -2943,7 +2963,7 @@ def build_smb_pdf(payload):
         nlines = max(1, len(label_lines), len(value_lines))
         row_h = 31.1 + 15.5 * (nlines - 1)
         if table_open and y - row_h < FRAME_BOT + 26:
-            c.setStrokeColor(SMB_INK)
+            c.setStrokeColor(SMB_TEAL)
             c.setLineWidth(0.8)
             c.line(CONTENT_L, y, CONTENT_R, y)
             y = new_page()
@@ -2956,10 +2976,14 @@ def build_smb_pdf(payload):
             c.rect(COL_NUM_X, row_bottom, COL_LABEL_X - COL_NUM_X, row_h, stroke=0, fill=1)
             c.rect(COL_LABEL_X, row_bottom, CONTENT_R - COL_LABEL_X, row_h, stroke=0, fill=1)
         c.setStrokeColor(SMB_GRID)
-        c.setLineWidth(0.7)
+        c.setLineWidth(0.6)
         c.line(CONTENT_L, row_bottom, CONTENT_R, row_bottom)
-        for vx in (CONTENT_L, COL_NUM_X, COL_LABEL_X, CONTENT_R):
+        for vx in (COL_NUM_X, COL_LABEL_X):
             c.line(vx, row_top, vx, row_bottom)
+        c.setStrokeColor(SMB_TEAL)
+        c.setLineWidth(0.8)
+        c.line(CONTENT_L, row_top, CONTENT_L, row_bottom)
+        c.line(CONTENT_R, row_top, CONTENT_R, row_bottom)
         base_y = row_top - 19.3
         c.setFillColor(SMB_INK)
         c.setFont("Helvetica-Bold", 10.5)
@@ -2973,7 +2997,7 @@ def build_smb_pdf(payload):
                 c.drawString(COL_VALUE_X + 0.04, base_y - i * 15.3, line)
         elif str(row.get("id")) in ("8", "9"):
             c.saveState()
-            c.setStrokeColor(colors.HexColor("#555555"))
+            c.setStrokeColor(SMB_MUTED)
             c.setLineWidth(0.8)
             c.setDash([2.5, 2.5], 0)
             c.line(COL_VALUE_X, row_top - 21.3, CONTENT_R - 9.7, row_top - 21.3)
@@ -2983,18 +3007,18 @@ def build_smb_pdf(payload):
             c.setStrokeColor(SMB_CHIP_BORDER)
             c.setLineWidth(0.75)
             c.rect(chip_x, row_top - 25.9, chip_w, 18, stroke=1, fill=1)
-            c.setFillColor(colors.black)
+            c.setFillColor(SMB_INK)
             c.setFont("Helvetica-Bold", 10)
             c.drawString(chip_x + 6.7, row_top - 20.25, chip_text)
         y = row_bottom
         table_open = True
     if table_open:
-        c.setStrokeColor(SMB_INK)
+        c.setStrokeColor(SMB_TEAL)
         c.setLineWidth(0.8)
         c.line(CONTENT_L, y, CONTENT_R, y)
     if not rows:
         y -= 2
-        c.setStrokeColor(SMB_INK)
+        c.setStrokeColor(SMB_TEAL)
         c.setLineWidth(0.8)
         c.line(CONTENT_L, y, CONTENT_R, y)
 
@@ -3042,10 +3066,10 @@ def build_smb_pdf(payload):
                 positions = [165.35, 387.7]
             for pos_x, (designation, office_lines) in zip(positions, blocks):
                 half = 94.85
-                c.setStrokeColor(colors.black)
-                c.setLineWidth(0.8)
+                c.setStrokeColor(SMB_TEAL)
+                c.setLineWidth(0.9)
                 c.line(pos_x - half, sig_line_y, pos_x + half, sig_line_y)
-                c.setFillColor(colors.black)
+                c.setFillColor(SMB_INK)
                 c.setFont("Times-Bold", 11.5)
                 c.drawCentredString(pos_x, sig_line_y - 19.1, designation)
                 c.setFillColor(SMB_MUTED)
@@ -3094,13 +3118,15 @@ def build_abstract_pdf(payload):
     items = list(payload.get("items") or [])
     page_w, page_h = landscape(A4)
     order_no = str(payload.get("order_number") or payload.get("po_number") or "").strip()
-    ink = colors.HexColor("#111111")
-    muted = colors.HexColor("#444444")
-    grid = colors.HexColor("#BCBCBC")
-    alt = colors.HexColor("#F7F7F7")
-    badge_bg = colors.HexColor("#F2F2F2")
-    sub_head = colors.HexColor("#2B2B2B")
-    foot_muted = colors.HexColor("#555555")
+    ink = pt.INK
+    muted = pt.MUTED
+    grid = pt.GRID
+    alt = pt.ALT
+    badge_bg = pt.TEAL_SOFT
+    sub_head = pt.TEAL
+    foot_muted = pt.FOOT_MUTED
+    teal = pt.TEAL
+    teal_soft = pt.TEAL_SOFT
     body_font = "InvUnicode" if _UNICODE_FONT_READY else "Helvetica"
     bold_font = "InvUnicodeBold" if _UNICODE_FONT_READY else "Helvetica-Bold"
     serif_bold = "Times-Bold"
@@ -3130,9 +3156,9 @@ def build_abstract_pdf(payload):
     c.setTitle("ABSTRACT")
 
     def draw_frame():
-        c.setStrokeColor(ink)
+        c.setStrokeColor(teal)
         c.setFillColor(colors.white)
-        c.setLineWidth(1.5)
+        c.setLineWidth(1.2)
         c.rect(29.2, page_h - 559.5, 813.0 - 29.2, 559.5 - 26.2, stroke=1, fill=1)
 
     def draw_header():
@@ -3140,13 +3166,13 @@ def build_abstract_pdf(payload):
         c.setFillColor(muted)
         c.setFont(bold_font, 9)
         c.drawString(40.5, page_h - 43.5, "WBSEDCL  \u00b7  WORK-SCHEDULE BILLING ABSTRACT")
-        c.setFillColor(ink)
+        c.setFillColor(teal)
         c.setFont(serif_bold, 18)
         c.drawString(40.5, page_h - 62.2, "ABSTRACT")
         box_l, box_r = 712.9, 801.4
         box_t, box_b = page_h - 34.9, page_h - 66.4
         c.setFillColor(badge_bg)
-        c.setStrokeColor(ink)
+        c.setStrokeColor(teal)
         c.setLineWidth(0.75)
         c.rect(box_l, box_b, box_r - box_l, box_t - box_b, stroke=1, fill=1)
         c.setFillColor(muted)
@@ -3155,7 +3181,7 @@ def build_abstract_pdf(payload):
         c.setFillColor(ink)
         c.setFont(body_font, 10.5)
         c.drawRightString(793.5, page_h - 60.0, order_no)
-        c.setFillColor(ink)
+        c.setFillColor(teal)
         c.rect(40.5, page_h - 73.5, 801.8 - 40.5, 1.5, stroke=0, fill=1)
 
     col_x = [40.5, 78.8, 223.5, 265.5, 309.0, 356.2, 393.0, 457.5,
@@ -3166,24 +3192,25 @@ def build_abstract_pdf(payload):
     HEAD_BOTTOM = page_h - 137.2
 
     def draw_table_header():
-        c.setFillColor(ink)
-        for x0, x1 in ((40.5, 223.5), (223.5, 356.2), (356.2, 393.0),
-                       (393.0, 457.5), (457.5, 523.5), (523.5, 584.2), (584.2, 801.8)):
-            c.rect(x0, HEAD_GROUP_BOTTOM, x1 - x0, HEAD_TOP - HEAD_GROUP_BOTTOM, stroke=0, fill=1)
+        # Light ink-friendly header band, crisp borders, bold dark text.
+        c.setFillColor(teal_soft)
+        c.rect(40.5, HEAD_BOTTOM, 801.8 - 40.5, HEAD_TOP - HEAD_BOTTOM, stroke=0, fill=1)
+        # subtle divider between the group band and the sub-head band
+        c.setFillColor(pt.HEAD)
         for x0, x1 in ((40.5, 223.5), (356.2, 393.0), (393.0, 457.5), (457.5, 523.5), (523.5, 584.2)):
             c.rect(x0, HEAD_BOTTOM, x1 - x0, HEAD_GROUP_BOTTOM - HEAD_BOTTOM, stroke=0, fill=1)
-        c.setFillColor(sub_head)
-        for x0, x1 in ((223.5, 265.5), (265.5, 309.0), (309.0, 356.2),
-                       (584.2, 657.0), (657.0, 721.5), (721.5, 801.8)):
-            c.rect(x0, HEAD_BOTTOM, x1 - x0, HEAD_GROUP_BOTTOM - HEAD_BOTTOM, stroke=0, fill=1)
-        c.setStrokeColor(muted)
-        c.setLineWidth(1)
+        # crisp group borders
+        c.setStrokeColor(teal)
+        c.setLineWidth(1.0)
         c.line(223.5, HEAD_GROUP_BOTTOM, 356.2, HEAD_GROUP_BOTTOM)
         c.line(584.2, HEAD_GROUP_BOTTOM, 801.8, HEAD_GROUP_BOTTOM)
+        c.line(40.5, HEAD_TOP, 801.8, HEAD_TOP)
+        c.line(40.5, HEAD_BOTTOM, 801.8, HEAD_BOTTOM)
+        c.setStrokeColor(pt.HAIR)
+        c.setLineWidth(0.5)
         for x in col_x:
             c.line(x, HEAD_TOP, x, HEAD_BOTTOM)
-        c.line(40.5, HEAD_BOTTOM, 801.8, HEAD_BOTTOM)
-        c.setFillColor(colors.white)
+        c.setFillColor(ink)
         c.setFont(bold_font, 10)
         c.drawCentredString((223.5 + 356.2) / 2, page_h - 96.0, "Quantity")
         amount_label = "Amount (" + _inv_rupee() + ")" if _UNICODE_FONT_READY else "Amount (Rs.)"
@@ -3271,10 +3298,14 @@ def build_abstract_pdf(payload):
             c.setFillColor(alt)
             c.rect(40.5, row_bot, 801.8 - 40.5, height, stroke=0, fill=1)
         c.setStrokeColor(grid)
-        c.setLineWidth(0.8)
-        for x in col_x:
+        c.setLineWidth(0.6)
+        for x in col_x[1:-1]:
             c.line(x, row_top, x, row_bot)
         c.line(40.5, row_bot, 801.8, row_bot)
+        c.setStrokeColor(teal)
+        c.setLineWidth(0.8)
+        c.line(40.5, row_top, 40.5, row_bot)
+        c.line(801.8, row_top, 801.8, row_bot)
         center_y = (row_top + row_bot) / 2
         num_base = center_y - 4.1
         c.setFillColor(ink)
@@ -3325,17 +3356,17 @@ def build_abstract_pdf(payload):
             solid = kind == "total"
             c.setFillColor(colors.white)
             c.rect(40.5, tbot, 584.2 - 40.5, rh, stroke=0, fill=1)
-            c.setFillColor(ink if solid else alt)
+            c.setFillColor(teal_soft if solid else alt)
             c.rect(584.2, tbot, 801.8 - 584.2, rh, stroke=0, fill=1)
-            c.setStrokeColor(ink if solid else grid)
-            c.setLineWidth(1 if solid else 0.8)
+            c.setStrokeColor(teal if solid else grid)
+            c.setLineWidth(1.0 if solid else 0.6)
             c.line(40.5, tbot, 801.8, tbot)
             c.line(584.2, ttop, 584.2, tbot)
             c.line(721.5, ttop, 721.5, tbot)
             c.line(801.8, ttop, 801.8, tbot)
             c.line(40.5, ttop, 40.5, tbot)
             base = (ttop + tbot) / 2 - 4.2
-            c.setFillColor(colors.white if solid else ink)
+            c.setFillColor(ink)
             c.setFont(bold_font, 10)
             c.drawRightString(716.5, base, label)
             c.drawRightString(796.5, base, _bill_money(amount))
@@ -3344,7 +3375,7 @@ def build_abstract_pdf(payload):
     def draw_words_and_signature():
         WORDS_L, WORDS_T, WORDS_R, WORDS_B = 40.9, page_h - 498.4, 481.9, page_h - 550.9
         c.setFillColor(alt)
-        c.setStrokeColor(ink)
+        c.setStrokeColor(teal)
         c.setLineWidth(0.75)
         c.rect(WORDS_L, WORDS_B, WORDS_R - WORDS_L, WORDS_T - WORDS_B, stroke=1, fill=1)
         c.setFillColor(muted)
@@ -3386,11 +3417,11 @@ def build_abstract_pdf(payload):
             c.setFillColor(muted)
             c.setFont(body_font, 9)
             c.drawCentredString(657.7, page_h - 507.8, cap)
-            c.setStrokeColor(colors.black)
+            c.setStrokeColor(teal)
             c.setLineWidth(1.1)
             c.line(528.8, page_h - 520.9, 785.2, page_h - 520.9)
             if desig:
-                c.setFillColor(colors.black)
+                c.setFillColor(ink)
                 c.setFont(serif_bold, 10.5)
                 c.drawCentredString(657.1, page_h - 534.8, desig)
             if off:
@@ -3420,11 +3451,11 @@ def build_abstract_pdf(payload):
                 cap_last = line_y + (8.8 if compact else 10.5)
                 for ci, cl in enumerate(reversed(cap_lines)):
                     c.drawCentredString(cx, cap_last + ci * cap_lead, cl)
-                c.setStrokeColor(colors.black)
+                c.setStrokeColor(teal)
                 c.setLineWidth(1.1)
                 c.line(cx - line_half, line_y, cx + line_half, line_y)
                 if desig:
-                    c.setFillColor(colors.black)
+                    c.setFillColor(ink)
                     c.setFont(serif_bold, desig_size)
                     c.drawCentredString(cx, line_y - (12.6 if compact else 14.0), desig)
                 if off:
@@ -3450,15 +3481,17 @@ def build_abstract_pdf(payload):
         if ci == last_chunk_idx:
             if chunk and y > TOTAL_TOP + 0.5:
                 c.setStrokeColor(grid)
-                c.setLineWidth(0.8)
+                c.setLineWidth(0.6)
                 for x in col_x:
                     c.line(x, y, x, TOTAL_TOP)
+                c.setStrokeColor(teal)
+                c.setLineWidth(1.0)
                 c.line(40.5, TOTAL_TOP, 801.8, TOTAL_TOP)
             draw_totals()
             draw_words_and_signature()
         else:
-            c.setStrokeColor(grid)
-            c.setLineWidth(0.8)
+            c.setStrokeColor(teal)
+            c.setLineWidth(1.0)
             c.line(40.5, y, 801.8, y)
 
     c.showPage()
@@ -3471,13 +3504,15 @@ def build_declaration_pdf(payload):
     generated = payload.get("generated") or datetime.now()
     generated_text = generated.strftime("%d-%m-%Y %H:%M") if hasattr(generated, "strftime") else str(generated)
     page_w, page_h = A4
-    ink = colors.HexColor("#111111")
-    muted = colors.HexColor("#444444")
-    grid = colors.HexColor("#BCBCBC")
-    alt = colors.HexColor("#F7F7F7")
-    badge_bg = colors.HexColor("#F2F2F2")
-    pill_border = colors.HexColor("#888888")
-    foot_muted = colors.HexColor("#555555")
+    ink = pt.INK
+    muted = pt.MUTED
+    grid = pt.GRID
+    alt = pt.ALT
+    badge_bg = pt.TEAL_SOFT
+    pill_border = pt.TEAL
+    foot_muted = pt.FOOT_MUTED
+    teal = pt.TEAL
+    teal_soft = pt.TEAL_SOFT
     DASH = "\u2013"
     body_font = "InvUnicode" if _UNICODE_FONT_READY else "Helvetica"
     bold_font = "InvUnicodeBold" if _UNICODE_FONT_READY else "Helvetica-Bold"
@@ -3532,8 +3567,8 @@ def build_declaration_pdf(payload):
 
     def frame():
         c.setFillColor(colors.white)
-        c.setStrokeColor(ink)
-        c.setLineWidth(1.5)
+        c.setStrokeColor(teal)
+        c.setLineWidth(1.2)
         c.rect(FRAME_L, FRAME_B, FRAME_R - FRAME_L, FRAME_T - FRAME_B, stroke=1, fill=1)
 
     def header():
@@ -3541,13 +3576,13 @@ def build_declaration_pdf(payload):
         c.setFillColor(muted)
         c.setFont(bold_font, 8.0)
         c.drawString(CONTENT_L, page_h - 50.0, "WBSEDCL \u00b7 WORK EXECUTION & SUPERVISION DECLARATION")
-        c.setFillColor(ink)
+        c.setFillColor(teal)
         c.setFont(serif_bold, 17.5)
         c.drawString(CONTENT_L, page_h - 70.5, "SUPERVISOR DECLARATION")
         box_l, box_r = CONTENT_R - 132.0, CONTENT_R
         box_t, box_b = page_h - 44.0, page_h - 76.0
         c.setFillColor(badge_bg)
-        c.setStrokeColor(ink)
+        c.setStrokeColor(teal)
         c.setLineWidth(1.0)
         c.rect(box_l, box_b, box_r - box_l, box_t - box_b, stroke=1, fill=1)
         c.setFillColor(muted)
@@ -3558,7 +3593,7 @@ def build_declaration_pdf(payload):
         po_fit = fit(po_no or DASH, bold_font, 10.0, box_r - box_l - 16.0)
         c.setFont(bold_font, po_fit)
         c.drawRightString(box_r - 8.0, page_h - 70.0, po_no or DASH)
-        c.setFillColor(ink)
+        c.setFillColor(teal)
         c.rect(CONTENT_L, page_h - 84.0, CONTENT_W, 2.0, stroke=0, fill=1)
 
     header()
@@ -3606,8 +3641,9 @@ def build_declaration_pdf(payload):
     strip_h = 19.0
     c.setFillColor(badge_bg)
     c.rect(CONTENT_L, y - 7.0, CONTENT_W, strip_h, stroke=0, fill=1)
-    c.setFillColor(ink)
+    c.setFillColor(teal)
     c.rect(CONTENT_L, y - 7.0, 3.0, strip_h, stroke=0, fill=1)
+    c.setFillColor(ink)
     c.setFont(bold_font, 9.4)
     c.drawString(CONTENT_L + 10.0, y + 0.2, "SUB: SUPERVISOR DECLARATION")
 
@@ -3622,18 +3658,18 @@ def build_declaration_pdf(payload):
     panel_top = y + 8.0
     mid_x = CONTENT_L + cell_w
     c.setFillColor(alt)
-    c.setStrokeColor(ink)
+    c.setStrokeColor(teal)
     c.setLineWidth(0.9)
     panel_h = row_h * len(panel_rows)
-    c.rect(CONTENT_L, panel_top - panel_h, CONTENT_W, panel_h, stroke=0, fill=1)
+    c.rect(CONTENT_L, panel_top - panel_h, CONTENT_W, panel_h, stroke=1, fill=1)
     c.setStrokeColor(grid)
-    c.setLineWidth(0.8)
+    c.setLineWidth(0.6)
     for ri in range(len(panel_rows) + 1):
         c.line(CONTENT_L, panel_top - ri * row_h, CONTENT_R, panel_top - ri * row_h)
     c.line(CONTENT_L, panel_top, CONTENT_L, panel_top - panel_h)
     c.line(CONTENT_R, panel_top, CONTENT_R, panel_top - panel_h)
-    c.setStrokeColor(ink)
-    c.setLineWidth(1.0)
+    c.setStrokeColor(teal)
+    c.setLineWidth(0.9)
     c.line(mid_x, panel_top, mid_x, panel_top - panel_h)
     for ri, (lbl1, v1, lbl2, v2) in enumerate(panel_rows):
         row_top = panel_top - ri * row_h
@@ -3650,110 +3686,112 @@ def build_declaration_pdf(payload):
             c.drawString(x0 + 8.0, base_val, value)
 
     y = panel_top - panel_h - 24.0
-    # Body
-    body_size = 10.0
-    lead = 15.0
+    # Body (salutation + declaration paragraph + closing line)
+    def payload_text(key, default):
+        raw = payload.get(key)
+        if raw is None:
+            return default
+        return str(raw).replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+
+    default_body = (
+        f"I, {val('supervisor_name') or DASH}, engaged against "
+        f"{val('engaged_against') or 'I. S. Enterprise'} "
+        f"(holding supervisor licence S.C.C. No. {val('scc_no') or DASH} "
+        f"Valid Up To {val('licence_valid') or DASH}), "
+        f"hereby declare that the work as per the above-mentioned P.O. No. "
+        f"{val('po_no') or DASH} under {val('recipient_division') or DASH} "
+        "has been executed under my direct supervision in accordance with "
+        "W.B.S.E.D.C.L. norms and completed as per I.E. rules."
+    )
+    salutation = payload_text("salutation", "Dear Sir,")
+    declaration_body = payload_text("declaration_body", default_body)
+    closing_line = payload_text(
+        "closing_line",
+        "This is for your kind information and taking necessary action, please.",
+    )
+
+    def _body_lines(font, size):
+        body_lines = []
+        for part in declaration_body.split("\n"):
+            if part.strip():
+                body_lines.extend(wrap(part, font, size, CONTENT_W))
+            else:
+                body_lines.append("")
+        return body_lines
+
+    def _content_layout(size):
+        lead = round(size * 1.5, 2)
+        sal_lines = wrap(salutation, body_font, size, CONTENT_W) if salutation.strip() else []
+        body_lines = _body_lines(body_font, size) if declaration_body.strip() else []
+        close_lines = wrap(closing_line, body_font, size, CONTENT_W) if closing_line.strip() else []
+        cursor = y
+        sal_y = cursor
+        if sal_lines:
+            cursor -= (len(sal_lines) - 1) * lead
+            cursor -= lead + 6.0
+        body_y = cursor
+        if body_lines:
+            cursor -= (len(body_lines) - 1) * lead
+            cursor -= lead + 9.0
+        close_y = cursor
+        if close_lines:
+            cursor -= (len(close_lines) - 1) * lead
+            cursor -= lead + 12.0
+        else:
+            cursor -= 12.0
+        return {
+            "size": size, "lead": lead, "sal_lines": sal_lines, "body_lines": body_lines,
+            "close_lines": close_lines, "sal_y": sal_y, "body_y": body_y,
+            "close_y": close_y, "end_y": cursor,
+        }
+
+    min_body_bottom = FRAME_B + 210.0
+    layout = _content_layout(10.0)
+    for candidate in (9.6, 9.2, 8.8, 8.4, 8.0, 7.6, 7.2, 6.8):
+        if layout["end_y"] >= min_body_bottom:
+            break
+        layout = _content_layout(candidate)
+
+    body_size = layout["size"]
+    lead = layout["lead"]
     c.setFillColor(ink)
     c.setFont(body_font, body_size)
-    c.drawString(CONTENT_L, y, "Dear Sir,")
-    y -= 21.0
-
-    prefix = f"I, {supervisor_name or DASH}, engaged against {engaged_against or DASH} (holding supervisor licence "
-    scc_text = f"S.C.C. No. {scc_no or DASH}"
-    mid_text = ""
-    valid_text = f"Valid Up To {licence_valid or DASH}"
-    suffix = (
-        f"), hereby declare that the work as per the above-mentioned P.O. No. {po_no or DASH} "
-        f"under {recipient_division or DASH} has been executed under my direct supervision in "
-        "accordance with W.B.S.E.D.C.L. norms and completed as per I.E. rules."
-    )
-    pill_pad = 4.0
-    pill_font = bold_font
-    pill_size = 9.2
-
-    def pill_width(text):
-        return pdfmetrics.stringWidth(text, pill_font, pill_size) + pill_pad * 2
-
-    tokens = [
-        ("text", prefix),
-        ("pill", scc_text),
-        ("text", mid_text),
-        ("pill", valid_text),
-        ("text", suffix),
-    ]
-    max_w = CONTENT_W
-    cur_x = CONTENT_L
-    cur_line = 0
-    line_start = y
-
-    def flush_newline():
-        nonlocal cur_line, cur_x
-        cur_line += 1
-        cur_x = CONTENT_L
-
-    def base_y():
-        return line_start - cur_line * lead
-
-    for kind, value in tokens:
-        if kind == "pill":
-            w = pill_width(value)
-            if cur_x + w > CONTENT_L + max_w:
-                flush_newline()
-            py = base_y()
-            c.setFillColor(badge_bg)
-            c.setStrokeColor(pill_border)
-            c.setLineWidth(0.6)
-            c.roundRect(cur_x, py - 2.6, w, 12.6, 2.0, stroke=1, fill=1)
-            c.setFillColor(ink)
-            c.setFont(pill_font, pill_size)
-            c.drawString(cur_x + pill_pad, py, value)
-            cur_x += w + 0.4
-        else:
-            lead_space = ""
-            if cur_x > CONTENT_L and not value.startswith((" ", ",", ".", ")", ";")):
-                lead_space = " "
-            value = lead_space + value
-            words = value.split(" ")
-            c.setFillColor(ink)
-            c.setFont(body_font, body_size)
-            for wi, word in enumerate(words):
-                piece = word if wi == 0 else " " + word
-                pw = pdfmetrics.stringWidth(piece, body_font, body_size)
-                if cur_x + pw > CONTENT_L + max_w and cur_x > CONTENT_L:
-                    flush_newline()
-                    piece = word
-                    pw = pdfmetrics.stringWidth(piece, body_font, body_size)
-                c.drawString(cur_x, base_y(), piece)
-                cur_x += pw
-    y = base_y() - 24.0
-
-    # Closing line
-    closing = "This is for your kind information and taking necessary action, please."
-    for line in wrap(closing, body_font, body_size, CONTENT_W):
-        c.setFillColor(ink)
-        c.setFont(body_font, body_size)
-        c.drawString(CONTENT_L, y, line)
-        y -= lead
-    y -= 12.0
+    for i, line in enumerate(layout["sal_lines"]):
+        c.drawString(CONTENT_L, layout["sal_y"] - i * lead, line)
+    for i, line in enumerate(layout["body_lines"]):
+        if not line:
+            continue
+        c.drawString(CONTENT_L, layout["body_y"] - i * lead, line)
+    for i, line in enumerate(layout["close_lines"]):
+        c.drawString(CONTENT_L, layout["close_y"] - i * lead, line)
+    y = layout["end_y"]
 
     # Credentials strip
     strip_top = y
     head_h = 17.0
     row_h2 = 21.0
     col_w = CONTENT_W / 3.0
+    c.setFillColor(teal_soft)
+    c.setStrokeColor(teal)
+    c.setLineWidth(0.75)
+    c.rect(CONTENT_L, strip_top - head_h, CONTENT_W, head_h, stroke=1, fill=1)
     c.setFillColor(ink)
-    c.rect(CONTENT_L, strip_top - head_h, CONTENT_W, head_h, stroke=0, fill=1)
-    c.setFillColor(colors.white)
     c.setFont(bold_font, 7.6)
     heads = ("SUPERVISOR NAME", "S.C.C. LICENCE NO.", "VALID UP TO")
     for i, head in enumerate(heads):
         cx = CONTENT_L + i * col_w
         c.drawString(cx + 8.0, strip_top - 11.4, head)
     row_top = strip_top - head_h
-    c.setFillColor(alt)
     c.setStrokeColor(grid)
-    c.setLineWidth(0.8)
+    c.setLineWidth(0.5)
+    c.line(CONTENT_L + col_w, strip_top, CONTENT_L + col_w, row_top)
+    c.line(CONTENT_L + col_w * 2, strip_top, CONTENT_L + col_w * 2, row_top)
+    c.setFillColor(alt)
+    c.setStrokeColor(teal)
+    c.setLineWidth(0.75)
     c.rect(CONTENT_L, row_top - row_h2, CONTENT_W, row_h2, stroke=1, fill=1)
+    c.setStrokeColor(grid)
+    c.setLineWidth(0.5)
     c.line(CONTENT_L + col_w, row_top, CONTENT_L + col_w, row_top - row_h2)
     c.line(CONTENT_L + col_w * 2, row_top, CONTENT_L + col_w * 2, row_top - row_h2)
     vals = (supervisor_name or DASH, scc_no or DASH, licence_valid or DASH)
@@ -3796,11 +3834,11 @@ def build_declaration_pdf(payload):
     c.drawCentredString(sig_cx, y - 21.0, "(Signature of Supervisor)")
     c.setFillColor(ink)
     line_y = y - 40.0
-    c.setStrokeColor(colors.black)
+    c.setStrokeColor(teal)
     c.setLineWidth(1.1)
     c.line(sig_left, line_y, CONTENT_R, line_y)
     ty = line_y - 14.0
-    c.setFillColor(colors.black)
+    c.setFillColor(ink)
     c.setFont(serif_bold, 10.8)
     name_fit = fit(supervisor_name or DASH, serif_bold, 10.8, sig_w)
     c.setFont(serif_bold, name_fit)
@@ -3825,13 +3863,15 @@ def build_certificate_pdf(payload):
     generated = payload.get("generated") or datetime.now()
     generated_text = generated.strftime("%d-%m-%Y %H:%M") if hasattr(generated, "strftime") else str(generated)
     page_w, page_h = A4
-    ink = colors.HexColor("#111111")
-    muted = colors.HexColor("#444444")
-    grid = colors.HexColor("#BCBCBC")
-    alt = colors.HexColor("#F7F7F7")
-    badge_bg = colors.HexColor("#F2F2F2")
-    pill_border = colors.HexColor("#888888")
-    foot_muted = colors.HexColor("#555555")
+    ink = pt.INK
+    muted = pt.MUTED
+    grid = pt.GRID
+    alt = pt.ALT
+    badge_bg = pt.TEAL_SOFT
+    pill_border = pt.TEAL
+    foot_muted = pt.FOOT_MUTED
+    teal = pt.TEAL
+    teal_soft = pt.TEAL_SOFT
     DASH = "\u2013"
     body_font = "InvUnicode" if _UNICODE_FONT_READY else "Helvetica"
     bold_font = "InvUnicodeBold" if _UNICODE_FONT_READY else "Helvetica-Bold"
@@ -3930,8 +3970,8 @@ def build_certificate_pdf(payload):
 
     def draw_frame():
         c.setFillColor(colors.white)
-        c.setStrokeColor(ink)
-        c.setLineWidth(1.5)
+        c.setStrokeColor(teal)
+        c.setLineWidth(1.2)
         c.rect(FRAME_L, FRAME_B, FRAME_R - FRAME_L, FRAME_T - FRAME_B, stroke=1, fill=1)
 
     def draw_page_top():
@@ -3939,13 +3979,13 @@ def build_certificate_pdf(payload):
         c.setFillColor(muted)
         c.setFont(bold_font, 8.0)
         c.drawString(CONTENT_L, page_h - 50.0, eyebrow)
-        c.setFillColor(ink)
+        c.setFillColor(teal)
         c.setFont(serif_bold, 17.5)
         c.drawString(CONTENT_L, page_h - 70.5, title)
         box_l, box_r = CONTENT_R - 132.0, CONTENT_R
         box_t, box_b = page_h - 44.0, page_h - 76.0
         c.setFillColor(badge_bg)
-        c.setStrokeColor(ink)
+        c.setStrokeColor(teal)
         c.setLineWidth(1.0)
         c.rect(box_l, box_b, box_r - box_l, box_t - box_b, stroke=1, fill=1)
         c.setFillColor(muted)
@@ -3956,14 +3996,15 @@ def build_certificate_pdf(payload):
         value_fit = fit(badge_value or DASH, bold_font, 10.0, box_r - box_l - 16.0, 7.0)
         c.setFont(bold_font, value_fit)
         c.drawRightString(box_r - 8.0, page_h - 70.0, badge_value or DASH)
-        c.setFillColor(ink)
+        c.setFillColor(teal)
         c.rect(CONTENT_L, page_h - 84.0, CONTENT_W, 2.0, stroke=0, fill=1)
         strip_y = page_h - 104.0
         strip_h = 19.0
         c.setFillColor(badge_bg)
         c.rect(CONTENT_L, strip_y - 7.0, CONTENT_W, strip_h, stroke=0, fill=1)
-        c.setFillColor(ink)
+        c.setFillColor(teal)
         c.rect(CONTENT_L, strip_y - 7.0, 3.0, strip_h, stroke=0, fill=1)
+        c.setFillColor(ink)
         c.setFont(bold_font, 9.4)
         c.drawString(CONTENT_L + 10.0, strip_y + 0.2, subhead)
 
@@ -4067,9 +4108,11 @@ def build_certificate_pdf(payload):
         row_h = body_size + 2 * cell_pad
         head_h = row_h
         head_size = max(body_size - 2.0, 7.0)
+        c.setFillColor(teal_soft)
+        c.setStrokeColor(teal)
+        c.setLineWidth(0.75)
+        c.rect(text_x, top - head_h, text_w, head_h, stroke=1, fill=1)
         c.setFillColor(ink)
-        c.rect(text_x, top - head_h, text_w, head_h, stroke=0, fill=1)
-        c.setFillColor(colors.white)
         c.setFont(bold_font, head_size)
         cx = text_x
         for ci, head in enumerate(("SL.", "SRN NO.", "RETURN DATE")):
@@ -4109,8 +4152,8 @@ def build_certificate_pdf(payload):
             ("TOTAL CLAUSES", str(total_clauses)),
         )
         cell_w = CONTENT_W / 4.0
-        c.setFillColor(alt)
-        c.setStrokeColor(ink)
+        c.setFillColor(teal_soft)
+        c.setStrokeColor(teal)
         c.setLineWidth(0.8)
         c.rect(CONTENT_L, top - summary_h, CONTENT_W, summary_h, stroke=1, fill=1)
         for i, (label, value) in enumerate(summary):
@@ -4310,7 +4353,7 @@ def build_certificate_pdf(payload):
         x0 = CONTENT_L + si * (block_w + gap)
         x1 = x0 + block_w
         cx = (x0 + x1) / 2.0
-        c.setStrokeColor(colors.black)
+        c.setStrokeColor(teal)
         c.setLineWidth(1.1)
         c.line(x0, SIG_LINE_Y, x1, SIG_LINE_Y)
         ty = SIG_LINE_Y - 13.5
@@ -4358,81 +4401,396 @@ def build_certificate_pdf(payload):
     return buf
 
 
+def _dom_qty(value, unit=""):
+    """Format quantities: 3 decimals for fractional units, plain integers for counts."""
+    if value in (None, ""):
+        return ""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if abs(number) < 1e-9:
+        return "0"
+    unit_key = (unit or "").strip().upper()
+    integer_units = {"NOS", "NO", "NOS.", "SET", "SETS", "EA", "EACH", "JOB", "LS", "LOT", "PAIR", "KG"}
+    if unit_key in integer_units or abs(number - round(number)) < 1e-9:
+        return str(int(round(number)))
+    return f"{number:.3f}"
+
+
 def build_details_of_measurement_pdf(payload):
     generated = payload.get("generated") or datetime.now()
     generated_text = generated.strftime("%d-%m-%Y %H:%M") if hasattr(generated, "strftime") else str(generated)
+    page_w, page_h = A4
+    teal = colors.HexColor("#0F3D34")
+    teal_soft = colors.HexColor("#E6F0EE")
+    ink = colors.HexColor("#12211F")
+    muted = colors.HexColor("#4A5D59")
+    grid = colors.HexColor("#C9D6D2")
+    alt = colors.HexColor("#F6FAF9")
+    foot_muted = colors.HexColor("#555555")
+    DASH = "\u2013"
+    body_font = "InvUnicode" if _UNICODE_FONT_READY else "Helvetica"
+    bold_font = "InvUnicodeBold" if _UNICODE_FONT_READY else "Helvetica-Bold"
+    serif_bold = "Times-Bold"
+
+    def val(key, fallback=""):
+        text = " ".join(str(payload.get(key) or "").split())
+        return text or fallback
+
+    order_no = val("order_number")
+    order_date = val("order_date")
+    po_no = val("po_number")
+    po_date = val("po_date")
+    division = val("division_line")
+    scheme = val("scheme_line")
+    work_name = val("work_name")
+    agency = val("agency_name", "M/S I. S. ENTERPRISE")
+    client = val("client_name", "W.B.S.E.D.C.L.")
     items = payload.get("items") or []
+    show_middle = bool(payload.get("show_middle"))
+    sigs = payload.get("signatures") if isinstance(payload.get("signatures"), dict) else {}
+
     buf = io.BytesIO()
-    base = official_styles()
-    title_style = base["title"]
-    cell = base["cell"]
-    cell_c = base["cell_c"]
-    cell_r = base["cell_r"]
-    head = base["head"]
-    sig = base["sig"]
-    sig_sub = base["sig_sub"]
-    headers = [
-        "Item No as per PO",
-        "Brief Description of Work Schedule",
-        "Unit",
-        "Quantity as per Final PO",
-        "Measured Quantity",
-        "Remarks",
-    ]
-    data = [[Paragraph(h, head) for h in headers]]
-    for item in items:
-        data.append([
-            Paragraph(str(item.get("item_no") or ""), cell_c),
-            Paragraph(item.get("description") or "", cell),
-            Paragraph(item.get("unit") or "", cell_c),
-            Paragraph(_bill_qty(item.get("po_qty")), cell_r),
-            Paragraph(_bill_qty(item.get("measured_qty")), cell_r),
-            Paragraph(item.get("remarks") or "", cell),
-        ])
-    usable = A4[0] - 64
-    widths = [usable * x for x in (0.12, 0.38, 0.08, 0.14, 0.14, 0.14)]
-    table = Table(data, colWidths=widths, repeatRows=1)
-    table.setStyle(official_table_style(header_rows=1, font_size=8))
-    contractor = payload.get("contractor_name") or ""
-    office = payload.get("office_line") or ""
-    left_sig = [
-        Spacer(1, 36),
-        Paragraph(contractor, sig) if contractor else Spacer(1, 12),
-        Paragraph("(Signature of Agency accepting Measurement )", sig_sub),
-    ]
-    right_sig = [
-        Spacer(1, 36),
-        Paragraph("(Signature of Engineer undertaking Measurement)", sig_sub),
-        Paragraph("A.E. & S.M.", sig),
-        Paragraph(office.replace("\n", "<br/>"), sig_sub) if office else Spacer(1, 1),
-    ]
-    sig_table = Table(
-        [[left_sig, right_sig]],
-        colWidths=[usable / 2, usable / 2],
+    c = OfficialCanvas(buf, pagesize=A4, footer_meta={
+        "left": 44,
+        "right_m": 44,
+        "y": 26,
+        "rule": False,
+        "color": foot_muted,
+        "font": body_font,
+        "font_size": 7.8,
+        "left_text": f"Generated: {generated_text}",
+        "center_text": f"Details of Measurement \u00b7 {order_no}" if order_no else "Details of Measurement",
+        "right_template": "Page {page} of {total}",
+    })
+    c.setTitle("DETAILS OF MEASUREMENT")
+
+    FRAME_L, FRAME_R = 36.0, page_w - 36.0
+    FRAME_T, FRAME_B = page_h - 30.0, 50.0
+    CONTENT_L, CONTENT_R = FRAME_L + 12.0, FRAME_R - 12.0
+    CONTENT_W = CONTENT_R - CONTENT_L
+
+    def wrap(text, font, size, width):
+        return _smb_wrap(text, font, size, width)
+
+    def fit(text, font, size, width, min_size=6.0):
+        _txt, s = _fit_line(text, font, size, width, min_size)
+        return s
+
+    def draw_frame():
+        c.setFillColor(colors.white)
+        c.setStrokeColor(teal)
+        c.setLineWidth(1.2)
+        c.rect(FRAME_L, FRAME_B, FRAME_R - FRAME_L, FRAME_T - FRAME_B, stroke=1, fill=1)
+
+    def draw_header():
+        draw_frame()
+        # Compact identity strip
+        c.setFillColor(muted)
+        c.setFont(body_font, 7.4)
+        c.drawString(CONTENT_L, page_h - 46.0, agency)
+        c.drawRightString(CONTENT_R, page_h - 46.0, client)
+        # Centered title with accent underline
+        c.setFillColor(teal)
+        c.setFont(serif_bold, 16.5)
+        c.drawCentredString((CONTENT_L + CONTENT_R) / 2.0, page_h - 67.5, "DETAILS OF MEASUREMENT")
+        title_w = pdfmetrics.stringWidth("DETAILS OF MEASUREMENT", serif_bold, 16.5)
+        mid = (CONTENT_L + CONTENT_R) / 2.0
+        c.setStrokeColor(teal)
+        c.setLineWidth(1.4)
+        c.line(mid - title_w / 2.0, page_h - 73.0, mid + title_w / 2.0, page_h - 73.0)
+        c.setStrokeColor(grid)
+        c.setLineWidth(0.5)
+        c.line(CONTENT_L, page_h - 79.0, CONTENT_R, page_h - 79.0)
+
+    # ---- metadata grid geometry ----
+    META_LABEL_W = 74.0
+    META_ROW_H = 18.0
+    META_TOP = page_h - 88.0
+    work_label_w = pdfmetrics.stringWidth("Name of Work / Subject", bold_font, 7.0) + 12.0
+    work_text_w = CONTENT_W - (6.0 + work_label_w) - 6.0
+    work_lines = wrap(work_name, body_font, 8.6, work_text_w) if work_name else [DASH]
+    work_row_h = max(META_ROW_H, len(work_lines) * 10.4 + 8.0)
+    META_ROWS = (
+        (("Order No.", order_no or DASH), ("Order Date", order_date or DASH)),
+        (("PO No.", po_no or DASH), ("PO Date", po_date or DASH)),
+        (("Division / CCC", division or DASH), ("Scheme / ERP ID", scheme or DASH)),
     )
-    sig_table.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 8),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-        ("TOPPADDING", (0, 0), (-1, -1), 8),
-    ]))
-    story = [
-        Paragraph("DETAILS OF MEASUREMENT", title_style),
-        table,
-        Spacer(1, 28),
-        KeepTogether([sig_table]),
-    ]
-    doc = SimpleDocTemplate(
-        buf, pagesize=A4,
-        leftMargin=32, rightMargin=32, topMargin=24, bottomMargin=32,
-        title="DETAILS OF MEASUREMENT",
-    )
-    doc.build(
-        story,
-        canvasmaker=official_canvasmaker(
-            _bill_footer_meta("DETAILS OF MEASUREMENT", generated_text, payload, 32, 32), A4,
-        ),
-    )
+    meta_height = META_ROW_H * len(META_ROWS) + work_row_h
+    META_BOTTOM = META_TOP - meta_height
+
+    def draw_meta_box():
+        c.setFillColor(colors.white)
+        c.setStrokeColor(teal)
+        c.setLineWidth(0.9)
+        c.rect(CONTENT_L, META_BOTTOM, CONTENT_W, meta_height, stroke=1, fill=1)
+        half = CONTENT_W / 2.0
+        # horizontal dividers
+        for ri in range(1, len(META_ROWS) + 2):
+            y = META_TOP - (ri * META_ROW_H if ri <= len(META_ROWS) else META_ROW_H * len(META_ROWS) + work_row_h)
+            if ri == len(META_ROWS) + 1:
+                y = META_BOTTOM
+            c.setStrokeColor(grid)
+            c.setLineWidth(0.5)
+            c.line(CONTENT_L, y, CONTENT_R, y)
+        for row_i, row in enumerate(META_ROWS):
+            y_top = META_TOP - row_i * META_ROW_H
+            if row_i == 0:
+                pass
+            # label/value pairs
+            for col_i, (label, value) in enumerate(row):
+                x0 = CONTENT_L + col_i * half
+                if col_i == 1:
+                    c.setStrokeColor(grid)
+                    c.setLineWidth(0.5)
+                    c.line(x0, y_top, x0, y_top - META_ROW_H)
+                c.setFillColor(muted)
+                c.setFont(bold_font, 7.0)
+                c.drawString(x0 + 6.0, y_top - 11.6, label)
+                c.setFillColor(ink)
+                label_w = pdfmetrics.stringWidth(label, bold_font, 7.0) + 10.0
+                val_x = x0 + 6.0 + label_w
+                val_w = x0 + half - 6.0 - val_x
+                val_fit = fit(value, body_font, 8.4, val_w)
+                c.setFont(body_font, val_fit)
+                c.drawString(val_x, y_top - 11.8, value)
+        # Name of Work full-width row
+        wy_top = META_TOP - META_ROW_H * len(META_ROWS)
+        c.setFillColor(muted)
+        c.setFont(bold_font, 7.0)
+        c.drawString(CONTENT_L + 6.0, wy_top - 11.6, "Name of Work / Subject")
+        c.setFillColor(ink)
+        c.setFont(body_font, 8.6)
+        for li, line in enumerate(work_lines):
+            c.drawString(CONTENT_L + 6.0 + work_label_w, wy_top - 11.6 - li * 10.4, line)
+
+    # ---- table geometry ----
+    TABLE_TOP_PAD = 10.0
+    HEAD_H = 30.0
+    BODY_SIZE = 8.4
+    BODY_LEAD = 10.6
+    CELL_PAD_X = 4.0
+    CELL_PAD_Y = 4.2
+    cols = (0.075, 0.36, 0.07, 0.135, 0.15, 0.21)
+    col_w = [CONTENT_W * x for x in cols]
+    col_x = [CONTENT_L]
+    for w in col_w[:-1]:
+        col_x.append(col_x[-1] + w)
+    TABLE_R = col_x[-1] + col_w[-1]
+
+    def draw_table_header(top):
+        c.setFillColor(teal_soft)
+        c.setStrokeColor(teal)
+        c.setLineWidth(0.6)
+        c.rect(CONTENT_L, top - HEAD_H, CONTENT_W, HEAD_H, stroke=1, fill=1)
+        heads = (
+            ("Sl. No.", "center"),
+            ("Brief Description of Work Schedule", "left"),
+            ("Unit", "center"),
+            ("Qty as per Final PO", "center"),
+            ("Measured Quantity", "center"),
+            ("Remarks", "left"),
+        )
+        for ci, (label, align) in enumerate(heads):
+            x0, cw = col_x[ci], col_w[ci]
+            size = 7.4
+            lines = wrap(label, bold_font, size, cw - 6.0)
+            lh = 8.6
+            block_h = len(lines) * lh
+            ly = top - (HEAD_H - block_h) / 2.0 - (lh - size) / 2.0 - size * 0.2
+            c.setFillColor(teal)
+            c.setFont(bold_font, size)
+            for li, ln in enumerate(lines):
+                if align == "center":
+                    c.drawCentredString(x0 + cw / 2.0, ly - li * lh, ln)
+                else:
+                    c.drawString(x0 + 4.0, ly - li * lh, ln)
+            if ci > 0:
+                c.setStrokeColor(teal)
+                c.setLineWidth(0.45)
+                c.line(x0, top - HEAD_H, x0, top)
+
+    def row_lines(item):
+        desc = str(item.get("description") or "").strip()
+        rem = str(item.get("remarks") or "").strip()
+        desc_lines = wrap(desc, body_font, BODY_SIZE, col_w[1] - CELL_PAD_X * 2) if desc else [""]
+        rem_lines = wrap(rem, body_font, BODY_SIZE, col_w[5] - CELL_PAD_X * 2) if rem else [""]
+        return desc_lines, rem_lines
+
+    def row_height(item):
+        d_lines, r_lines = row_lines(item)
+        return max(len(d_lines), len(r_lines), 1) * BODY_LEAD + CELL_PAD_Y * 2
+
+    def draw_row(top, item, idx, shaded):
+        dl, rl = row_lines(item)
+        rh = max(len(dl), len(rl), 1) * BODY_LEAD + CELL_PAD_Y * 2
+        c.setFillColor(alt if shaded else colors.white)
+        c.setStrokeColor(grid)
+        c.setLineWidth(0.5)
+        c.rect(CONTENT_L, top - rh, CONTENT_W, rh, stroke=1, fill=1)
+        for ci in range(len(cols) - 1):
+            c.setStrokeColor(grid)
+            c.setLineWidth(0.45)
+            c.line(col_x[ci + 1], top - rh, col_x[ci + 1], top)
+        c.setFillColor(ink)
+        # Sl. No.
+        c.setFont(body_font, BODY_SIZE)
+        c.drawCentredString(col_x[0] + col_w[0] / 2.0, top - CELL_PAD_Y - BODY_SIZE * 0.82, str(item.get("item_no") or idx))
+        # Description
+        for li, ln in enumerate(dl):
+            if ln:
+                c.drawString(col_x[1] + CELL_PAD_X, top - CELL_PAD_Y - BODY_SIZE * 0.82 - li * BODY_LEAD, ln)
+        # Unit
+        unit = str(item.get("unit") or "").strip()
+        c.drawCentredString(col_x[2] + col_w[2] / 2.0, top - CELL_PAD_Y - BODY_SIZE * 0.82, unit)
+        # Final PO qty
+        po_text = _dom_qty(item.get("po_qty"), unit)
+        c.setFont(bold_font, BODY_SIZE)
+        c.drawRightString(col_x[3] + col_w[3] - CELL_PAD_X, top - CELL_PAD_Y - BODY_SIZE * 0.82, po_text)
+        # Measured qty
+        measured = _dom_qty(item.get("measured_qty"), unit)
+        c.setFont(body_font, BODY_SIZE)
+        c.drawRightString(col_x[4] + col_w[4] - CELL_PAD_X, top - CELL_PAD_Y - BODY_SIZE * 0.82, measured)
+        # Remarks
+        for li, ln in enumerate(rl):
+            if ln:
+                c.drawString(col_x[5] + CELL_PAD_X, top - CELL_PAD_Y - BODY_SIZE * 0.82 - li * BODY_LEAD, ln)
+        return rh
+
+    # ---- signatures (anchored near page bottom) ----
+    SIG_LINE_Y = FRAME_B + 74.0
+    SIGN_MIN = 48.0
+
+    def sig_blocks():
+        blocks = []
+        left = sigs.get("left") or {}
+        right = sigs.get("right") or {}
+        middle = sigs.get("middle") or {}
+        blocks.append(("left", left))
+        if show_middle:
+            blocks.append(("middle", middle))
+        blocks.append(("right", right))
+        return blocks
+
+    def wrap_sig_lines(block, width):
+        lines = []
+        caption = str(block.get("caption") or "").strip()
+        org = str(block.get("org") or "").strip()
+        designation = str(block.get("designation") or "").strip()
+        name = str(block.get("name") or "").strip()
+        office = str(block.get("office") or "").strip()
+        date_line = bool(block.get("date_line"))
+        if org:
+            lines.append(("org", org))
+        if name:
+            lines.append(("name", name))
+        if designation:
+            lines.append(("org", designation))
+        if office:
+            lines.append(("org", office))
+        if caption:
+            lines.append(("caption", caption))
+        if date_line:
+            lines.append(("date", "Date: ____________________"))
+        out = []
+        for kind, text in lines:
+            font = bold_font if kind in ("org", "name") else body_font
+            size = 8.6 if kind in ("org", "name") else 7.6
+            for ln in wrap(text, font, size, width):
+                out.append((kind, ln, font, size))
+        return out
+
+    def draw_signatures():
+        blocks = sig_blocks()
+        n = len(blocks)
+        gap = 18.0
+        col_w_sig = (CONTENT_W - gap * (n - 1)) / n
+        prepared = []
+        max_h = 0.0
+        for bid, block in blocks:
+            wrapped = wrap_sig_lines(block, col_w_sig - 10.0)
+            block_h = 12.0
+            for _kind, _ln, _font, size in wrapped:
+                block_h += size + 2.2
+            max_h = max(max_h, block_h)
+            prepared.append((bid, wrapped))
+        # Anchor the signature group near the lower portion but never past the frame.
+        line_y = max(SIG_LINE_Y, FRAME_B + 14.0 + max_h)
+        line_y = min(line_y, FRAME_T - 80.0)
+        for bi, (_bid, wrapped) in enumerate(prepared):
+            x0 = CONTENT_L + bi * (col_w_sig + gap)
+            line_w = min(col_w_sig - 12.0, 170.0)
+            lx = x0 + (col_w_sig - line_w) / 2.0
+            c.setStrokeColor(ink)
+            c.setLineWidth(0.9)
+            c.line(lx, line_y, lx + line_w, line_y)
+            ty = line_y - 12.0
+            for kind, ln, font, size in wrapped:
+                c.setFillColor(ink if kind in ("org", "name") else muted)
+                c.setFont(font, size)
+                c.drawCentredString(x0 + col_w_sig / 2.0, ty, ln)
+                ty -= size + 2.2
+
+    def draw_summary_strip(top):
+        strip_h = 22.0
+        c.setFillColor(teal_soft)
+        c.setStrokeColor(teal)
+        c.setLineWidth(0.7)
+        c.rect(CONTENT_L, top - strip_h, CONTENT_W, strip_h, stroke=1, fill=1)
+        c.setFillColor(teal)
+        c.setFont(bold_font, 8.2)
+        c.drawString(CONTENT_L + 8.0, top - 14.2, f"Total Items: {len(items)}")
+        c.setFont(body_font, 7.6)
+        c.drawRightString(CONTENT_R - 8.0, top - 14.0, "Details of Measurement \u00b7 Certified measurement record")
+        return strip_h
+
+    # ---- page layout loop ----
+    state = {"page": 0}
+
+    def start_page():
+        state["page"] += 1
+        draw_header()
+        y = META_TOP
+        if state["page"] == 1:
+            draw_meta_box()
+            y = META_BOTTOM
+        y -= TABLE_TOP_PAD
+        draw_table_header(y)
+        return y - HEAD_H
+
+    new_page = False
+    y = start_page()
+    SIGN_RESERVE = 150.0
+    for idx, item in enumerate(items, start=1):
+        rh = row_height(item)
+        if y - rh < FRAME_B + 26.0:
+            c.showPage()
+            y = start_page()
+        y -= rh
+        draw_row(y + rh, item, idx, idx % 2 == 0)
+
+    if not items:
+        c.setFillColor(muted)
+        c.setFont(body_font, 8.6)
+        c.drawString(CONTENT_L + 4.0, y - 16.0, "No measurement items available for this order.")
+        y -= 26.0
+
+    # bottom summary strip pinned after table (flows naturally)
+    if y - 30.0 < FRAME_B + SIGN_RESERVE:
+        c.showPage()
+        y = start_page()
+    y -= 8.0
+    y -= draw_summary_strip(y)
+
+    # signatures on the last page, anchored near the bottom above the footer
+    if y < SIG_LINE_Y + SIGN_MIN + 60.0:
+        # If remaining space is tight, start a fresh page so signatures never clip.
+        pass
+    draw_signatures()
+
+    c.showPage()
+    c.save()
     buf.seek(0)
     return buf
 
@@ -4504,16 +4862,16 @@ def _register_invoice_unicode_font():
 
 
 _UNICODE_FONT_READY = _register_invoice_unicode_font()
-INVOICE_INK = colors.HexColor("#1D293B")
-INVOICE_MUTED = colors.HexColor("#465469")
-INVOICE_DEEP = colors.HexColor("#053744")
-INVOICE_TEAL = colors.HexColor("#0B6576")
-INVOICE_AMBER = colors.HexColor("#D97706")
-INVOICE_AMBER_SOFT = colors.HexColor("#FFFAEB")
-INVOICE_TINT = colors.HexColor("#EDF5F7")
-INVOICE_PALE = colors.HexColor("#FAFAFA")
-INVOICE_LINE = colors.HexColor("#CBD5E1")
-INVOICE_TABLE_HEAD = colors.HexColor("#0E4C56")
+INVOICE_INK = pt.INK
+INVOICE_MUTED = pt.MUTED
+INVOICE_DEEP = pt.TEAL
+INVOICE_TEAL = pt.TEAL
+INVOICE_AMBER = pt.TEAL
+INVOICE_AMBER_SOFT = pt.TEAL_SOFT
+INVOICE_TINT = pt.TEAL_SOFT
+INVOICE_PALE = pt.PAGE
+INVOICE_LINE = pt.GRID
+INVOICE_TABLE_HEAD = pt.TEAL_SOFT
 
 
 def _inv_rupee():
@@ -4522,6 +4880,31 @@ def _inv_rupee():
 
 def _inv_font(bold=False, unicode_ok=False):
     return "Times-Bold" if bold else "Times-Roman"
+
+
+def _render_pdf_first_page_png(path, dpi=300):
+    """Rasterise page 1 of a PDF pad to a crisp PNG for use as a letterhead layer."""
+    try:
+        import pymupdf
+    except Exception:
+        return None
+    try:
+        doc = pymupdf.open(path)
+    except Exception:
+        return None
+    try:
+        if getattr(doc, "page_count", 0) < 1:
+            return None
+        page = doc.load_page(0)
+        pix = page.get_pixmap(dpi=dpi, alpha=False)
+        return pix.tobytes("png")
+    except Exception:
+        return None
+    finally:
+        try:
+            doc.close()
+        except Exception:
+            pass
 
 
 def build_tax_invoice_pdf(payload):
@@ -4542,6 +4925,10 @@ def build_tax_invoice_pdf(payload):
 
     buf = io.BytesIO()
     inv_title = f"GST Tax Invoice {payload.get('invoice_number') or ('DRAFT' if payload.get('draft') else '')}".strip()
+    pad_path = payload.get("company_pad_path") or ""
+    pad_is_pdf = str(pad_path).lower().endswith(".pdf")
+    pad_png_bytes = _render_pdf_first_page_png(pad_path) if pad_is_pdf else None
+    pdf_pad_drawn = False
     c = OfficialCanvas(buf, pagesize=A4, footer_meta={
         **_bill_footer_meta("GST TAX INVOICE", generated_text, payload, left=22, right_m=22),
         "rule": False,
@@ -4558,13 +4945,53 @@ def build_tax_invoice_pdf(payload):
     usable = right - left
     page_no = {"n": 0}
 
-    sl_w, hsn_w, unit_w, rate_w, qty_w = 28, 44, 37, 64, 31
-    amt_w, gst_r_w, gst_a_w = 72, 25, 67
+    def draw_pdf_pad():
+        if not pad_png_bytes:
+            return False
+        try:
+            c.drawImage(
+                ImageReader(io.BytesIO(pad_png_bytes)),
+                0, 0, width=page_w, height=page_h,
+                preserveAspectRatio=False, mask="auto",
+            )
+            return True
+        except Exception:
+            return False
+
+    if draw_pdf_pad():
+        pdf_pad_drawn = True
+        bottom = 90.0
+        c._footer_meta = {**c._footer_meta, "y": 76.0}
+
+    sl_w, hsn_w, unit_w, rate_w, qty_w = 24, 32, 26, 48, 24
+    amt_w, gst_r_w, gst_a_w = 56, 32, 54
     product_w = usable - (sl_w + hsn_w + unit_w + rate_w + qty_w + amt_w + gst_r_w + gst_a_w + gst_r_w + gst_a_w)
     widths = [sl_w, product_w, hsn_w, unit_w, rate_w, qty_w, amt_w, gst_r_w, gst_a_w, gst_r_w, gst_a_w]
     xs = [left]
     for w in widths[:-1]:
         xs.append(xs[-1] + w)
+
+    balanced_tier = len(items) >= 13
+    row_fs = 8.0 if balanced_tier else 8.1
+    row_lead = 9.0
+    row_pad_top, row_pad_bottom = 2.6, 1.6
+    row_min_h = 12.6
+    thead_h = 34
+    party_head_h = 19
+    party_lead_b, party_lead_n = 8.7, 8.5
+    party_gap_y = 0.5
+    party_bottom_pad = 2.2
+    meta_step = 9.0
+    subject_fs, subject_lead = 7.6, 8.8
+    total_h = 20
+    panel_h = 104
+    words_h = 20
+    sign_h = 48
+    gap_section = 4
+    gap_total_panel = 8
+    gap_panel_words = 7
+    gap_words_sign = 7
+    tail_reserve = total_h + gap_total_panel + panel_h + gap_panel_words + words_h + gap_words_sign + sign_h
 
     def set_ink(color=None):
         c.setFillColor(color or INVOICE_INK)
@@ -4633,7 +5060,7 @@ def build_tax_invoice_pdf(payload):
             c.setLineWidth(0.7)
         c.roundRect(x, y, w, h, radius if radius is not None else h / 2, stroke=1 if stroke_color else 0, fill=1)
         c.restoreState()
-        text(x + w / 2, y + h / 2 - size * 0.35, label, font=font or _inv_font(True), size=size, align="center", color=text_color or colors.white)
+        text(x + w / 2, y + h / 2 - size * 0.35, label, font=font or _inv_font(True), size=size, align="center", color=text_color or INVOICE_INK)
 
     def company_initial(name):
         words = "".join(ch if (ch.isalnum() or ch == " ") else " " for ch in (name or "")).split()
@@ -4654,12 +5081,11 @@ def build_tax_invoice_pdf(payload):
         pan = (payload.get("supplier_pan") or "").strip()
 
         badge_x, badge_y, badge_w, badge_h = left, y - 74, 68, 76
-        fill_rect(badge_x, badge_y, badge_x + badge_w, badge_y + badge_h, INVOICE_TEAL, radius=12)
-        fill_rect(badge_x + 4, badge_y + 4, badge_x + badge_w - 4, badge_y + badge_h - 4, colors.white, radius=9)
-        fill_rect(badge_x + 9, badge_y + 9, badge_x + badge_w - 9, badge_y + badge_h - 9, INVOICE_AMBER_SOFT, radius=7)
-        stroke_box(badge_x + 9, badge_y + 9, badge_x + badge_w - 9, badge_y + badge_h - 9, INVOICE_AMBER, width=1.2, radius=7)
+        fill_rect(badge_x, badge_y, badge_x + badge_w, badge_y + badge_h, colors.white, radius=10)
+        stroke_box(badge_x, badge_y, badge_x + badge_w, badge_y + badge_h, INVOICE_TEAL, width=1.2, radius=10)
+        stroke_box(badge_x + 5, badge_y + 5, badge_x + badge_w - 5, badge_y + badge_h - 5, INVOICE_LINE, width=0.6, radius=6)
         text(badge_x + badge_w / 2, badge_y + 42, company_initial(name), font=_inv_font(True), size=22, align="center", color=INVOICE_DEEP)
-        text(badge_x + badge_w / 2, badge_y + 18, "ESTD.", font=_inv_font(True), size=5.5, align="center", color=INVOICE_AMBER)
+        text(badge_x + badge_w / 2, badge_y + 18, "ESTD.", font=_inv_font(True), size=5.5, align="center", color=INVOICE_MUTED)
 
         name_x = badge_x + badge_w + 14
         name_w = 258
@@ -4669,14 +5095,14 @@ def build_tax_invoice_pdf(payload):
 
         reg_w = 164
         reg_x = right - reg_w
-        fill_rect(reg_x, y - 84, right, y - 16, INVOICE_DEEP, radius=7)
-        fill_rect(reg_x, y - 16, right, y, INVOICE_DEEP, radius=0)
-        text(reg_x + 11, y - 30, "TAX & STATUTORY REGISTRATION", font=_inv_font(True), size=6.6, color=colors.HexColor("#FCD34D"))
+        fill_rect(reg_x, y - 84, right, y - 16, INVOICE_TINT, radius=7)
+        stroke_box(reg_x, y - 84, right, y - 16, INVOICE_TEAL, width=0.8, radius=7)
+        text(reg_x + 11, y - 30, "TAX & STATUTORY REGISTRATION", font=_inv_font(True), size=6.6, color=INVOICE_MUTED)
         if gstin:
-            text(reg_x + 11, y - 46, f"GSTIN : {gstin}", font=_inv_font(True), size=9.4, color=colors.white)
+            text(reg_x + 11, y - 46, f"GSTIN : {gstin}", font=_inv_font(True), size=9.4, color=INVOICE_INK)
         if pan:
-            text(reg_x + 11, y - 61, f"PAN : {pan}", font=_inv_font(True), size=9.4, color=colors.white)
-        line(reg_x - 12, y - 16, right, y - 16, INVOICE_AMBER, width=4)
+            text(reg_x + 11, y - 61, f"PAN : {pan}", font=_inv_font(True), size=9.4, color=INVOICE_INK)
+        line(reg_x, y - 16, right, y - 16, INVOICE_TEAL, width=2)
 
         addr_top = y - 84
         fill_rect(left, addr_top - 20, right, addr_top, INVOICE_TINT, radius=5)
@@ -4687,130 +5113,172 @@ def build_tax_invoice_pdf(payload):
         return addr_top - 25
 
     def draw_title_bar(y):
-        h = 32
-        fill_rect(left, y - h, right, y, INVOICE_DEEP, radius=5)
-        text(left + 12, y - h / 2 - 4.5, "GST TAX INVOICE", font=_inv_font(True), size=13, color=colors.white)
+        h = 28
+        fill_rect(left, y - h, right, y, INVOICE_TINT, radius=5)
+        stroke_box(left, y - h, right, y, INVOICE_TEAL, width=0.9, radius=5)
+        fill_rect(left, y - h, left + 4, y, INVOICE_TEAL)
+        text(left + 14, y - h / 2 - 4.2, "GST TAX INVOICE", font=_inv_font(True), size=12.5, color=INVOICE_TEAL)
         order = (payload.get("order_number") or "").strip()
         if order:
-            text(right - 12, y - h / 2 - 4, f"Order No.: {order}", font=_inv_font(True), size=8.8, align="right", color=colors.HexColor("#FCD34D"))
+            text(right - 12, y - h / 2 - 4, f"Order No.: {order}", font=_inv_font(True), size=8.6, align="right", color=INVOICE_INK)
         return y - h
 
-    def draw_party_box(x, y, width, title, lines, bottom_y):
-        stroke_box(x, bottom_y, x + width, y, INVOICE_LINE, width=0.8, radius=4)
-        fill_rect(x, y - 23, x + width, y, INVOICE_TINT, radius=4)
-        fill_rect(x, y - 23, x + width, y - 18, INVOICE_TINT)
-        line(x + 2, y - 23, x + width - 2, y - 23, INVOICE_AMBER, width=1.6)
-        ty = y - 15
-        if len(title) > 30:
-            text(x + 8, ty, title, font=_inv_font(True), size=8.2, color=INVOICE_DEEP)
-        else:
-            text(x + 8, ty, title, font=_inv_font(True), size=8.4, color=INVOICE_DEEP)
-        cursor = y - 35
-        for entry in lines:
+    party_pad_x = 8
+
+    def party_entries(prefix):
+        org = payload.get(prefix + "_org") or ""
+        short = payload.get(prefix + "_short") or ""
+        head = " ".join(p for p in [org, short] if p).strip()
+        raw = [
+            (None, payload.get(prefix + "_name") or "", True),
+            ("Address", head, False, " - "),
+            (None, payload.get(prefix + "_address") or "", False),
+            ("Tel: ", payload.get(prefix + "_phone") or "", False, ""),
+            ("Email: ", payload.get(prefix + "_email") or "", False, ""),
+            ("GST/UID: ", payload.get(prefix + "_gstin") or "", False, ""),
+            ("PAN: ", payload.get(prefix + "_pan") or "", False, ""),
+        ]
+        entries = []
+        for entry in raw:
             label, value, bold = entry[0], entry[1], entry[2]
             sep = entry[3] if len(entry) > 3 else ": "
             value = "" if value is None else str(value).strip()
             if label and label not in ("Address",) and not value:
                 continue
-            if label and sep is not None:
-                content = f"{label}{sep}{value}"
-            else:
-                content = value
-            if not content:
-                continue
+            content = f"{label}{sep}{value}" if (label and sep is not None) else value
+            if content:
+                entries.append((content, bold))
+        return entries
+
+    def party_entries_height(entries, width):
+        height = 0.0
+        for content, bold in entries:
             font = _inv_font(True) if bold else "Times-Roman"
-            weight = 8.8 if bold else 8.1
-            cursor -= draw_wrapped(x + 8, cursor, content, font, weight, width - 16, 8.9)
-            cursor -= 0.8
+            size = 8.5 if bold else 7.9
+            lead = party_lead_b if bold else party_lead_n
+            lines = wrapped(content, font, size, width)
+            height += len(lines) * lead + party_gap_y
+        return height
+
+    def draw_party_box(x, y, width, title, entries, bottom_y):
+        stroke_box(x, bottom_y, x + width, y, INVOICE_TEAL, width=0.8, radius=4)
+        fill_rect(x, y - party_head_h, x + width, y, INVOICE_TINT, radius=4)
+        fill_rect(x, y - party_head_h, x + width, y - party_head_h + 5, INVOICE_TINT)
+        line(x + 2, y - party_head_h, x + width - 2, y - party_head_h, INVOICE_AMBER, width=1.4)
+        ty = y - 13.0
+        title_size = 8.2 if len(title) > 30 else 8.4
+        text(x + party_pad_x, ty, title, font=_inv_font(True), size=title_size, color=INVOICE_DEEP)
+        cursor = y - (party_head_h + 6.5)
+        for content, bold in entries:
+            font = _inv_font(True) if bold else "Times-Roman"
+            size = 8.5 if bold else 7.9
+            lead = party_lead_b if bold else party_lead_n
+            cursor -= draw_wrapped(x + party_pad_x, cursor, content, font, size, width - 16, lead)
+            cursor -= party_gap_y
         return cursor
 
     def draw_meta_box(x, y, width, rows, bottom_y):
-        stroke_box(x, bottom_y, x + width, y, INVOICE_LINE, width=0.8, radius=4)
-        fill_rect(x, y - 23, x + width, y, INVOICE_TINT, radius=4)
-        fill_rect(x, y - 23, x + width, y - 18, INVOICE_TINT)
-        line(x + 2, y - 23, x + width - 2, y - 23, INVOICE_AMBER, width=1.6)
-        text(x + 8, y - 15, "INVOICE & ORDER DETAILS", font=_inv_font(True), size=7.9, color=INVOICE_DEEP)
-        cursor = y - 33
+        stroke_box(x, bottom_y, x + width, y, INVOICE_TEAL, width=0.8, radius=4)
+        fill_rect(x, y - party_head_h, x + width, y, INVOICE_TINT, radius=4)
+        fill_rect(x, y - party_head_h, x + width, y - party_head_h + 5, INVOICE_TINT)
+        line(x + 2, y - party_head_h, x + width - 2, y - party_head_h, INVOICE_AMBER, width=1.4)
+        text(x + party_pad_x, y - 13.0, "INVOICE & ORDER DETAILS", font=_inv_font(True), size=7.9, color=INVOICE_DEEP)
+        cursor = y - (party_head_h + 8.0)
         for label, value in rows:
-            text(x + 8, cursor, label, font="Times-Roman", size=7.2, color=INVOICE_MUTED)
-            text(x + width - 8, cursor, value or "—", font=_inv_font(True), size=7.5, align="right", color=INVOICE_DEEP)
-            cursor -= 9.6
+            text(x + party_pad_x, cursor, label, font="Times-Roman", size=7.4, color=INVOICE_MUTED)
+            text(x + width - party_pad_x, cursor, value or "—", font=_inv_font(True), size=7.6, align="right", color=INVOICE_DEEP)
+            cursor -= meta_step
         return cursor
 
     def draw_subject(y):
         subject = (payload.get("subject") or "").strip()
-        h = 34
+        lines = wrapped(subject, "Times-Roman", subject_fs, usable - 64) if subject else []
+        h = max(21.0, 10 + len(lines) * subject_lead)
         fill_rect(left, y - h, right, y, INVOICE_PALE, radius=4)
         stroke_box(left, y - h, right, y, INVOICE_LINE, width=0.7, radius=4)
         fill_rect(left, y - h, left + 3.5, y, INVOICE_TEAL)
-        text(left + 10, y - 17, "Subject:", font=_inv_font(True), size=8.2, color=INVOICE_DEEP)
-        if subject:
-            draw_wrapped(left + 54, y - 12, subject, "Times-Roman", 7.9, usable - 64, 9.2, color=INVOICE_INK)
+        text(left + 10, y - h / 2 - 2.6, "Subject:", font=_inv_font(True), size=8.0, color=INVOICE_DEEP)
+        if lines:
+            first_base = y - (h - (len(lines) - 1) * subject_lead) / 2 - 2.2
+            draw_wrapped(left + 54, first_base, subject, "Times-Roman", subject_fs, usable - 64, subject_lead, color=INVOICE_INK)
         return y - h
 
     def draw_table_header(y):
-        head_h = 46
+        head_h = thead_h
         y_bot = y - head_h
         fill_rect(left, y_bot, right, y, INVOICE_TABLE_HEAD)
         for x in xs[1:]:
-            line(x, y, x, y_bot, INVOICE_LINE, width=0.45)
-        line(left, y_bot, right, y_bot, INVOICE_LINE, width=0.45)
-        white = colors.white
-        text((xs[0] + xs[1]) / 2, y - 25, "Sl.", font=_inv_font(True), size=7.2, align="center", color=white)
-        text((xs[1] + xs[2]) / 2, y - 19, "Product /", font=_inv_font(True), size=7.6, align="center", color=white)
-        text((xs[1] + xs[2]) / 2, y - 29, "Description", font=_inv_font(True), size=7.6, align="center", color=white)
-        text((xs[2] + xs[3]) / 2, y - 19, "HSN/", font=_inv_font(True), size=7.2, align="center", color=white)
-        text((xs[2] + xs[3]) / 2, y - 29, "SAC", font=_inv_font(True), size=7.2, align="center", color=white)
-        text((xs[3] + xs[4]) / 2, y - 24, "Unit", font=_inv_font(True), size=7.6, align="center", color=white)
-        text((xs[4] + xs[5]) / 2, y - 22, f"Rate ({_inv_rupee()})", font=_inv_font(True), size=7.6, align="center", color=white)
-        text((xs[5] + xs[6]) / 2, y - 24, "Qty", font=_inv_font(True), size=7.6, align="center", color=white)
-        text((xs[6] + xs[7]) / 2, y - 19, "Taxable Val.", font=_inv_font(True), size=7.4, align="center", color=white)
-        text((xs[6] + xs[7]) / 2, y - 29, f"({_inv_rupee()})", font=_inv_font(True), size=7.4, align="center", color=white)
-        line(xs[7], y - 22, right, y - 22, INVOICE_LINE, width=0.45)
-        text((xs[7] + xs[9]) / 2, y - 14, "CGST", font=_inv_font(True), size=8, align="center", color=white)
-        text((xs[9] + right) / 2, y - 14, "SGST", font=_inv_font(True), size=8, align="center", color=white)
-        text((xs[7] + xs[8]) / 2, y - 34, "%", font=_inv_font(True), size=7.2, align="center", color=white)
-        text((xs[8] + xs[9]) / 2, y - 34, f"Amt ({_inv_rupee()})", font=_inv_font(True), size=7.2, align="center", color=white)
-        text((xs[9] + xs[10]) / 2, y - 34, "%", font=_inv_font(True), size=7.2, align="center", color=white)
-        text((xs[10] + right) / 2, y - 34, f"Amt ({_inv_rupee()})", font=_inv_font(True), size=7.2, align="center", color=white)
+            line(x, y, x, y_bot, INVOICE_LINE, width=0.5)
+        line(left, y, right, y, INVOICE_TEAL, width=0.9)
+        line(left, y_bot, right, y_bot, INVOICE_TEAL, width=0.9)
+        line(left, y, left, y_bot, INVOICE_TEAL, width=0.9)
+        line(right, y, right, y_bot, INVOICE_TEAL, width=0.9)
+        ink_c = INVOICE_INK
+        two_a, two_b = y - 12.6, y - 23.8
+        one = y - head_h / 2 - 2.4
+        text((xs[0] + xs[1]) / 2, one, "Sl.", font=_inv_font(True), size=7.2, align="center", color=ink_c)
+        text((xs[1] + xs[2]) / 2, two_a, "Product /", font=_inv_font(True), size=7.5, align="center", color=ink_c)
+        text((xs[1] + xs[2]) / 2, two_b, "Description", font=_inv_font(True), size=7.5, align="center", color=ink_c)
+        text((xs[2] + xs[3]) / 2, two_a, "HSN/", font=_inv_font(True), size=7.1, align="center", color=ink_c)
+        text((xs[2] + xs[3]) / 2, two_b, "SAC", font=_inv_font(True), size=7.1, align="center", color=ink_c)
+        text((xs[3] + xs[4]) / 2, one, "Unit", font=_inv_font(True), size=7.5, align="center", color=ink_c)
+        text((xs[4] + xs[5]) / 2, one, f"Rate ({_inv_rupee()})", font=_inv_font(True), size=7.5, align="center", color=ink_c)
+        text((xs[5] + xs[6]) / 2, one, "Qty", font=_inv_font(True), size=7.5, align="center", color=ink_c)
+        text((xs[6] + xs[7]) / 2, two_a, "Taxable Val.", font=_inv_font(True), size=7.3, align="center", color=ink_c)
+        text((xs[6] + xs[7]) / 2, two_b, f"({_inv_rupee()})", font=_inv_font(True), size=7.3, align="center", color=ink_c)
+        line(xs[7], y - 18, right, y - 18, INVOICE_LINE, width=0.6)
+        text((xs[7] + xs[9]) / 2, two_a, "CGST", font=_inv_font(True), size=8.0, align="center", color=ink_c)
+        text((xs[9] + right) / 2, two_a, "SGST", font=_inv_font(True), size=8.0, align="center", color=ink_c)
+        text((xs[7] + xs[8]) / 2, two_b, "%", font=_inv_font(True), size=7.5, align="center", color=ink_c)
+        text((xs[8] + xs[9]) / 2, two_b, f"Amt ({_inv_rupee()})", font=_inv_font(True), size=7.3, align="center", color=ink_c)
+        text((xs[9] + xs[10]) / 2, two_b, "%", font=_inv_font(True), size=7.5, align="center", color=ink_c)
+        text((xs[10] + right) / 2, two_b, f"Amt ({_inv_rupee()})", font=_inv_font(True), size=7.3, align="center", color=ink_c)
         return y_bot
 
     def item_row_height(item):
-        product_lines = wrapped(item.get("product") or "", "Times-Roman", 8.1, product_w - 12)
-        return max(44, 15 + len(product_lines) * 10.4)
+        product_lines = wrapped(item.get("product") or "", "Times-Roman", row_fs, product_w - 12)
+        return max(row_min_h, row_pad_top + len(product_lines) * row_lead + row_pad_bottom)
+
+    inv_row = {"n": 0}
 
     def draw_item_row(y, item, row_h):
         y_bot = y - row_h
+        inv_row["n"] += 1
+        if inv_row["n"] % 2 == 0:
+            fill_rect(left, y_bot, right, y, pt.ALT)
         for x in xs[1:]:
             line(x, y, x, y_bot, INVOICE_LINE, width=0.5)
-        line(left, y, left, y_bot, INVOICE_LINE, width=0.5)
-        line(right, y, right, y_bot, INVOICE_LINE, width=0.5)
+        line(left, y, left, y_bot, INVOICE_TEAL, width=0.7)
+        line(right, y, right, y_bot, INVOICE_TEAL, width=0.7)
         line(left, y_bot, right, y_bot, INVOICE_LINE, width=0.5)
-        mid = y - row_h / 2 - 2
-        text((xs[0] + xs[1]) / 2, mid, str(item.get("sl_no") or ""), size=8.2, align="center")
-        draw_wrapped(xs[1] + 7, y - 15, item.get("product") or "", "Times-Roman", 8.1, product_w - 12, 10.3)
+        mid = y - row_h / 2 - row_fs * 0.34
+        product_lines = wrapped(item.get("product") or "", "Times-Roman", row_fs, product_w - 12)
+        block_h = (len(product_lines) - 1) * row_lead + row_fs
+        first_base = y - (row_h - block_h) / 2 - row_fs * 0.78
+        draw_wrapped(xs[1] + 7, first_base, item.get("product") or "", "Times-Roman", row_fs, product_w - 12, row_lead)
+        text((xs[0] + xs[1]) / 2, mid, str(item.get("sl_no") or ""), size=row_fs, align="center")
         hsn = (item.get("hsn_sac") or "").strip() or "—"
-        text((xs[2] + xs[3]) / 2, mid, hsn, size=7.6, align="center", color=INVOICE_MUTED)
-        text((xs[3] + xs[4]) / 2, mid, item.get("unit") or "", size=7.8, align="center")
-        text(xs[5] - 5, mid, _inv_money(item.get("rate")), size=7.8, align="right")
-        text((xs[5] + xs[6]) / 2, mid, _inv_qty(item.get("quantity")), size=7.8, align="center")
-        text(xs[7] - 5, mid, _inv_money(item.get("taxable_amount")), size=7.8, align="right")
-        cgst_rate = _inv_rate_pct(item.get("cgst_rate")).replace("%", "")
-        sgst_rate = _inv_rate_pct(item.get("sgst_rate")).replace("%", "")
-        if item.get("cgst_rate") not in (None, ""):
-            text((xs[7] + xs[8]) / 2, y - 26, cgst_rate, size=7.5, align="center", color=INVOICE_MUTED)
-            text((xs[7] + xs[8]) / 2, y - 35, "%", size=7.2, align="center", color=INVOICE_MUTED)
-        text(xs[9] - 5, mid, _inv_money(item.get("cgst_amount")), size=7.8, align="right")
-        if item.get("sgst_rate") not in (None, ""):
-            text((xs[9] + xs[10]) / 2, y - 26, sgst_rate, size=7.5, align="center", color=INVOICE_MUTED)
-            text((xs[9] + xs[10]) / 2, y - 35, "%", size=7.2, align="center", color=INVOICE_MUTED)
-        text(right - 5, mid, _inv_money(item.get("sgst_amount")), size=7.8, align="right")
+        text((xs[2] + xs[3]) / 2, mid, hsn, size=7.7, align="center", color=INVOICE_MUTED)
+        text((xs[3] + xs[4]) / 2, mid, item.get("unit") or "", size=row_fs - 0.2, align="center")
+        text(xs[5] - 4, mid, _inv_money(item.get("rate")), size=row_fs, align="right")
+        text((xs[5] + xs[6]) / 2, mid, _inv_qty(item.get("quantity")), size=row_fs, align="center")
+        text(xs[7] - 4, mid, _inv_money(item.get("taxable_amount")), size=row_fs, align="right")
+        cgst_rate = _inv_rate_pct(item.get("cgst_rate"))
+        sgst_rate = _inv_rate_pct(item.get("sgst_rate"))
+        if cgst_rate:
+            text((xs[7] + xs[8]) / 2, mid, cgst_rate, size=row_fs - 0.3, align="center", color=INVOICE_MUTED)
+        text(xs[9] - 4, mid, _inv_money(item.get("cgst_amount")), size=row_fs, align="right")
+        if sgst_rate:
+            text((xs[9] + xs[10]) / 2, mid, sgst_rate, size=row_fs - 0.3, align="center", color=INVOICE_MUTED)
+        text(right - 4, mid, _inv_money(item.get("sgst_amount")), size=row_fs, align="right")
         return y_bot
 
     y = top
     pad_drawn = False
-    pad_path = payload.get("company_pad_path") or ""
-    if pad_path:
+    if pdf_pad_drawn:
+        y = top - 132.0
+        pad_drawn = True
+    elif pad_path:
         try:
             img = ImageReader(pad_path)
             iw, ih = img.getSize()
@@ -4832,26 +5300,8 @@ def build_tax_invoice_pdf(payload):
     y = draw_title_bar(y)
 
     party_y = y
-    bill_head = " ".join(p for p in [payload.get("bill_to_org") or "", payload.get("bill_to_short") or ""] if p).strip()
-    ship_head = " ".join(p for p in [payload.get("ship_to_org") or "", payload.get("ship_to_short") or ""] if p).strip()
-    bill_lines = [
-        (None, payload.get("bill_to_name") or "", True),
-        ("Address", bill_head, False, " - "),
-        (None, payload.get("bill_to_address") or "", False),
-        (f"Tel: ", payload.get("bill_to_phone") or "", False, ""),
-        (f"Email: ", payload.get("bill_to_email") or "", False, ""),
-        (f"GST/UID: ", payload.get("bill_to_gstin") or "", False, ""),
-        (f"PAN: ", payload.get("bill_to_pan") or "", False, ""),
-    ]
-    ship_lines = [
-        (None, payload.get("ship_to_name") or "", True),
-        ("Address", ship_head, False, " - "),
-        (None, payload.get("ship_to_address") or "", False),
-        (f"Tel: ", payload.get("ship_to_phone") or "", False, ""),
-        (f"Email: ", payload.get("ship_to_email") or "", False, ""),
-        (f"GST/UID: ", payload.get("ship_to_gstin") or "", False, ""),
-        (f"PAN: ", payload.get("ship_to_pan") or "", False, ""),
-    ]
+    bill_lines = party_entries("bill_to")
+    ship_lines = party_entries("ship_to")
     meta = [
         ("Invoice No.", payload.get("invoice_number") or ("DRAFT" if payload.get("draft") else "")),
         ("Invoice Date", payload.get("invoice_date") or ""),
@@ -4875,46 +5325,95 @@ def build_tax_invoice_pdf(payload):
     x1 = left
     x2 = left + col_w + party_gap
     x3 = left + 2 * (col_w + party_gap)
-    meta_row_h = 34 + max(0, len(meta) - 1) * 9.6 + 4
     meta_rows_cap = 11
     if len(meta) > meta_rows_cap:
         meta = meta[:meta_rows_cap]
-    party_bottom = party_y - max(126, meta_row_h)
+    bill_h = party_head_h + 7.5 + party_entries_height(bill_lines, col_w - 16) + party_bottom_pad
+    ship_h = party_head_h + 7.5 + party_entries_height(ship_lines, col_w - 16) + party_bottom_pad
+    meta_h = party_head_h + 9.3 + len(meta) * meta_step + party_bottom_pad
+    party_h = max(bill_h, ship_h, meta_h, 86.0)
+    party_bottom = party_y - party_h
     b1 = draw_party_box(x1, party_y, col_w, "DETAILS OF RECEIVER (BILL TO)", bill_lines, party_bottom)
     b2 = draw_party_box(x2, party_y, col_w, "DETAILS OF CONSIGNEE (SHIPPED TO)", ship_lines, party_bottom)
     b3 = draw_meta_box(x3, party_y, col_w, meta, party_bottom)
-    used_bottom = min(party_bottom, b1, b2, b3)
-    y = used_bottom - 6
-    y = draw_subject(y) - 8
+    y = party_bottom - gap_section
+    y = draw_subject(y) - gap_section
     y = draw_table_header(y)
 
+    def start_continuation_page(show_title=True):
+        c.showPage()
+        page_no["n"] += 1
+        ny = top
+        if pdf_pad_drawn:
+            draw_pdf_pad()
+            ny = top - 132.0
+        if show_title:
+            text(page_w / 2, ny - 8, "GST TAX INVOICE (Continued)", font=_inv_font(True), size=10.5, align="center", color=INVOICE_DEEP)
+            ny -= 14
+        return ny
+
     if not items:
-        row_h = 44
-        if y - row_h < bottom + 8:
-            c.showPage()
-            page_no["n"] += 1
-            y = top
+        row_h = 30
+        if y - row_h < bottom + tail_reserve:
+            y = start_continuation_page(show_title=False)
             y = draw_table_header(y)
         y = draw_item_row(y, {"product": "No material or service rows"}, row_h)
 
-    for item in items:
-        row_h = item_row_height(item)
-        if y - row_h < bottom + 8:
-            c.showPage()
-            page_no["n"] += 1
-            y = top
-            text(page_w / 2, y - 8, "GST TAX INVOICE (Continued)", font=_inv_font(True), size=11, align="center", color=INVOICE_DEEP)
-            y -= 14
-            y = draw_table_header(y)
-        y = draw_item_row(y, item, row_h)
+    row_heights = [item_row_height(item) for item in items]
+    total_rows_h = sum(row_heights)
 
-    total_h = 24
-    if y - total_h < bottom + 130:
-        c.showPage()
-        page_no["n"] += 1
-        y = top
-        text(page_w / 2, y - 8, "GST TAX INVOICE (Continued)", font=_inv_font(True), size=11, align="center", color=INVOICE_DEEP)
-        y -= 14
+    def continuation_rows_cap():
+        cy = top - (132.0 if pdf_pad_drawn else 0.0) - 14 - thead_h
+        return cy - (bottom + tail_reserve)
+
+    split_at = None
+    if items and y - total_rows_h < bottom + tail_reserve:
+        p1_cap = y - (bottom + 8)
+        p2_cap = continuation_rows_cap()
+        n_items = len(items)
+        preferred = []
+        running = 0.0
+        for k in range(1, n_items):
+            running += row_heights[k - 1]
+            if running > p1_cap:
+                break
+            rest = total_rows_h - running
+            if rest <= p2_cap:
+                preferred.append(k)
+        if preferred:
+            target = n_items / 2
+            split_at = min(preferred, key=lambda k: abs(k - target))
+        else:
+            split_at = 0
+            running = 0.0
+            for h in row_heights:
+                if running + h > p1_cap:
+                    break
+                running += h
+                split_at += 1
+
+    if split_at is None:
+        for item, row_h in zip(items, row_heights):
+            if y - row_h < bottom + 8:
+                y = start_continuation_page(show_title=True)
+                y = draw_table_header(y)
+            y = draw_item_row(y, item, row_h)
+    else:
+        first_items = list(zip(items, row_heights))[:split_at]
+        rest_items = list(zip(items, row_heights))[split_at:]
+        for item, row_h in first_items:
+            y = draw_item_row(y, item, row_h)
+        if rest_items:
+            y = start_continuation_page(show_title=True)
+            y = draw_table_header(y)
+            for item, row_h in rest_items:
+                if y - row_h < bottom + 8:
+                    y = start_continuation_page(show_title=True)
+                    y = draw_table_header(y)
+                y = draw_item_row(y, item, row_h)
+
+    if y - total_h < bottom + tail_reserve - total_h:
+        y = start_continuation_page(show_title=True)
         y = draw_table_header(y)
     y_bot = y - total_h
     fill_rect(left, y_bot, right, y, INVOICE_TINT)
@@ -4922,70 +5421,70 @@ def build_tax_invoice_pdf(payload):
         line(x, y_bot, x, y, INVOICE_LINE, width=0.5)
     line(left, y_bot, right, y_bot, INVOICE_TEAL, width=1.2)
     line(left, y, right, y, INVOICE_TEAL, width=1.1)
-    text(xs[6] - 5, y - 15, "TOTAL AMOUNT (Rs.)", font=_inv_font(True), size=8.2, align="right", color=INVOICE_DEEP)
-    text(xs[7] - 5, y - 15, _inv_money(taxable), font=_inv_font(True), size=8.2, align="right", color=INVOICE_DEEP)
-    text(xs[9] - 5, y - 15, _inv_money(cgst_amount), font=_inv_font(True), size=8.2, align="right", color=INVOICE_DEEP)
-    text(right - 5, y - 15, _inv_money(sgst_amount), font=_inv_font(True), size=8.2, align="right", color=INVOICE_DEEP)
-    y = y_bot - 10
+    total_base = y_bot + (total_h - 8.2) / 2 + 1.2
+    text(xs[6] - 4, total_base, "TOTAL AMOUNT (Rs.)", font=_inv_font(True), size=7.9, align="right", color=INVOICE_INK)
+    text(xs[8] - 4, total_base, _inv_money(taxable), font=_inv_font(True), size=7.9, align="right", color=INVOICE_INK)
+    text(xs[9] - 4, total_base, _inv_money(cgst_amount), font=_inv_font(True), size=7.9, align="right", color=INVOICE_INK)
+    text(right - 4, total_base, _inv_money(sgst_amount), font=_inv_font(True), size=7.9, align="right", color=INVOICE_INK)
+    y = y_bot - gap_total_panel
 
-    if y - 145 < bottom:
-        c.showPage()
-        page_no["n"] += 1
-        y = top - 4
+    if y - (panel_h + gap_panel_words + words_h + gap_words_sign + sign_h) < bottom + 5:
+        y = start_continuation_page(show_title=False)
+        y -= 4
 
-    bank_right = left + usable * 0.57
-    cost_left = bank_right + 12
-    panel_h = 126
+    bank_right = left + usable * 0.5705
+    cost_left = bank_right + 10
     foot_top = y
     foot_bot = y - panel_h
     stroke_box(left, foot_bot, bank_right, foot_top, INVOICE_LINE, width=0.8, radius=4)
-    fill_rect(left + 1, foot_top - 22, bank_right - 1, foot_top - 1, INVOICE_TINT)
-    fill_rect(left + 1, foot_top - 22, bank_right - 1, foot_top - 18, INVOICE_TINT)
-    line(left + 2, foot_top - 22, bank_right - 2, foot_top - 22, INVOICE_AMBER, width=1.4)
-    text(left + 9, foot_top - 15, "BANK DETAILS (NEFT / RTGS PAYMENT)", font=_inv_font(True), size=8.2, color=INVOICE_DEEP)
-    fill_rect(left + 1, foot_bot + 1, bank_right - 1, foot_top - 22, INVOICE_PALE)
+    fill_rect(left + 1, foot_top - 18, bank_right - 1, foot_top - 1, INVOICE_TINT)
+    fill_rect(left + 1, foot_top - 18, bank_right - 1, foot_top - 15, INVOICE_TINT)
+    line(left + 2, foot_top - 18, bank_right - 2, foot_top - 18, INVOICE_AMBER, width=1.4)
+    text(left + 9, foot_top - 12.2, "BANK DETAILS (NEFT / RTGS PAYMENT)", font=_inv_font(True), size=7.8, color=INVOICE_DEEP)
+    fill_rect(left + 1, foot_bot + 1, bank_right - 1, foot_top - 18, INVOICE_PALE)
 
     bank_rows = [
         ("A/C Holder Name:", payload.get("bank_account_name") or payload.get("supplier_name") or ""),
         ("Bank Name:", payload.get("bank_name") or ""),
         ("Account No.:", payload.get("bank_account_number") or ""),
     ]
-    cursor = foot_top - 34
+    cursor = foot_top - 29
     for label, value in bank_rows:
-        text(left + 9, cursor, label, font=_inv_font(True), size=7.7, color=INVOICE_DEEP)
-        text(left + 9 + pdfmetrics.stringWidth(label, _inv_font(True), 7.7) + 4, cursor, value, font="Times-Roman", size=7.8, color=INVOICE_INK)
-        cursor -= 10.6
+        text(left + 9, cursor, label, font=_inv_font(True), size=7.4, color=INVOICE_DEEP)
+        text(left + 9 + pdfmetrics.stringWidth(label, _inv_font(True), 7.4) + 4, cursor, value, font="Times-Roman", size=7.5, color=INVOICE_INK)
+        cursor -= 9.4
     branch_label = "Branch Name:"
     branch_val = payload.get("bank_branch") or ""
     branch_text = f"{branch_label} {branch_val}" if branch_val else ""
     if payload.get("bank_ifsc"):
         branch_text = f"{branch_text}   |   IFSC: {payload.get('bank_ifsc')}" if branch_text else f"IFSC: {payload.get('bank_ifsc')}"
-    text(left + 9, cursor, branch_text, font="Times-Roman", size=7.8, color=INVOICE_INK)
-    line(left + 7, foot_bot + 49, bank_right - 7, foot_bot + 49, INVOICE_LINE, width=0.5)
+    text(left + 9, cursor, branch_text, font="Times-Roman", size=7.5, color=INVOICE_INK)
+    note_top = foot_bot + 41
+    line(left + 7, note_top, bank_right - 7, note_top, INVOICE_LINE, width=0.5)
     note_lines = [
         "Kindly communicate invoice details against your payments to",
         "facilitate accounting. For IT-TDS / GST-TDS deduction, if any,",
         "certificate has to be provided along with the payment.",
     ]
-    ny = foot_bot + 32
+    ny = note_top - 8.4
     for nl in note_lines:
-        text(left + 9, ny, nl, font="Times-Roman", size=7.2, color=INVOICE_MUTED)
-        ny -= 9.4
+        text(left + 9, ny, nl, font="Times-Roman", size=6.8, color=INVOICE_MUTED)
+        ny -= 8.2
 
     stroke_box(cost_left, foot_bot, right, foot_top, INVOICE_LINE, width=0.8, radius=4)
-    fill_rect(cost_left + 1, foot_top - 22, right - 1, foot_top - 1, INVOICE_TINT)
-    line(cost_left + 2, foot_top - 22, right - 2, foot_top - 22, INVOICE_AMBER, width=1.4)
-    text(cost_left + 9, foot_top - 15, "COST SUMMARY", font=_inv_font(True), size=8.2, color=INVOICE_DEEP)
+    fill_rect(cost_left + 1, foot_top - 18, right - 1, foot_top - 1, INVOICE_TINT)
+    line(cost_left + 2, foot_top - 18, right - 2, foot_top - 18, INVOICE_AMBER, width=1.4)
+    text(cost_left + 9, foot_top - 12.2, "COST SUMMARY", font=_inv_font(True), size=7.8, color=INVOICE_DEEP)
     summary = [
         ("Taxable Amount (Rs.)", _inv_money(taxable)),
-        ("CGST + SGST @ 18%", _inv_money(cgst_amount + sgst_amount + igst_amount)),
+        ("Tax + GST @ 18%", _inv_money(cgst_amount + sgst_amount + igst_amount)),
         ("Total Amount Including Tax (Rs.)", _inv_money(grand_total)),
         ("Say Amount (Rounded Rs.)", _inv_money(say_amount)),
     ]
-    row_heights = [22, 20, 36, 26]
-    ry = foot_top - 22
+    row_heights_cs = [19, 18, 29, 19]
+    ry = foot_top - 18
     for i, (label, value) in enumerate(summary):
-        rh = row_heights[i]
+        rh = row_heights_cs[i]
         if i in (1, 2):
             line(cost_left + 7, ry, right - 7, ry, INVOICE_AMBER if i == 2 else INVOICE_LINE, width=1.2 if i == 2 else 0.5)
         if i == 2:
@@ -4996,49 +5495,50 @@ def build_tax_invoice_pdf(payload):
         else:
             font_l = "Times-Roman"
             font_v = _inv_font(True)
-        if len(label) > 34:
-            text(cost_left + 9, ry - 13, "Total Amount Including Tax", font=font_l, size=7.4, color=INVOICE_DEEP)
-            text(cost_left + 9, ry - 22, "(Rs.)", font=font_l, size=7.2, color=INVOICE_DEEP)
-        else:
-            text(cost_left + 9, ry - rh / 2 - 2, label, font=font_l, size=8.0 if i < 3 else 8.2, color=INVOICE_AMBER if i == 3 else INVOICE_DEEP)
-        text(right - 9, ry - rh / 2 - 2, value, font=font_v, size=9.2 if i == 2 else 8.4, align="right", color=INVOICE_AMBER if i == 3 else INVOICE_DEEP)
+        label_size = 7.8 if i < 2 else (7.0 if len(label) > 32 else 7.6)
+        text(cost_left + 9, ry - rh / 2 - 2.2, label, font=font_l, size=label_size, color=INVOICE_AMBER if i == 3 else INVOICE_DEEP)
+        text(right - 9, ry - rh / 2 - 2.2, value, font=font_v, size=8.5 if i == 2 else 8.0, align="right", color=INVOICE_AMBER if i == 3 else INVOICE_DEEP)
         ry -= rh
     line(cost_left + 7, foot_bot + 1, right - 7, foot_bot + 1, INVOICE_AMBER, width=1.2)
 
-    y = foot_bot - 12
-    fill_rect(left, y - 23, right, y, INVOICE_AMBER_SOFT, radius=4)
-    text(left + 9, y - 15, "Amount Chargeable (in words):", font=_inv_font(True), size=8, color=INVOICE_DEEP)
-    text(left + 9 + pdfmetrics.stringWidth("Amount Chargeable (in words):", _inv_font(True), 8) + 6, y - 15, amount_words, font=_inv_font(True), size=8, color=INVOICE_DEEP)
+    y = foot_bot - gap_panel_words
+    fill_rect(left, y - words_h, right, y, INVOICE_AMBER_SOFT, radius=4)
+    words_base = y - words_h + 6.6
+    words_label = "Amount Chargeable (in words):"
+    text(left + 9, words_base, words_label, font=_inv_font(True), size=7.6, color=INVOICE_DEEP)
+    text(left + 9 + pdfmetrics.stringWidth(words_label, _inv_font(True), 7.6) + 6, words_base, amount_words, font=_inv_font(True), size=7.6, color=INVOICE_DEEP)
 
-    if y - 40 >= 112:
-        declaration_y = 84
-        sign_top = 112
-    else:
-        declaration_y = y - 46
-        sign_top = declaration_y + 12
+    sign_h_box = sign_h
+    decl_base = bottom + 40
+    sign_base = bottom + 12 + sign_h_box
+    flow_bottom = y - words_h
+    if flow_bottom - bottom > 120:
+        sign_base = flow_bottom - gap_words_sign
+        decl_base = sign_base - 3
     declaration = "Declaration: We declare that this invoice shows the actual price of the goods/services described and that all particulars are true and correct."
-    draw_wrapped(left, declaration_y, declaration, "Times-Roman", 7.5, usable * 0.62, 9.4, color=INVOICE_MUTED)
+    draw_wrapped(left, decl_base, declaration, "Times-Roman", 7.2, usable * 0.62, 8.8, color=INVOICE_MUTED)
 
     sign_x = right - 162
-    fill_rect(sign_x, sign_top - 58, right, sign_top, INVOICE_PALE, radius=4)
-    stroke_box(sign_x, sign_top - 58, right, sign_top, INVOICE_LINE, width=0.7, radius=4)
+    fill_rect(sign_x, sign_base - sign_h_box, right, sign_base, INVOICE_PALE, radius=4)
+    stroke_box(sign_x, sign_base - sign_h_box, right, sign_base, INVOICE_LINE, width=0.7, radius=4)
     supplier_name = payload.get("supplier_name") or ""
-    text((sign_x + right) / 2, sign_top - 19, f"For {supplier_name}", font=_inv_font(True), size=8.2, align="center", color=INVOICE_DEEP)
-    line(sign_x + 16, sign_top - 40, right - 16, sign_top - 40, INVOICE_INK, width=0.7)
-    text((sign_x + right) / 2, sign_top - 51, "Authorised Signatory", font="Times-Roman", size=7.8, align="center", color=INVOICE_INK)
+    text((sign_x + right) / 2, sign_base - 16, f"For {supplier_name}", font=_inv_font(True), size=7.8, align="center", color=INVOICE_DEEP)
+    line(sign_x + 16, sign_base - 32, right - 16, sign_base - 32, INVOICE_INK, width=0.7)
+    text((sign_x + right) / 2, sign_base - 42, "Authorised Signatory", font="Times-Roman", size=7.4, align="center", color=INVOICE_INK)
 
     contact_email = (payload.get("supplier_email") or "").strip()
     contact_phone = (payload.get("supplier_phone") or "").strip()
-    if contact_email or contact_phone:
+    if not pad_drawn and (contact_email or contact_phone):
         pill_h = 30
         pill_y = 22
         pill_w = 218
-        fill_rect(left - 6, pill_y, left + pill_w, pill_y + pill_h, INVOICE_DEEP, radius=5)
-        fill_rect(left - 6, pill_y + pill_h - 3, left + 80, pill_y + pill_h, INVOICE_AMBER, radius=1)
+        fill_rect(left - 6, pill_y, left + pill_w, pill_y + pill_h, INVOICE_TINT, radius=5)
+        stroke_box(left - 6, pill_y, left + pill_w, pill_y + pill_h, INVOICE_TEAL, width=0.7, radius=5)
+        fill_rect(left - 6, pill_y + pill_h - 3, left + 80, pill_y + pill_h, INVOICE_TEAL, radius=1)
         if contact_email:
-            text(left + 3, pill_y + 18, f"Email: {contact_email}", font="Times-Roman", size=7.2, color=colors.white)
+            text(left + 3, pill_y + 18, f"Email: {contact_email}", font="Times-Roman", size=7.2, color=INVOICE_INK)
         if contact_phone:
-            text(left + 3, pill_y + 7, f"Contact No.: {contact_phone}", font="Times-Roman", size=7.2, color=colors.white)
+            text(left + 3, pill_y + 7, f"Contact No.: {contact_phone}", font="Times-Roman", size=7.2, color=INVOICE_INK)
 
     if payload.get("draft"):
         c.saveState()

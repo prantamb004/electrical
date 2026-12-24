@@ -25,7 +25,6 @@ import {
 } from './OrderExtract'
 
 const STATUSES = ['Open', 'In Progress', 'On Hold', 'Completed', 'Cancelled', 'Closed']
-const REGISTER_CHIPS = ['Identity & Office', 'LOI & Schedule', 'PO & Work Info']
 
 const blank = {
   order_number: '', order_date: todayISO(), client_name: '', company_client_id: '', vendor_code: '', project_name: '', division_id: '',
@@ -1018,10 +1017,6 @@ function sameColumns(a, b) {
   return left.length === right.length && left.every((key, index) => key === right[index])
 }
 
-const LOCKED_WIDTH = REGISTER_COLUMNS
-  .filter((col) => col.locked)
-  .reduce((sum, col) => sum + col.width, 0)
-
 function groupColumns(groupKey) {
   return REGISTER_COLUMNS.filter((c) => c.group === groupKey)
 }
@@ -1283,7 +1278,7 @@ function CccCell({ reg }) {
   )
 }
 
-function RegisterGrid({ items, columns, density, sort, onSort, onOpen, onEdit, onDelete, scrollRef }) {
+function RegisterGrid({ items, columns, density, sort, onSort, onOpen, onEdit, onDelete }) {
   const visibleCols = columns.map((key) => COLUMN_BY_KEY[key]).filter(Boolean)
   const groups = REGISTER_GROUPS
     .map((group) => {
@@ -1310,7 +1305,7 @@ function RegisterGrid({ items, columns, density, sort, onSort, onOpen, onEdit, o
   }, [visibleCols])
 
   return (
-    <div className="reg-scroll" ref={scrollRef}>
+    <div className="reg-scroll">
       <table className={`reg-table ${density === 'compact' ? 'compact' : ''}`} style={{ width: tableWidth }}>
         <colgroup>
           {visibleCols.map((col) => <col key={col.key} style={{ width: col.width }} />)}
@@ -2016,7 +2011,6 @@ export default function Orders() {
   const [drawerId, setDrawerId] = useState(null)
   const [drawerEdit, setDrawerEdit] = useState(false)
   const [drawerCount, setDrawerCount] = useState(0)
-  const scrollRef = useRef(null)
   const navigate = useNavigate()
   const toast = useToast()
 
@@ -2178,15 +2172,6 @@ export default function Orders() {
     } catch (e) { toast.error(e.message || 'Unable to copy row') }
   }
 
-  const scrollToGroup = (groupKey) => {
-    const wrap = scrollRef.current
-    if (!wrap) return
-    const head = wrap.querySelector(`th.reg-group-th[data-group="${groupKey}"]`)
-    if (!head) return
-    const offset = head.getBoundingClientRect().left - wrap.getBoundingClientRect().left + wrap.scrollLeft - LOCKED_WIDTH - 8
-    wrap.scrollTo({ left: Math.max(0, offset), behavior: 'smooth' })
-  }
-
   const openEdit = (o) => {
     setDrawerId(o.id)
     setDrawerEdit(true)
@@ -2211,9 +2196,6 @@ export default function Orders() {
   const totalLabour = filtered.reduce((s, item) => s + (item.o.labour_value || 0), 0)
   const totalScheme = filtered.reduce((s, item) => s + (item.o.scheme_value || 0), 0)
   const totalActual = filtered.reduce((s, item) => s + (item.o.actual_cost || 0), 0)
-  const groupsWithColumns = REGISTER_GROUPS
-    .map((group) => ({ ...group, count: columns.filter((key) => COLUMN_BY_KEY[key]?.group === group.key).length }))
-    .filter((group) => group.count > 0)
   const filterUnits = useMemo(
     () => unitsForDivision(divisions, orgFilters.division_id),
     [divisions, orgFilters.division_id],
@@ -2310,6 +2292,9 @@ export default function Orders() {
             {filtersActive && (
               <button type="button" className="btn-link reg-clear-link" onClick={resetFilters}>Clear</button>
             )}
+            {view === 'excel' && (
+              <span className="reg-grid-hint">Order ID, C.C.C, P.O No. and Sub stay frozen while scrolling.</span>
+            )}
           </div>
           <div className="reg-bar-right">
             <div className="reg-seg" role="group" aria-label="View mode">
@@ -2360,16 +2345,6 @@ export default function Orders() {
             ))}
           </div>
         )}
-
-        <div className="ord-smart-views" aria-label="Smart views">
-          <span className="ord-smart-label">Smart Views</span>
-          {REGISTER_CHIPS.map((label) => (
-            <button type="button" className="ord-smart-chip" key={label} onClick={() => scrollToGroup(
-              REGISTER_GROUPS.find((g) => g.label === label)?.key || 'identity')}>
-              {label}
-            </button>
-          ))}
-        </div>
 
         <div id="orders-filter-panel" ref={filterPanelRef} aria-hidden={!filtersOpen}
           className={`reg-filter-panel ${filtersOpen ? 'open' : ''}`}
@@ -2441,20 +2416,6 @@ export default function Orders() {
           </div>
         </div>
 
-        {view === 'excel' && (
-          <div className="reg-pills">
-            <span className="reg-pills-label">Jump to</span>
-            {groupsWithColumns.map((group) => (
-              <button type="button" key={group.key} className="reg-pill" style={groupVars(group)}
-                onClick={() => scrollToGroup(group.key)} title={`Scroll to ${group.label}`}>
-                <i className="reg-dot" /> {group.label}
-                <span className="reg-pill-count">{group.count}</span>
-              </button>
-            ))}
-            <span className="reg-grid-hint">Order ID, C.C.C, P.O No. and Sub stay frozen while scrolling.</span>
-          </div>
-        )}
-
         {loading ? <Loading label="Loading orders..." /> : filtered.length === 0 ? (
           <Empty icon={ClipboardList} title="No orders found"
             message={filtersActive ? 'No work orders match the current search and filters.' : 'Create an order to group daily work under a client budget.'}
@@ -2466,7 +2427,7 @@ export default function Orders() {
             {view === 'excel' ? (
               <RegisterGrid items={paged} columns={columns} density={density} sort={sort}
                 onSort={toggleSort} onOpen={openDrawer} onEdit={openEdit}
-                onDelete={setDeleting} scrollRef={scrollRef} />
+                onDelete={setDeleting} />
             ) : (
               <SmartRegisterView items={paged} expanded={expanded} onToggleExpand={toggleExpand}
                 onOpen={openDrawer} onEdit={openEdit} onDelete={setDeleting} />

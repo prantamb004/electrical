@@ -22,6 +22,27 @@ const OVERRIDE_FIELDS = [
   { key: 'engaged_against', label: 'Engaged Against / Contractor' },
 ]
 
+const CONTENT_KEYS = ['salutation', 'declaration_body', 'closing_line']
+const DEFAULT_SALUTATION = 'Dear Sir,'
+const DEFAULT_CLOSING = 'This is for your kind information and taking necessary action, please.'
+const DEFAULT_ENGAGED = 'I. S. Enterprise'
+const DASH = '\u2013'
+
+function autoContent(values) {
+  const pick = (key) => {
+    const value = String(values[key] ?? '').trim()
+    if (value) return value
+    if (key === 'engaged_against') return DEFAULT_ENGAGED
+    return DASH
+  }
+  const body = `I, ${pick('supervisor_name')}, engaged against ${pick('engaged_against')} (holding supervisor licence S.C.C. No. ${pick('scc_no')} Valid Up To ${pick('licence_valid')}), hereby declare that the work as per the above-mentioned P.O. No. ${pick('po_no')} under ${pick('recipient_division')} has been executed under my direct supervision in accordance with W.B.S.E.D.C.L. norms and completed as per I.E. rules.`
+  return {
+    salutation: DEFAULT_SALUTATION,
+    declaration_body: body,
+    closing_line: DEFAULT_CLOSING,
+  }
+}
+
 export default function DeclarationEditorModal({ orderId, orderNumber, onClose, onSaved, resumePreview }) {
   const toast = useToast()
   const [loading, setLoading] = useState(true)
@@ -29,12 +50,19 @@ export default function DeclarationEditorModal({ orderId, orderNumber, onClose, 
   const [error, setError] = useState('')
   const [data, setData] = useState(null)
   const [values, setValues] = useState({})
+  const [editedContent, setEditedContent] = useState({})
   const [showOverrides, setShowOverrides] = useState(false)
   const savedRef = useRef(false)
 
   const hydrate = (res) => {
     setData(res)
     setValues({ ...(res.effective || {}) })
+    const overrides = res.overrides || {}
+    const nextEdited = {}
+    CONTENT_KEYS.forEach((key) => {
+      if (Object.prototype.hasOwnProperty.call(overrides, key)) nextEdited[key] = true
+    })
+    setEditedContent(nextEdited)
   }
 
   const load = useCallback(async () => {
@@ -54,10 +82,22 @@ export default function DeclarationEditorModal({ orderId, orderNumber, onClose, 
 
   const setField = (key, value) => setValues((prev) => ({ ...prev, [key]: value }))
 
+  const computedContent = autoContent(values)
+
+  const setContentField = (key, value) => {
+    setEditedContent((prev) => ({ ...prev, [key]: true }))
+    setValues((prev) => ({ ...prev, [key]: value }))
+  }
+
+  const contentValue = (key) => (
+    editedContent[key] ? (values[key] ?? '') : computedContent[key]
+  )
+
   const payloadBody = () => {
     const out = {}
     SUPERVISOR_FIELDS.forEach(({ key }) => { out[key] = values[key] ?? '' })
     OVERRIDE_FIELDS.forEach(({ key }) => { out[key] = values[key] ?? '' })
+    CONTENT_KEYS.forEach((key) => { out[key] = contentValue(key) })
     return out
   }
 
@@ -152,6 +192,44 @@ export default function DeclarationEditorModal({ orderId, orderNumber, onClose, 
                   )}
                 </label>
               ))}
+            </div>
+          </section>
+
+          <section className="smb-ed-section">
+            <div className="smb-ed-head">
+              <h4>Declaration Content</h4>
+              <span className="smb-ed-count">Editable wording for preview &amp; PDF</span>
+            </div>
+            <div className="smb-ed-grid-2">
+              <label className="field decl-ed-span">
+                <span className="field-label">Salutation</span>
+                <input
+                  className="input"
+                  value={contentValue('salutation')}
+                  placeholder={DEFAULT_SALUTATION}
+                  onChange={(e) => setContentField('salutation', e.target.value)}
+                />
+              </label>
+              <label className="field decl-ed-span">
+                <span className="field-label">Declaration Body</span>
+                <textarea
+                  className="textarea smb-ed-office"
+                  rows={5}
+                  value={contentValue('declaration_body')}
+                  placeholder="Declaration paragraph"
+                  onChange={(e) => setContentField('declaration_body', e.target.value)}
+                />
+                <span className="field-hint">Leave untouched to auto-update from the fields above, or edit freely for custom wording.</span>
+              </label>
+              <label className="field decl-ed-span">
+                <span className="field-label">Closing Line</span>
+                <input
+                  className="input"
+                  value={contentValue('closing_line')}
+                  placeholder={DEFAULT_CLOSING}
+                  onChange={(e) => setContentField('closing_line', e.target.value)}
+                />
+              </label>
             </div>
           </section>
 
