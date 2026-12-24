@@ -3058,6 +3058,36 @@ def build_smb_pdf(payload):
     return buf
 
 
+def _fit_line(text, font, size, width, min_size=6.0):
+    text = " ".join(str(text or "").split())
+    if not text:
+        return "", size
+    s = size
+    while s > min_size and pdfmetrics.stringWidth(text, font, s) > width:
+        s -= 0.2
+    if pdfmetrics.stringWidth(text, font, s) <= width:
+        return text, s
+    out = text
+    while len(out) > 1 and pdfmetrics.stringWidth(out + "\u2026", font, s) > width:
+        out = out[:-1]
+    return out + "\u2026", s
+
+
+def clean_office_text(text):
+    raw = str(text or "").replace("W.B.S.E.D.C.L.", "WBSEDCL").replace("W.B.S.E.D.C.L", "WBSEDCL")
+    out = []
+    seen_org = False
+    for tok in " ".join(raw.split()).split(" "):
+        if not tok:
+            continue
+        if tok.upper() == "WBSEDCL":
+            if seen_org:
+                continue
+            seen_org = True
+        out.append(tok)
+    return " ".join(out).strip()
+
+
 def build_abstract_pdf(payload):
     generated = payload.get("generated") or datetime.now()
     generated_text = generated.strftime("%d-%m-%Y %H:%M") if hasattr(generated, "strftime") else str(generated)
@@ -3334,24 +3364,77 @@ def build_abstract_pdf(payload):
         for wi, wl in enumerate(word_lines[:3]):
             c.drawString(50.2, page_h - 528.0 - wi * 13.5, wl)
 
-        c.setFillColor(muted)
-        c.setFont(body_font, 9)
-        c.drawCentredString(657.7, page_h - 507.8, "(Signature of the bill certifying authority)")
-        c.setStrokeColor(colors.black)
-        c.setLineWidth(1.1)
-        c.line(528.8, page_h - 520.9, 785.2, page_h - 520.9)
-        designation = str(payload.get("designation") or "A.E. & S.M.").strip() or "A.E. & S.M."
-        c.setFillColor(colors.black)
-        c.setFont(serif_bold, 10.5)
-        c.drawCentredString(657.1, page_h - 534.8, designation)
-        office_single = " ".join(str(payload.get("office_line") or "").split())
-        office_single = office_single.replace("W.B.S.E.D.C.L.", "WBSEDCL")
-        c.setFillColor(muted)
-        c.setFont(body_font, 10)
-        if office_single:
-            office_lines = _smb_wrap(office_single, body_font, 10, 250)
-            for oi, ol in enumerate(office_lines[:2]):
-                c.drawCentredString(657.1, page_h - 548.2 - oi * 12.5, ol)
+        default_caption = "(Signature of the bill certifying authority)"
+        sigs = []
+        for raw in (payload.get("signatures") or []):
+            if not isinstance(raw, dict):
+                continue
+            cap = str(raw.get("caption") or "").strip() or str(payload.get("caption") or "").strip() or default_caption
+            desig = str(raw.get("designation") or "").strip()
+            off_raw = str(raw.get("office") or "").strip()
+            off = clean_office_text(off_raw)
+            if cap or desig or off:
+                sigs.append((cap, desig, off))
+        if not sigs:
+            cap = str(payload.get("caption") or "").strip() or default_caption
+            desig = str(payload.get("designation") or "A.E. & S.M.").strip() or "A.E. & S.M."
+            off = clean_office_text(payload.get("office_line") or "")
+            sigs = [(cap, desig, off)]
+
+        if len(sigs) == 1:
+            cap, desig, off = sigs[0]
+            c.setFillColor(muted)
+            c.setFont(body_font, 9)
+            c.drawCentredString(657.7, page_h - 507.8, cap)
+            c.setStrokeColor(colors.black)
+            c.setLineWidth(1.1)
+            c.line(528.8, page_h - 520.9, 785.2, page_h - 520.9)
+            if desig:
+                c.setFillColor(colors.black)
+                c.setFont(serif_bold, 10.5)
+                c.drawCentredString(657.1, page_h - 534.8, desig)
+            if off:
+                c.setFillColor(muted)
+                off_text, off_size = _fit_line(off, body_font, 10, 250, 7.6)
+                c.setFont(body_font, off_size)
+                c.drawCentredString(657.1, page_h - 548.2, off_text)
+        else:
+            area_l, area_r = 489.0, 795.0
+            gap = 8.0
+            n = len(sigs)
+            block_w = (area_r - area_l - gap * (n - 1)) / n
+            line_half = max(30.0, block_w / 2 - 3.0)
+            compact = n >= 3
+            line_y = page_h - (522.0 if compact else 520.9)
+            cap_size = 7.0 if compact else 8.0
+            cap_lead = cap_size + 2.4
+            desig_size = 8.8 if compact else 9.8
+            off_size = 7.0 if compact else 8.4
+            off_lead = off_size + 2.3
+            frame_floor = page_h - 556.0
+            for i, (cap, desig, off) in enumerate(sigs):
+                cx = area_l + i * (block_w + gap) + block_w / 2
+                cap_lines = _smb_wrap(cap, body_font, cap_size, block_w)[:2]
+                c.setFillColor(muted)
+                c.setFont(body_font, cap_size)
+                cap_last = line_y + (8.8 if compact else 10.5)
+                for ci, cl in enumerate(reversed(cap_lines)):
+                    c.drawCentredString(cx, cap_last + ci * cap_lead, cl)
+                c.setStrokeColor(colors.black)
+                c.setLineWidth(1.1)
+                c.line(cx - line_half, line_y, cx + line_half, line_y)
+                if desig:
+                    c.setFillColor(colors.black)
+                    c.setFont(serif_bold, desig_size)
+                    c.drawCentredString(cx, line_y - (12.6 if compact else 14.0), desig)
+                if off:
+                    c.setFillColor(muted)
+                    c.setFont(body_font, off_size)
+                    off_lines = _smb_wrap(off, body_font, off_size, block_w)[:2]
+                    for oi, ol in enumerate(off_lines):
+                        oy = line_y - (23.2 if compact else 26.5) - oi * off_lead
+                        if oy >= frame_floor:
+                            c.drawCentredString(cx, oy, ol)
 
     last_chunk_idx = len(chunks) - 1
     drawn = 0
@@ -3384,120 +3467,731 @@ def build_abstract_pdf(payload):
     return buf
 
 
+def build_declaration_pdf(payload):
+    generated = payload.get("generated") or datetime.now()
+    generated_text = generated.strftime("%d-%m-%Y %H:%M") if hasattr(generated, "strftime") else str(generated)
+    page_w, page_h = A4
+    ink = colors.HexColor("#111111")
+    muted = colors.HexColor("#444444")
+    grid = colors.HexColor("#BCBCBC")
+    alt = colors.HexColor("#F7F7F7")
+    badge_bg = colors.HexColor("#F2F2F2")
+    pill_border = colors.HexColor("#888888")
+    foot_muted = colors.HexColor("#555555")
+    DASH = "\u2013"
+    body_font = "InvUnicode" if _UNICODE_FONT_READY else "Helvetica"
+    bold_font = "InvUnicodeBold" if _UNICODE_FONT_READY else "Helvetica-Bold"
+    serif_bold = "Times-Bold"
+
+    def val(key, fallback=""):
+        text = " ".join(str(payload.get(key) or "").split())
+        return text or fallback
+
+    supervisor_name = val("supervisor_name")
+    scc_no = val("scc_no")
+    address = val("address")
+    licence_valid = val("licence_valid")
+    recipient_designation = val("recipient_designation", "The Divisional Manager")
+    recipient_division = val("recipient_division")
+    recipient_location = val("recipient_location")
+    memo_no = val("memo_no")
+    memo_date = val("memo_date")
+    po_no = val("po_no")
+    po_date = val("po_date")
+    engaged_against = val("engaged_against", "I. S. Enterprise")
+
+    buf = io.BytesIO()
+    c = OfficialCanvas(buf, pagesize=A4, footer_meta={
+        "left": 44,
+        "right_m": 44,
+        "y": 26,
+        "rule": False,
+        "color": foot_muted,
+        "font": body_font,
+        "font_size": 7.5,
+        "left_text": f"Generated: {generated_text}",
+        "center_text": f"SUPERVISOR DECLARATION \u00b7 P.O. No. {po_no}".strip(),
+        "right_template": "Page {page} of {total}",
+    })
+    c.setTitle("SUPERVISOR DECLARATION")
+
+    FRAME_L, FRAME_R = 36.0, page_w - 36.0
+    FRAME_T, FRAME_B = page_h - 30.0, 46.0
+    CONTENT_L, CONTENT_R = FRAME_L + 14.0, FRAME_R - 14.0
+    CONTENT_W = CONTENT_R - CONTENT_L
+
+    def wrap(text, font, size, width):
+        return _smb_wrap(text, font, size, width)
+
+    def fit(text, font, size, width, min_size=6.0):
+        text = str(text or "")
+        s = size
+        while s > min_size and pdfmetrics.stringWidth(text, font, s) > width:
+            s -= 0.2
+        return s
+
+    def frame():
+        c.setFillColor(colors.white)
+        c.setStrokeColor(ink)
+        c.setLineWidth(1.5)
+        c.rect(FRAME_L, FRAME_B, FRAME_R - FRAME_L, FRAME_T - FRAME_B, stroke=1, fill=1)
+
+    def header():
+        frame()
+        c.setFillColor(muted)
+        c.setFont(bold_font, 8.0)
+        c.drawString(CONTENT_L, page_h - 50.0, "WBSEDCL \u00b7 WORK EXECUTION & SUPERVISION DECLARATION")
+        c.setFillColor(ink)
+        c.setFont(serif_bold, 17.5)
+        c.drawString(CONTENT_L, page_h - 70.5, "SUPERVISOR DECLARATION")
+        box_l, box_r = CONTENT_R - 132.0, CONTENT_R
+        box_t, box_b = page_h - 44.0, page_h - 76.0
+        c.setFillColor(badge_bg)
+        c.setStrokeColor(ink)
+        c.setLineWidth(1.0)
+        c.rect(box_l, box_b, box_r - box_l, box_t - box_b, stroke=1, fill=1)
+        c.setFillColor(muted)
+        c.setFont(body_font, 7.6)
+        c.drawRightString(box_r - 8.0, page_h - 56.5, "P.O. NO.")
+        c.setFillColor(ink)
+        c.setFont(bold_font, 10.0)
+        po_fit = fit(po_no or DASH, bold_font, 10.0, box_r - box_l - 16.0)
+        c.setFont(bold_font, po_fit)
+        c.drawRightString(box_r - 8.0, page_h - 70.0, po_no or DASH)
+        c.setFillColor(ink)
+        c.rect(CONTENT_L, page_h - 84.0, CONTENT_W, 2.0, stroke=0, fill=1)
+
+    header()
+
+    y = page_h - 104.0
+    # Recipient & contractor row
+    left_w = CONTENT_W * 0.60
+    right_w = CONTENT_W * 0.36
+    right_x = CONTENT_R - right_w
+    c.setFillColor(ink)
+    c.setFont(bold_font, 7.6)
+    c.drawString(CONTENT_L, y, "TO")
+    c.setFillColor(ink)
+    c.setFont(body_font, 10.0)
+    c.drawString(CONTENT_L, y - 14.0, recipient_designation)
+    div_line = recipient_division or DASH
+    c.drawString(CONTENT_L, y - 27.5, div_line[:80])
+    loc_lines = wrap(recipient_location, body_font, 9.2, left_w - 8.0)[:2] if recipient_location else []
+    loc_y = y - 40.5
+    for li, line in enumerate(loc_lines):
+        c.drawString(CONTENT_L, loc_y - li * 11.5, line)
+    org_y = loc_y - (len(loc_lines) - 1) * 11.5 - 12.0 if loc_lines else loc_y - 12.0
+    c.drawString(CONTENT_L, org_y, "W.B.S.E.D.C.L.")
+    left_bottom = org_y
+
+    eng_lines_src = engaged_against
+    eng_lines = wrap(eng_lines_src, bold_font, 9.6, right_w - 16.0)[:2]
+    box_h = 26.0 + len(eng_lines) * 12.0
+    box_b = y + 6.0 - box_h
+    c.setFillColor(alt)
+    c.setStrokeColor(grid)
+    c.setLineWidth(0.8)
+    c.rect(right_x, box_b, right_w, box_h, stroke=1, fill=1)
+    c.setFillColor(muted)
+    c.setFont(bold_font, 7.0)
+    c.drawString(right_x + 8.0, y - 4.0, "ENGAGED AGAINST")
+    c.setFillColor(ink)
+    c.setFont(bold_font, 9.6)
+    for ei, line in enumerate(eng_lines):
+        c.drawString(right_x + 8.0, y - 16.0 - ei * 12.0, line)
+    row_bottom = min(left_bottom, box_b)
+
+    y = row_bottom - 18.0
+    # Subject strip
+    strip_h = 19.0
+    c.setFillColor(badge_bg)
+    c.rect(CONTENT_L, y - 7.0, CONTENT_W, strip_h, stroke=0, fill=1)
+    c.setFillColor(ink)
+    c.rect(CONTENT_L, y - 7.0, 3.0, strip_h, stroke=0, fill=1)
+    c.setFont(bold_font, 9.4)
+    c.drawString(CONTENT_L + 10.0, y + 0.2, "SUB: SUPERVISOR DECLARATION")
+
+    y -= 28.0
+    # Reference metadata 2x2 panel
+    panel_rows = [
+        ("REF: MEMO NO.", memo_no or DASH, "MEMO DATE", memo_date or DASH),
+        ("P.O. NO.", po_no or DASH, "P.O. DATE", po_date or DASH),
+    ]
+    cell_w = CONTENT_W / 2.0
+    row_h = 34.0
+    panel_top = y + 8.0
+    mid_x = CONTENT_L + cell_w
+    c.setFillColor(alt)
+    c.setStrokeColor(ink)
+    c.setLineWidth(0.9)
+    panel_h = row_h * len(panel_rows)
+    c.rect(CONTENT_L, panel_top - panel_h, CONTENT_W, panel_h, stroke=0, fill=1)
+    c.setStrokeColor(grid)
+    c.setLineWidth(0.8)
+    for ri in range(len(panel_rows) + 1):
+        c.line(CONTENT_L, panel_top - ri * row_h, CONTENT_R, panel_top - ri * row_h)
+    c.line(CONTENT_L, panel_top, CONTENT_L, panel_top - panel_h)
+    c.line(CONTENT_R, panel_top, CONTENT_R, panel_top - panel_h)
+    c.setStrokeColor(ink)
+    c.setLineWidth(1.0)
+    c.line(mid_x, panel_top, mid_x, panel_top - panel_h)
+    for ri, (lbl1, v1, lbl2, v2) in enumerate(panel_rows):
+        row_top = panel_top - ri * row_h
+        base_lbl = row_top - 13.0
+        base_val = row_top - 27.0
+        for ci, (lbl, value) in enumerate(((lbl1, v1), (lbl2, v2))):
+            x0 = CONTENT_L if ci == 0 else mid_x
+            c.setFillColor(muted)
+            c.setFont(bold_font, 7.0)
+            c.drawString(x0 + 8.0, base_lbl, lbl)
+            c.setFillColor(ink)
+            v_fit = fit(value, bold_font, 10.2, cell_w - 16.0)
+            c.setFont(bold_font, v_fit)
+            c.drawString(x0 + 8.0, base_val, value)
+
+    y = panel_top - panel_h - 24.0
+    # Body
+    body_size = 10.0
+    lead = 15.0
+    c.setFillColor(ink)
+    c.setFont(body_font, body_size)
+    c.drawString(CONTENT_L, y, "Dear Sir,")
+    y -= 21.0
+
+    prefix = f"I, {supervisor_name or DASH}, engaged against {engaged_against or DASH} (holding supervisor licence "
+    scc_text = f"S.C.C. No. {scc_no or DASH}"
+    mid_text = ""
+    valid_text = f"Valid Up To {licence_valid or DASH}"
+    suffix = (
+        f"), hereby declare that the work as per the above-mentioned P.O. No. {po_no or DASH} "
+        f"under {recipient_division or DASH} has been executed under my direct supervision in "
+        "accordance with W.B.S.E.D.C.L. norms and completed as per I.E. rules."
+    )
+    pill_pad = 4.0
+    pill_font = bold_font
+    pill_size = 9.2
+
+    def pill_width(text):
+        return pdfmetrics.stringWidth(text, pill_font, pill_size) + pill_pad * 2
+
+    tokens = [
+        ("text", prefix),
+        ("pill", scc_text),
+        ("text", mid_text),
+        ("pill", valid_text),
+        ("text", suffix),
+    ]
+    max_w = CONTENT_W
+    cur_x = CONTENT_L
+    cur_line = 0
+    line_start = y
+
+    def flush_newline():
+        nonlocal cur_line, cur_x
+        cur_line += 1
+        cur_x = CONTENT_L
+
+    def base_y():
+        return line_start - cur_line * lead
+
+    for kind, value in tokens:
+        if kind == "pill":
+            w = pill_width(value)
+            if cur_x + w > CONTENT_L + max_w:
+                flush_newline()
+            py = base_y()
+            c.setFillColor(badge_bg)
+            c.setStrokeColor(pill_border)
+            c.setLineWidth(0.6)
+            c.roundRect(cur_x, py - 2.6, w, 12.6, 2.0, stroke=1, fill=1)
+            c.setFillColor(ink)
+            c.setFont(pill_font, pill_size)
+            c.drawString(cur_x + pill_pad, py, value)
+            cur_x += w + 0.4
+        else:
+            lead_space = ""
+            if cur_x > CONTENT_L and not value.startswith((" ", ",", ".", ")", ";")):
+                lead_space = " "
+            value = lead_space + value
+            words = value.split(" ")
+            c.setFillColor(ink)
+            c.setFont(body_font, body_size)
+            for wi, word in enumerate(words):
+                piece = word if wi == 0 else " " + word
+                pw = pdfmetrics.stringWidth(piece, body_font, body_size)
+                if cur_x + pw > CONTENT_L + max_w and cur_x > CONTENT_L:
+                    flush_newline()
+                    piece = word
+                    pw = pdfmetrics.stringWidth(piece, body_font, body_size)
+                c.drawString(cur_x, base_y(), piece)
+                cur_x += pw
+    y = base_y() - 24.0
+
+    # Closing line
+    closing = "This is for your kind information and taking necessary action, please."
+    for line in wrap(closing, body_font, body_size, CONTENT_W):
+        c.setFillColor(ink)
+        c.setFont(body_font, body_size)
+        c.drawString(CONTENT_L, y, line)
+        y -= lead
+    y -= 12.0
+
+    # Credentials strip
+    strip_top = y
+    head_h = 17.0
+    row_h2 = 21.0
+    col_w = CONTENT_W / 3.0
+    c.setFillColor(ink)
+    c.rect(CONTENT_L, strip_top - head_h, CONTENT_W, head_h, stroke=0, fill=1)
+    c.setFillColor(colors.white)
+    c.setFont(bold_font, 7.6)
+    heads = ("SUPERVISOR NAME", "S.C.C. LICENCE NO.", "VALID UP TO")
+    for i, head in enumerate(heads):
+        cx = CONTENT_L + i * col_w
+        c.drawString(cx + 8.0, strip_top - 11.4, head)
+    row_top = strip_top - head_h
+    c.setFillColor(alt)
+    c.setStrokeColor(grid)
+    c.setLineWidth(0.8)
+    c.rect(CONTENT_L, row_top - row_h2, CONTENT_W, row_h2, stroke=1, fill=1)
+    c.line(CONTENT_L + col_w, row_top, CONTENT_L + col_w, row_top - row_h2)
+    c.line(CONTENT_L + col_w * 2, row_top, CONTENT_L + col_w * 2, row_top - row_h2)
+    vals = (supervisor_name or DASH, scc_no or DASH, licence_valid or DASH)
+    c.setFillColor(ink)
+    for i, v in enumerate(vals):
+        cx = CONTENT_L + i * col_w
+        v_fit = fit(v, bold_font, 9.8, col_w - 16.0, 8.0)
+        c.setFont(bold_font, v_fit)
+        c.drawString(cx + 8.0, row_top - 14.0, v)
+    y = row_top - row_h2 - 14.0
+
+    # Address note line
+    note_text = (
+        f"Address on Record: {address or DASH} \u00b7 Compliance Standard: "
+        "W.B.S.E.D.C.L. Norms & I.E. Rules"
+    )
+    note_h = 22.0
+    c.setFillColor(colors.white)
+    c.setStrokeColor(grid)
+    c.setLineWidth(0.7)
+    c.rect(CONTENT_L, y - note_h + 8.0, CONTENT_W, note_h, stroke=1, fill=1)
+    c.setFillColor(muted)
+    note_size = fit(note_text, body_font, 8.4, CONTENT_W - 16.0)
+    c.setFont(body_font, note_size)
+    c.drawString(CONTENT_L + 8.0, y - 6.6, note_text)
+    y = y - note_h - 14.0
+
+    # Footer: thank you + signature (anchored toward the bottom of the frame)
+    y = max(y, FRAME_B + 122.0)
+    c.setFillColor(ink)
+    c.setFont(body_font, body_size)
+    c.drawString(CONTENT_L, y, "Thanking you,")
+    sig_cx = CONTENT_R - CONTENT_W * 0.30
+    sig_w = CONTENT_W * 0.44
+    sig_left = CONTENT_R - sig_w
+    c.setFont(body_font, body_size)
+    c.drawCentredString(sig_cx, y, "Yours faithfully,")
+    c.setFillColor(muted)
+    c.setFont(body_font, 8.2)
+    c.drawCentredString(sig_cx, y - 21.0, "(Signature of Supervisor)")
+    c.setFillColor(ink)
+    line_y = y - 40.0
+    c.setStrokeColor(colors.black)
+    c.setLineWidth(1.1)
+    c.line(sig_left, line_y, CONTENT_R, line_y)
+    ty = line_y - 14.0
+    c.setFillColor(colors.black)
+    c.setFont(serif_bold, 10.8)
+    name_fit = fit(supervisor_name or DASH, serif_bold, 10.8, sig_w)
+    c.setFont(serif_bold, name_fit)
+    c.drawCentredString(sig_cx, ty, supervisor_name or DASH)
+    ty -= 13.0
+    c.setFillColor(muted)
+    c.setFont(body_font, 9.0)
+    addr_lines = wrap(address, body_font, 9.0, sig_w)[:2] if address else []
+    for line in addr_lines:
+        c.drawCentredString(sig_cx, ty, line)
+        ty -= 11.5
+    c.setFont(body_font, 9.0)
+    c.drawCentredString(sig_cx, ty, f"S.C.C. No. {scc_no or DASH}")
+
+    c.showPage()
+    c.save()
+    buf.seek(0)
+    return buf
+
+
 def build_certificate_pdf(payload):
     generated = payload.get("generated") or datetime.now()
     generated_text = generated.strftime("%d-%m-%Y %H:%M") if hasattr(generated, "strftime") else str(generated)
-    buf = io.BytesIO()
     page_w, page_h = A4
-    c = OfficialCanvas(buf, pagesize=A4, footer_meta=_bill_footer_meta(
-        "CERTIFICATE", generated_text, payload, left=48, right_m=48,
-    ))
-    c.setTitle("CERTIFICATE")
-    left, right_m = 48, 48
-    usable = page_w - left - right_m
-    right = page_w - right_m
-    y = page_h - 36
-    page_no = {"n": 1}
+    ink = colors.HexColor("#111111")
+    muted = colors.HexColor("#444444")
+    grid = colors.HexColor("#BCBCBC")
+    alt = colors.HexColor("#F7F7F7")
+    badge_bg = colors.HexColor("#F2F2F2")
+    pill_border = colors.HexColor("#888888")
+    foot_muted = colors.HexColor("#555555")
+    DASH = "\u2013"
+    body_font = "InvUnicode" if _UNICODE_FONT_READY else "Helvetica"
+    bold_font = "InvUnicodeBold" if _UNICODE_FONT_READY else "Helvetica-Bold"
+    serif_bold = "Times-Bold"
 
-    def ensure(needed):
+    def val(key, fallback=""):
+        text = " ".join(str(payload.get(key) or "").split())
+        return text or fallback
+
+    eyebrow = val("eyebrow", "WBSEDCL \u00b7 WORK COMPLETION & BILLING CERTIFICATE")
+    title = val("title", "CERTIFICATE")
+    badge_label = val("badge_label", "OFFICE / CCC")
+    badge_value = val("badge_value")
+    subhead = val("subhead", "Certified that")
+    completion_date = val("completion_date")
+    clauses = payload.get("clauses") or []
+    sins = payload.get("sins") or []
+    srns = payload.get("srns") or []
+    signatures = payload.get("signatures") or []
+
+    buf = io.BytesIO()
+    c = OfficialCanvas(buf, pagesize=A4, footer_meta={
+        "left": 44,
+        "right_m": 44,
+        "y": 26,
+        "rule": False,
+        "color": foot_muted,
+        "font": body_font,
+        "font_size": 7.5,
+        "left_text": f"Generated: {generated_text}",
+        "center_text": "CERTIFICATE \u00b7 WBSEDCL WORK COMPLETION & BILLING",
+        "right_template": "Page {page} of {total}",
+    })
+    c.setTitle("CERTIFICATE")
+
+    FRAME_L, FRAME_R = 36.0, page_w - 36.0
+    FRAME_T, FRAME_B = page_h - 30.0, 46.0
+    CONTENT_L, CONTENT_R = FRAME_L + 14.0, FRAME_R - 14.0
+    CONTENT_W = CONTENT_R - CONTENT_L
+
+    def wrap(text, font, size, width):
+        return _smb_wrap(text, font, size, width)
+
+    def fit(text, font, size, width, min_size=6.0):
+        text, s = _fit_line(text, font, size, width, min_size)
+        return s
+
+    def frame():
+        c.setFillColor(colors.white)
+        c.setStrokeColor(ink)
+        c.setLineWidth(1.5)
+        c.rect(FRAME_L, FRAME_B, FRAME_R - FRAME_L, FRAME_T - FRAME_B, stroke=1, fill=1)
+
+    def header():
+        frame()
+        c.setFillColor(muted)
+        c.setFont(bold_font, 8.0)
+        c.drawString(CONTENT_L, page_h - 50.0, eyebrow)
+        c.setFillColor(ink)
+        c.setFont(serif_bold, 17.5)
+        c.drawString(CONTENT_L, page_h - 70.5, title)
+        box_l, box_r = CONTENT_R - 132.0, CONTENT_R
+        box_t, box_b = page_h - 44.0, page_h - 76.0
+        c.setFillColor(badge_bg)
+        c.setStrokeColor(ink)
+        c.setLineWidth(1.0)
+        c.rect(box_l, box_b, box_r - box_l, box_t - box_b, stroke=1, fill=1)
+        c.setFillColor(muted)
+        c.setFont(body_font, 7.2)
+        label_fit = fit(badge_label, body_font, 7.2, box_r - box_l - 16.0, 5.6)
+        c.setFont(body_font, label_fit)
+        c.drawRightString(box_r - 8.0, page_h - 56.5, badge_label)
+        c.setFillColor(ink)
+        value_fit = fit(badge_value or DASH, bold_font, 10.0, box_r - box_l - 16.0, 7.0)
+        c.setFont(bold_font, value_fit)
+        c.drawRightString(box_r - 8.0, page_h - 70.0, badge_value or DASH)
+        c.setFillColor(ink)
+        c.rect(CONTENT_L, page_h - 84.0, CONTENT_W, 2.0, stroke=0, fill=1)
+
+    header()
+
+    y = page_h - 104.0
+    # "Certified that" strip
+    strip_h = 19.0
+    c.setFillColor(badge_bg)
+    c.rect(CONTENT_L, y - 7.0, CONTENT_W, strip_h, stroke=0, fill=1)
+    c.setFillColor(ink)
+    c.rect(CONTENT_L, y - 7.0, 3.0, strip_h, stroke=0, fill=1)
+    c.setFont(bold_font, 9.4)
+    c.drawString(CONTENT_L + 10.0, y + 0.2, subhead)
+    y -= 30.0
+
+    clause_size = 9.6
+    clause_lead = 12.6
+    badge_w = 24.0
+    badge_h = 13.0
+    text_x = CONTENT_L + badge_w + 8.0
+    text_w = CONTENT_R - text_x
+
+    def draw_clause_number(num, base_y):
+        c.setFillColor(badge_bg)
+        c.setStrokeColor(pill_border)
+        c.setLineWidth(0.75)
+        c.roundRect(CONTENT_L, base_y - 2.8, badge_w, badge_h, 2.0, stroke=1, fill=1)
+        c.setFillColor(ink)
+        c.setFont(bold_font, 7.8)
+        c.drawCentredString(CONTENT_L + badge_w / 2.0, base_y, f"{num:02d}")
+
+    def ensure(space):
         nonlocal y
-        if y - needed < 48:
+        if y - space < FRAME_B + 158.0:
             c.showPage()
-            page_no["n"] += 1
-            y = page_h - 36
-            _mb_text(c, left + usable / 2, y, "CERTIFICATE (Continued)", "Times-Bold", 12, "center")
-            y -= 22
+            header()
+            y = page_h - 104.0
         return y
 
-    _mb_text(c, left + usable / 2, y, "CERTIFICATE", "Times-Bold", 14, "center")
-    tw = pdfmetrics.stringWidth("CERTIFICATE", "Times-Bold", 14)
-    c.setStrokeColor(OFFICIAL_RULE)
-    c.setLineWidth(0.7)
-    c.line(left + usable / 2 - tw / 2, y - 4, left + usable / 2 + tw / 2, y - 4)
-    y -= 26
-    _mb_text(c, left, y, "Certified that", "Times-Bold", 11)
-    y -= 18
-    statements = [
-        "1. The work has been executed as per specification of DCL.",
-        "2. The work has been completed with full satisfaction.",
-        "3. The work shown in the measurement are completed in all respect, there is no objection to release the final bill.",
-        "4. No materials has been stolen or damaged during working period.",
-        "5. No other materials issued to the contractor except the materials shown in the MCS.",
-        "6. The MCS by the contractor & statement has been checked and found correct.",
-        "7. The contractor did not engage more than 8 no's labour for the execution of this work.",
+    def draw_text_lines(lines, size=clause_size, lead=clause_lead, font=body_font):
+        nonlocal y
+        c.setFillColor(ink)
+        c.setFont(font, size)
+        for ln in lines:
+            c.drawString(text_x, y, ln)
+            y -= lead
+
+    for idx, clause in enumerate(clauses, start=1):
+        kind = (clause.get("kind") or "text").strip()
+        text = " ".join(str(clause.get("text") or "").split())
+        if kind == "completion":
+            completion_text = completion_date or "–"
+            prefix = text or "The work completed by the contractor on"
+            c.setFont(body_font, clause_size)
+            prefix_w = pdfmetrics.stringWidth(prefix + " ", body_font, clause_size)
+            pill_font = bold_font
+            pill_size = 8.8
+            pill_w = pdfmetrics.stringWidth(completion_text, pill_font, pill_size) + 9.0
+            total_w = prefix_w + pill_w
+            if total_w > text_w:
+                prefix_lines = wrap(prefix, body_font, clause_size, text_w)
+                ensure(clause_lead * (len(prefix_lines) + 1) + 8.0)
+                draw_clause_number(idx, y)
+                draw_text_lines(prefix_lines)
+                x = text_x
+            else:
+                ensure(clause_lead + 8.0)
+                draw_clause_number(idx, y)
+                c.setFillColor(ink)
+                c.setFont(body_font, clause_size)
+                c.drawString(text_x, y, prefix)
+                x = text_x + prefix_w
+            c.setFillColor(badge_bg)
+            c.setStrokeColor(pill_border)
+            c.setLineWidth(0.6)
+            c.roundRect(x, y - 2.4, pill_w, 12.0, 2.0, stroke=1, fill=1)
+            c.setFillColor(ink)
+            c.setFont(pill_font, pill_size)
+            c.drawString(x + 4.5, y, completion_text)
+            y -= clause_lead + 5.0
+            continue
+
+        body_text = text
+        lines = wrap(body_text, body_font, clause_size, text_w) if body_text else []
+        ensure(clause_lead * max(len(lines), 1) + 4.0)
+        draw_clause_number(idx, y)
+        if lines:
+            draw_text_lines(lines)
+        else:
+            y -= clause_lead
+        y -= 5.0
+
+        if kind == "sirn":
+            if not sins:
+                ensure(clause_lead + 5.0)
+                c.setFillColor(ink)
+                c.setFont(body_font, clause_size)
+                c.drawString(text_x, y, DASH)
+                y -= clause_lead + 5.0
+            else:
+                half = (len(sins) + 1) // 2
+                col_w = text_w / 2.0
+                row_h = 13.5
+                total_h = half * row_h + 6.0
+                ensure(total_h)
+                c.setFillColor(ink)
+                c.setFont(body_font, 8.6)
+                for row_idx in range(half):
+                    left_item = sins[row_idx]
+                    right_idx = row_idx + half
+                    for col in range(2):
+                        item_idx = row_idx if col == 0 else right_idx
+                        if item_idx >= len(sins):
+                            continue
+                        item = sins[item_idx]
+                        x0 = text_x + col * col_w
+                        num = _roman(item_idx + 1)
+                        number = str(item.get("number") or "").strip() or DASH
+                        date_text = _bill_dot_date(item.get("date")) or DASH
+                        c.setStrokeColor(grid)
+                        c.setLineWidth(0.6)
+                        c.rect(x0, y - 9.0, col_w - 4.0, row_h, stroke=1, fill=0)
+                        c.setFillColor(ink)
+                        c.setFont(bold_font, 8.0)
+                        c.drawString(x0 + 5.0, y - 5.0, f"{num})")
+                        c.setFont(body_font, 8.4)
+                        line = f"{number}  \u00b7  {date_text}"
+                        line_fit = fit(line, body_font, 8.4, col_w - 24.0, 6.4)
+                        c.setFont(body_font, line_fit)
+                        c.drawString(x0 + 20.0, y - 5.0, line)
+                    y -= row_h + 1.5
+                y -= 5.0
+
+        if kind == "srn":
+            if not srns:
+                ensure(clause_lead + 5.0)
+                c.setFillColor(ink)
+                c.setFont(body_font, clause_size)
+                c.drawString(text_x, y, DASH)
+                y -= clause_lead + 5.0
+            else:
+                cols = (0.14, 0.50, 0.36)
+                row_h = 13.5
+                total_h = (len(srns) + 1) * row_h + 8.0
+                ensure(total_h)
+                c.setFillColor(ink)
+                c.rect(text_x, y - 11.5, text_w, 15.0, stroke=0, fill=1)
+                c.setFillColor(colors.white)
+                c.setFont(bold_font, 7.4)
+                heads = ("SL.", "SRN NO.", "RETURN DATE")
+                cx = text_x
+                for ci, head in enumerate(heads):
+                    c.drawString(cx + 6.0, y - 6.8, head)
+                    cx += cols[ci] * text_w
+                y -= 15.0
+                for ri, item in enumerate(srns, start=1):
+                    row_bg = alt if ri % 2 == 1 else colors.white
+                    c.setFillColor(row_bg)
+                    c.setStrokeColor(grid)
+                    c.setLineWidth(0.6)
+                    c.rect(text_x, y - 9.0, text_w, row_h, stroke=1, fill=1)
+                    cx = text_x
+                    number = str(item.get("number") or "").strip() or DASH
+                    date_text = _bill_dot_date(item.get("date")) or DASH
+                    cells = (str(ri), number, date_text)
+                    c.setFillColor(ink)
+                    for ci, cell in enumerate(cells):
+                        seg_w = cols[ci] * text_w
+                        if ci > 0:
+                            c.setStrokeColor(grid)
+                            c.setLineWidth(0.6)
+                            c.line(cx, y - 9.0, cx, y + 4.5)
+                        cell_fit = fit(cell, body_font, 8.4, seg_w - 12.0, 6.4)
+                        c.setFont(bold_font if ci == 0 else body_font, cell_fit)
+                        c.drawString(cx + 6.0, y - 5.0, cell)
+                        cx += seg_w
+                    y -= row_h + 1.5
+                y -= 5.0
+
+    # Summary strip: 4 cells
+    total_clauses = len(clauses)
+    summary = (
+        ("TOTAL SIRN REFERENCED", str(len(sins)) if sins else "0"),
+        ("TOTAL SRN REFERENCED", str(len(srns)) if srns else "0"),
+        ("COMPLETION DATE", completion_date or DASH),
+        ("TOTAL CLAUSES", str(total_clauses)),
+    )
+    cell_w = CONTENT_W / 4.0
+    strip_h = 36.0
+    ensure(strip_h + 8.0)
+    c.setFillColor(alt)
+    c.setStrokeColor(ink)
+    c.setLineWidth(0.8)
+    c.rect(CONTENT_L, y - strip_h + 8.0, CONTENT_W, strip_h, stroke=1, fill=1)
+    for i, (label, value) in enumerate(summary):
+        x0 = CONTENT_L + i * cell_w
+        if i > 0:
+            c.setStrokeColor(grid)
+            c.setLineWidth(0.6)
+            c.line(x0, y - strip_h + 8.0, x0, y + 8.0)
+        c.setFillColor(muted)
+        c.setFont(bold_font, 6.8)
+        lab_fit = fit(label, bold_font, 6.8, cell_w - 12.0, 5.4)
+        c.setFont(bold_font, lab_fit)
+        c.drawString(x0 + 7.0, y - 4.0, label)
+        c.setFillColor(ink)
+        val_fit = fit(value, bold_font, 10.5, cell_w - 12.0, 7.6)
+        c.setFont(bold_font, val_fit)
+        c.drawString(x0 + 7.0, y - 19.0, value)
+    y = y - strip_h - 6.0
+
+    # Signature footer anchored near bottom of the frame with wet-ink space
+    sig_top = max(y - 6.0, FRAME_B + 96.0)
+    sig_blocks = signatures or [
+        {
+            "id": "left",
+            "caption": "(Signature of the bill certifying authority)",
+            "designation": "",
+            "office": "",
+        },
+        {
+            "id": "right",
+            "caption": "(Signature of the Controlling Officer)",
+            "designation": "",
+            "office": "",
+        },
     ]
-    for text in statements:
-        ensure(16)
-        lines = _mb_wrap(text, "Times-Roman", 10, usable)
-        for line in lines:
-            _mb_text(c, left, y, line, "Times-Roman", 10)
-            y -= 13
-        y -= 2
-    completion = payload.get("completion_date") or ""
-    ensure(16)
-    if completion:
-        _mb_text(c, left, y, f"8. The work completed by the contractor on {completion}", "Times-Roman", 10)
-    else:
-        _mb_text(c, left, y, "8. The work completed by the contractor on", "Times-Roman", 10)
-        c.line(left + 230, y - 1, left + 340, y - 1)
-    y -= 18
-    sins = payload.get("sins") or []
-    ensure(20)
-    _mb_text(c, left, y, "9. The materials received by the contractor from Divisional Store Vide SIRN no are given below-", "Times-Roman", 10)
-    y -= 16
-    if not sins:
-        _mb_text(c, left + 18, y, "Nil", "Times-Italic", 10)
-        y -= 14
-    else:
-        col_w = usable / 2
-        rows = (len(sins) + 1) // 2
-        for i in range(rows):
-            ensure(14)
-            left_item = sins[i]
-            roman = _roman(i + 1)
-            date_text = _bill_dot_date(left_item.get("date"))
-            line = f"{roman})   {left_item.get('number') or ''} Date - {date_text}".strip()
-            _mb_text(c, left + 18, y, line, "Times-Roman", 9)
-            right_idx = i + rows
-            if right_idx < len(sins):
-                right_item = sins[right_idx]
-                roman_r = _roman(right_idx + 1)
-                date_r = _bill_dot_date(right_item.get("date"))
-                line_r = f"{roman_r})   {right_item.get('number') or ''} Date - {date_r}".strip()
-                _mb_text(c, left + col_w, y, line_r, "Times-Roman", 9)
-            y -= 13
-        y -= 4
-    srns = payload.get("srns") or []
-    ensure(28)
-    _mb_text(c, left, y, "10. The contractor return the unused materials to divisional store vide SRN no are given below -", "Times-Roman", 10)
-    y -= 16
-    if not srns:
-        _mb_text(c, left + 18, y, "Nil", "Times-Italic", 10)
-        y -= 14
-    else:
-        for i, item in enumerate(srns):
-            ensure(14)
-            roman = _roman(i + 1)
-            date_text = _bill_dot_date(item.get("date"))
-            _mb_text(c, left + 18, y, f"{roman})   {item.get('number') or ''} Date - {date_text}", "Times-Roman", 9)
-            y -= 13
-        y -= 4
-    ensure(16)
-    drawn = payload.get("drawn_statement") or "The amount of this bill was not drawn before."
-    _mb_text(c, left, y, f"11. {drawn}", "Times-Roman", 10)
-    y -= 56
-    ensure(90)
-    c.setStrokeColor(OFFICIAL_RULE)
-    c.setLineWidth(0.45)
-    c.line(left, y + 22, left + 200, y + 22)
-    c.line(right - 220, y + 22, right, y + 22)
-    _mb_text(c, left + 100, y, "(Signature of the bill certifying authority)", "Times-Bold", 9, "center")
-    office = payload.get("office_line") or ""
-    if office:
-        office_lines = [ln for ln in str(office).splitlines() if ln.strip()]
-        for i, line in enumerate(office_lines[:3]):
-            _mb_text(c, left + 100, y - 14 - i * 11, line, "Times-Roman", 8, "center")
-    _mb_text(c, right - 110, y, "(Signature of the Controlling Officer)", "Times-Bold", 9, "center")
+    count = len(sig_blocks)
+    gap = 32.0
+    block_w = (CONTENT_W - gap * (count - 1)) / max(count, 1)
+    if block_w < 90.0:
+        gap = 14.0
+        block_w = (CONTENT_W - gap * (count - 1)) / max(count, 1)
+    for si, sig in enumerate(sig_blocks):
+        x0 = CONTENT_L + si * (block_w + gap)
+        x1 = x0 + block_w
+        cx = (x0 + x1) / 2.0
+        line_y = sig_top - 8.0
+        c.setStrokeColor(colors.black)
+        c.setLineWidth(1.1)
+        c.line(x0, line_y, x1, line_y)
+        ty = line_y - 13.0
+        caption = " ".join(str(sig.get("caption") or "").split())
+        if caption:
+            cap_fit = fit(caption, body_font, 8.0, block_w, 6.0)
+            c.setFillColor(muted)
+            c.setFont(body_font, cap_fit)
+            c.drawCentredString(cx, ty, caption)
+            ty -= 12.5
+        designation = " ".join(str(sig.get("designation") or "").split())
+        if designation:
+            des_fit = fit(designation, serif_bold, 10.0, block_w, 7.2)
+            c.setFillColor(ink)
+            c.setFont(serif_bold, des_fit)
+            c.drawCentredString(cx, ty, designation)
+            ty -= 12.0
+        office = str(sig.get("office") or "")
+        office_lines = [ln.strip() for ln in office.splitlines() if ln.strip()]
+        # Never duplicate the organisation suffix across wrapped office lines.
+        cleaned_office_lines = []
+        for ln in office_lines:
+            parts = ln.upper().replace("W.B.S.E.D.C.L.", "WBSEDCL").split()
+            kept = []
+            seen_org = False
+            for tok in parts:
+                if tok == "WBSEDCL":
+                    if seen_org:
+                        continue
+                    seen_org = True
+                    kept.append("W.B.S.E.D.C.L.")
+                else:
+                    kept.append(tok)
+            cleaned_office_lines.append(" ".join(kept))
+        if cleaned_office_lines:
+            office_size = 8.4
+            for ln in cleaned_office_lines[:2]:
+                off_fit = fit(ln, body_font, office_size, block_w, 6.4)
+                c.setFillColor(muted)
+                c.setFont(body_font, off_fit)
+                c.drawCentredString(cx, ty, ln)
+                ty -= 11.0
+
+    c.showPage()
     c.save()
     buf.seek(0)
     return buf

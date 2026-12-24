@@ -325,6 +325,10 @@ export function downloadAbstractPdf(orderId, orderNumber) {
   return downloadBillPdf(`/orders/${orderId}/download-abstract`, orderPdfName('Abstract', orderId, orderNumber))
 }
 
+export function downloadDeclarationPdf(orderId, orderNumber) {
+  return downloadBillPdf(`/orders/${orderId}/download-declaration`, orderPdfName('Declaration', orderId, orderNumber))
+}
+
 export function downloadCertificatePdf(orderId, orderNumber) {
   return downloadBillPdf(`/orders/${orderId}/download-certificate`, orderPdfName('Certificate', orderId, orderNumber))
 }

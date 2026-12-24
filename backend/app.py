@@ -39,7 +39,10 @@ import mb_excel_pdf
 import mb_workspace
 import mcs_workspace
 import smb_workspace
-from reports import build_excel_report, build_pdf_report, build_assignment_workbook, build_payroll_workbook, build_labour_wise_salary_workbook, build_work_order_workbook, build_material_movement_workbook, build_mcs_pdf, build_mb_bill_pdf, build_smb_pdf, build_abstract_pdf, build_certificate_pdf, build_details_of_measurement_pdf, build_tax_invoice_pdf, build_material_return_pdf, amount_in_words_inr
+import abstract_workspace
+import declaration_workspace
+import certificate_workspace
+from reports import build_excel_report, build_pdf_report, build_assignment_workbook, build_payroll_workbook, build_labour_wise_salary_workbook, build_work_order_workbook, build_material_movement_workbook, build_mcs_pdf, build_mb_bill_pdf, build_smb_pdf, build_abstract_pdf, build_declaration_pdf, build_certificate_pdf, build_details_of_measurement_pdf, build_tax_invoice_pdf, build_material_return_pdf, amount_in_words_inr
 
 BASE_DIR = Path(__file__).resolve().parent
 UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR") or (BASE_DIR / "uploads")).resolve()
@@ -5155,7 +5158,8 @@ def abstract_payload(o):
         })
     totals = mb.get("totals") or {}
     gst = mb.get("gst") or {}
-    office_clean = " ".join(smb_default_office(o).split())
+    raw_office = (o.smb_right_office or "").strip() or smb_default_office(o)
+    office_clean = abstract_workspace.clean_office(raw_office)
     return {
         "order_number": o.order_number or "",
         "po_number": o.po_number or "",
@@ -5168,30 +5172,174 @@ def abstract_payload(o):
         "sgst_amount": mb.get("sgst_amount") if mb.get("sgst_amount") is not None else totals.get("sgst_amount"),
         "bill_total": mb.get("bill_total") if mb.get("bill_total") is not None else totals.get("bill_total"),
         "amount_in_words": mb.get("amount_in_words") or totals.get("amount_in_words") or "",
-        "designation": (o.smb_right_designation or "").strip() or SMB_DEFAULT_RIGHT_DESIGNATION,
-        "office_line": office_clean,
+        "caption": abstract_workspace.CAPTION_DEFAULT,
+        "signatures": [
+            {
+                "id": abstract_workspace.BASE_SIG_ID,
+                "caption": abstract_workspace.CAPTION_DEFAULT,
+                "designation": (o.smb_right_designation or "").strip() or SMB_DEFAULT_RIGHT_DESIGNATION,
+                "office": office_clean,
+            }
+        ],
         "generated": generated_dt,
         "filename": f"Abstract_{_bill_order_filename(o)}.pdf",
     }
 
 
-def certificate_payload(o):
-    generated_dt = datetime.now()
+def _certificate_clean_office(text):
+    raw = str(text or "")
+    for token in ("W.B.S.E.D.C.L.", "W.B.S.E.D.C.L", "WBSEDCL"):
+        raw = raw.replace(token, " ")
+    return " ".join(raw.split()).strip()
+
+
+def _certificate_site(o):
+    site = ""
+    if o.supply:
+        site = (o.supply.name or "").strip()
+    elif o.substation:
+        site = (o.substation.name or "").strip()
+    return site
+
+
+def _certificate_office_line(site):
+    clean = _certificate_clean_office(site)
+    if clean:
+        return f"{clean.upper()}\nW.B.S.E.D.C.L."
+    return "W.B.S.E.D.C.L."
+
+
+def _certificate_auto(o):
+    site = _certificate_site(o)
+    badge_text = _certificate_clean_office(site)
+    if badge_text:
+        badge_label = certificate_workspace.DEFAULT_BADGE_LABEL
+        badge_value = badge_text
+    else:
+        badge_label = "ORDER NO."
+        badge_value = (o.order_number or "").strip()
     receipts = MaterialReceipt.query.filter_by(order_id=o.id).order_by(
         MaterialReceipt.receipt_date.asc(), MaterialReceipt.id.asc()
     ).all()
     returns = MaterialReturn.query.filter_by(order_id=o.id).order_by(
         MaterialReturn.return_date.asc(), MaterialReturn.id.asc()
     ).all()
+    sins = [
+        {"number": item.get("number") or "", "date": _bill_dot_date(item.get("date"))}
+        for item in _bill_unique_notes(receipts, "receipt_number", "receipt_date")
+    ]
+    srns = [
+        {"number": item.get("number") or "", "date": _bill_dot_date(item.get("date"))}
+        for item in _bill_unique_notes(returns, "return_number", "return_date")
+    ]
+    left_designation = (o.smb_left_designation or "").strip() or SMB_DEFAULT_LEFT_DESIGNATION
+    right_designation = (o.smb_right_designation or "").strip() or SMB_DEFAULT_RIGHT_DESIGNATION
+    clauses = [
+        {"id": "1", "kind": "text", "text": "The work has been executed as per specification of DCL."},
+        {"id": "2", "kind": "text", "text": "The work has been completed with full satisfaction."},
+        {"id": "3", "kind": "text", "text": "The work shown in the measurement are completed in all respect, there is no objection to release the final bill."},
+        {"id": "4", "kind": "text", "text": "No materials has been stolen or damaged during working period."},
+        {"id": "5", "kind": "text", "text": "No other materials issued to the contractor except the materials shown in the MCS."},
+        {"id": "6", "kind": "text", "text": "The MCS by the contractor & statement has been checked and found correct."},
+        {"id": "7", "kind": "text", "text": "The contractor did not engage more than 8 no's labour for the execution of this work."},
+        {"id": "8", "kind": "completion", "text": "The work completed by the contractor on"},
+        {"id": "9", "kind": "sirn", "text": "The materials received by the contractor from Divisional Store vide SIRN no are given below:"},
+        {"id": "10", "kind": "srn", "text": "The contractor returned the unused materials to divisional store vide SRN no are given below:"},
+        {"id": "11", "kind": "text", "text": "The amount of this bill was not drawn before."},
+    ]
+    signatures = [
+        {
+            "id": "left",
+            "caption": certificate_workspace.DEFAULT_LEFT_CAPTION,
+            "designation": left_designation,
+            "office": badge_text,
+        },
+        {
+            "id": "right",
+            "caption": certificate_workspace.DEFAULT_RIGHT_CAPTION,
+            "designation": right_designation,
+            "office": badge_text,
+        },
+    ]
     return {
+        "eyebrow": certificate_workspace.DEFAULT_EYEBROW,
+        "title": certificate_workspace.DEFAULT_TITLE,
+        "badge_label": badge_label,
+        "badge_value": badge_value,
+        "subhead": certificate_workspace.DEFAULT_SUBHEAD,
         "completion_date": _bill_dot_date(o.completion_date),
-        "sins": _bill_unique_notes(receipts, "receipt_number", "receipt_date"),
-        "srns": _bill_unique_notes(returns, "return_number", "return_date"),
-        "drawn_statement": "The amount of this bill was not drawn before.",
-        "office_line": _bill_office_line(o),
-        "generated": generated_dt,
-        "filename": f"Certificate_{_bill_order_filename(o)}.pdf",
+        "clauses": clauses,
+        "sins": sins,
+        "srns": srns,
+        "signatures": signatures,
     }
+
+
+def _certificate_context(o):
+    auto = certificate_workspace.normalize_document(_certificate_auto(o))
+    overrides = certificate_workspace.load_overrides(Setting, o.id)
+    effective = certificate_workspace.apply_overrides(auto, overrides)
+    return auto, overrides, effective
+
+
+def certificate_payload(o, context=None):
+    generated_dt = datetime.now()
+    _auto, _overrides, effective = context or _certificate_context(o)
+    payload = dict(effective)
+    payload["order_number"] = o.order_number or ""
+    payload["generated"] = generated_dt
+    payload["filename"] = f"Certificate_{_bill_order_filename(o)}.pdf"
+    return payload
+
+
+def _certificate_workspace_response(o):
+    auto, overrides, effective = _certificate_context(o)
+    saved = bool(overrides)
+    return {
+        "order": {
+            "id": o.id,
+            "order_number": o.order_number or f"order-{o.id}",
+        },
+        "auto": auto,
+        "overrides": overrides,
+        "effective": effective,
+        "saved": saved,
+        "download": {"pdf": f"/api/orders/{o.id}/download-certificate"},
+    }
+
+
+@app.get("/api/orders/<int:oid>/certificate")
+@auth_required
+def get_certificate_workspace(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    return jsonify(_certificate_workspace_response(o))
+
+
+@app.put("/api/orders/<int:oid>/certificate")
+@auth_required
+def put_certificate_workspace(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    body = request.get_json(silent=True) or {}
+    auto = certificate_workspace.normalize_document(_certificate_auto(o))
+    existing = certificate_workspace.load_overrides(Setting, o.id)
+    overrides = certificate_workspace.build_overrides_from_body(body, auto, existing)
+    certificate_workspace.save_overrides(db.session, Setting, o.id, overrides)
+    audit("order", o.id, "certificate-save", f"{len(overrides)} saved field(s)")
+    db.session.commit()
+    return jsonify(_certificate_workspace_response(o))
+
+
+@app.delete("/api/orders/<int:oid>/certificate")
+@auth_required
+def delete_certificate_workspace(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    key = f"{certificate_workspace.SETTING_PREFIX}{o.id}"
+    row = Setting.query.filter_by(key=key).first()
+    if row is not None:
+        row.value = "{}"
+    audit("order", o.id, "certificate-reset", "")
+    db.session.commit()
+    return jsonify(_certificate_workspace_response(o))
 
 
 def details_of_measurement_payload(o):
@@ -5240,11 +5388,283 @@ def download_smb(oid):
     return _send_bill_pdf(_smb_effective_payload(o), build_smb_pdf)
 
 
+def _abstract_base_payload(o):
+    payload = abstract_payload(o)
+    signatures = []
+    for sig in payload.get("signatures") or []:
+        item = dict(sig)
+        office_norm = abstract_workspace.clean_office(item.get("office") or "")
+        item["office"] = office_norm
+        signatures.append(item)
+    base = {
+        "caption": payload.get("caption") or abstract_workspace.CAPTION_DEFAULT,
+        "signatures": signatures,
+    }
+    return payload, base
+
+
+def _abstract_context(o):
+    payload, base = _abstract_base_payload(o)
+    overrides = abstract_workspace.load_overrides(Setting, o.id)
+    effective = abstract_workspace.apply_overrides(base, overrides)
+    return payload, base, effective, overrides
+
+
+def _abstract_effective_payload(o):
+    payload, base, effective, _overrides = _abstract_context(o)
+    out = dict(payload)
+    out["caption"] = effective.get("caption") or abstract_workspace.CAPTION_DEFAULT
+    out["signatures"] = [
+        {
+            "id": sig.get("id"),
+            "caption": (sig.get("caption") or "").strip() or out["caption"],
+            "designation": (sig.get("designation") or "").strip(),
+            "office": abstract_workspace.clean_office(sig.get("office") or ""),
+        }
+        for sig in (effective.get("signatures") or [])
+    ]
+    if out["signatures"]:
+        first = out["signatures"][0]
+        out["designation"] = first.get("designation") or ""
+        out["office_line"] = first.get("office") or ""
+    return out
+
+
+def _abstract_workspace_response(o):
+    payload, base, effective, overrides = _abstract_context(o)
+    saved = bool(
+        overrides.get("caption")
+        or overrides.get("signature_overrides")
+        or overrides.get("custom_signatures")
+        or overrides.get("removed_signatures")
+        or overrides.get("signature_order")
+    )
+    base_sigs = {str(s.get("id")): s for s in (base.get("signatures") or [])}
+    signatures = []
+    for sig in effective.get("signatures") or []:
+        auto = base_sigs.get(str(sig.get("id")))
+        item = {
+            "id": str(sig.get("id")),
+            "caption": sig.get("caption") or "",
+            "designation": sig.get("designation") or "",
+            "office": abstract_workspace.clean_office(sig.get("office") or ""),
+            "custom": auto is None,
+            "auto_caption": auto.get("caption") if auto else None,
+            "auto_designation": auto.get("designation") if auto else None,
+            "auto_office": auto.get("office") if auto else None,
+            "edited": bool(
+                auto and (
+                    str(sig.get("caption") or "") != str(auto.get("caption") or "")
+                    or str(sig.get("designation") or "") != str(auto.get("designation") or "")
+                    or abstract_workspace.clean_office(sig.get("office") or "") != str(auto.get("office") or "")
+                )
+            ),
+        }
+        signatures.append(item)
+    mb = mb_bill_payload(o)
+    totals = mb.get("totals") or {}
+    gst = mb.get("gst") or {}
+    return {
+        "order": {
+            "id": o.id,
+            "order_number": o.order_number or f"order-{o.id}",
+        },
+        "caption": effective.get("caption") or abstract_workspace.CAPTION_DEFAULT,
+        "auto_caption": base.get("caption") or abstract_workspace.CAPTION_DEFAULT,
+        "signatures": signatures,
+        "saved": saved,
+        "totals": {
+            "work_total": payload.get("work_total"),
+            "cgst_percent": payload.get("cgst_percent"),
+            "sgst_percent": payload.get("sgst_percent"),
+            "cgst_amount": payload.get("cgst_amount"),
+            "sgst_amount": payload.get("sgst_amount"),
+            "bill_total": payload.get("bill_total"),
+            "amount_in_words": payload.get("amount_in_words"),
+        },
+        "items": payload.get("items") or [],
+        "download": {"pdf": f"/api/orders/{o.id}/download-abstract"},
+    }
+
+
+@app.get("/api/orders/<int:oid>/abstract")
+@auth_required
+def get_abstract_workspace(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    return jsonify(_abstract_workspace_response(o))
+
+
+@app.put("/api/orders/<int:oid>/abstract")
+@auth_required
+def put_abstract_workspace(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    body = request.get_json(silent=True) or {}
+
+    base = abstract_workspace.base_state(
+        (o.smb_right_designation or "").strip() or SMB_DEFAULT_RIGHT_DESIGNATION,
+        (o.smb_right_office or "").strip() or smb_default_office(o),
+        abstract_workspace.CAPTION_DEFAULT,
+    )
+    existing = abstract_workspace.load_overrides(Setting, o.id)
+    overrides = abstract_workspace.build_overrides_from_body(body, base, existing)
+    abstract_workspace.save_overrides(db.session, Setting, o.id, overrides)
+    audit("order", o.id, "abstract-save",
+          f"{len(overrides.get('custom_signatures') or [])} custom signature(s)")
+    db.session.commit()
+    return jsonify(_abstract_workspace_response(o))
+
+
+@app.delete("/api/orders/<int:oid>/abstract")
+@auth_required
+def delete_abstract_workspace(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    key = f"{abstract_workspace.SETTING_PREFIX}{o.id}"
+    row = Setting.query.filter_by(key=key).first()
+    if row is not None:
+        row.value = "{}"
+    audit("order", o.id, "abstract-reset", "")
+    db.session.commit()
+    return jsonify(_abstract_workspace_response(o))
+
+
 @app.get("/api/orders/<int:oid>/download-abstract")
 @auth_required
 def download_abstract(oid):
     o = db.get_or_404(WorkOrder, oid)
-    return _send_bill_pdf(abstract_payload(o), build_abstract_pdf)
+    return _send_bill_pdf(_abstract_effective_payload(o), build_abstract_pdf)
+
+
+def _declaration_clean_office(text):
+    raw = str(text or "").replace("W.B.S.E.D.C.L.", "WBSEDCL").replace("W.B.S.E.D.C.L", "WBSEDCL")
+    words = []
+    seen_org = False
+    for tok in " ".join(raw.split()).split(" "):
+        if not tok:
+            continue
+        if tok.upper() == "WBSEDCL":
+            if seen_org:
+                continue
+            seen_org = True
+        words.append(tok)
+    return " ".join(words).strip()
+
+
+def _declaration_contractor(o):
+    name = " ".join((o.contractor_name or "").split())
+    if not name:
+        return "I. S. Enterprise"
+    lowered = name.lower()
+    for prefix in ("m/s.", "m/s", "messrs.", "messrs"):
+        if lowered.startswith(prefix + " "):
+            name = name[len(prefix):].strip()
+            break
+    if name and name.upper() == name:
+        parts = []
+        for tok in name.split(" "):
+            if len(tok) <= 2 and tok.endswith("."):
+                parts.append(tok)
+            elif tok.upper() in ("PVT", "PVT.", "LTD", "LTD."):
+                parts.append(tok.title())
+            else:
+                parts.append(tok.capitalize())
+        name = " ".join(parts)
+    return name or "I. S. Enterprise"
+
+
+def _declaration_auto(o):
+    division = o.division
+    division_name = (division.name or "").strip() if division else ""
+    location = ""
+    if division:
+        location = _declaration_clean_office(division.location or "")
+    return {
+        "recipient_designation": "The Divisional Manager",
+        "recipient_division": division_name,
+        "recipient_location": location,
+        "memo_no": (o.memo_number or "").strip(),
+        "memo_date": _bill_dot_date(o.memo_date),
+        "po_no": (o.po_number or "").strip(),
+        "po_date": _bill_dot_date(o.po_date),
+        "engaged_against": _declaration_contractor(o),
+        "supervisor_name": "",
+        "scc_no": "",
+        "address": "",
+        "licence_valid": "",
+    }
+
+
+def _declaration_context(o):
+    auto = _declaration_auto(o)
+    overrides = declaration_workspace.load_overrides(Setting, o.id)
+    effective = declaration_workspace.apply_overrides(auto, overrides)
+    return auto, overrides, effective
+
+
+def declaration_payload(o, context=None):
+    generated_dt = datetime.now()
+    auto, _overrides, effective = context or _declaration_context(o)
+    payload = dict(effective)
+    payload["order_number"] = o.order_number or ""
+    payload["generated"] = generated_dt
+    payload["filename"] = f"Declaration_{_bill_order_filename(o)}.pdf"
+    return payload
+
+
+def _declaration_workspace_response(o):
+    auto, overrides, effective = _declaration_context(o)
+    saved = bool(overrides)
+    return {
+        "order": {
+            "id": o.id,
+            "order_number": o.order_number or f"order-{o.id}",
+        },
+        "auto": auto,
+        "overrides": overrides,
+        "effective": effective,
+        "saved": saved,
+        "download": {"pdf": f"/api/orders/{o.id}/download-declaration"},
+    }
+
+
+@app.get("/api/orders/<int:oid>/declaration")
+@auth_required
+def get_declaration_workspace(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    return jsonify(_declaration_workspace_response(o))
+
+
+@app.put("/api/orders/<int:oid>/declaration")
+@auth_required
+def put_declaration_workspace(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    body = request.get_json(silent=True) or {}
+    auto = _declaration_auto(o)
+    existing = declaration_workspace.load_overrides(Setting, o.id)
+    overrides = declaration_workspace.build_overrides_from_body(body, auto, existing)
+    declaration_workspace.save_overrides(db.session, Setting, o.id, overrides)
+    audit("order", o.id, "declaration-save", f"{len(overrides)} saved field(s)")
+    db.session.commit()
+    return jsonify(_declaration_workspace_response(o))
+
+
+@app.delete("/api/orders/<int:oid>/declaration")
+@auth_required
+def delete_declaration_workspace(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    key = f"{declaration_workspace.SETTING_PREFIX}{o.id}"
+    row = Setting.query.filter_by(key=key).first()
+    if row is not None:
+        row.value = "{}"
+    audit("order", o.id, "declaration-reset", "")
+    db.session.commit()
+    return jsonify(_declaration_workspace_response(o))
+
+
+@app.get("/api/orders/<int:oid>/download-declaration")
+@auth_required
+def download_declaration(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    return _send_bill_pdf(declaration_payload(o), build_declaration_pdf)
 
 
 @app.get("/api/orders/<int:oid>/download-certificate")

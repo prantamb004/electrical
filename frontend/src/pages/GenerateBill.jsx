@@ -11,6 +11,7 @@ import {
   downloadMcsPdf,
   downloadSmbPdf,
   downloadAbstractPdf,
+  downloadDeclarationPdf,
   downloadCertificatePdf,
   downloadDetailsOfMeasurementPdf,
   downloadTaxInvoicePdf,
@@ -21,6 +22,9 @@ import { fmtDate, inr2, todayISO } from '../utils'
 import MbBillWorkspace from '../components/MbBillWorkspace'
 import McsBillWorkspace from '../components/McsBillWorkspace'
 import SmbEditorModal from '../components/SmbEditorModal'
+import AbstractEditorModal from '../components/AbstractEditorModal'
+import DeclarationEditorModal from '../components/DeclarationEditorModal'
+import CertificateEditorModal from '../components/CertificateEditorModal'
 
 const DOCUMENTS = [
   {
@@ -65,6 +69,13 @@ const DOCUMENTS = [
     path: (id) => `/orders/${id}/download-details-of-measurement`,
     run: downloadDetailsOfMeasurementPdf,
   },
+  {
+    key: 'declaration',
+    title: 'Declaration',
+    desc: 'Supervisor declaration with order references, credentials and signature space.',
+    path: (id) => `/orders/${id}/download-declaration`,
+    run: downloadDeclarationPdf,
+  },
 ]
 
 export default function GenerateBill() {
@@ -88,6 +99,12 @@ export default function GenerateBill() {
   const [mbWorkspaceOpen, setMbWorkspaceOpen] = useState(false)
   const [mcsWorkspaceOpen, setMcsWorkspaceOpen] = useState(false)
   const [smbEditorOpen, setSmbEditorOpen] = useState(false)
+  const [abstractEditorOpen, setAbstractEditorOpen] = useState(false)
+  const [abstractFromPreview, setAbstractFromPreview] = useState(false)
+  const [declarationEditorOpen, setDeclarationEditorOpen] = useState(false)
+  const [declarationFromPreview, setDeclarationFromPreview] = useState(false)
+  const [certificateEditorOpen, setCertificateEditorOpen] = useState(false)
+  const [certificateFromPreview, setCertificateFromPreview] = useState(false)
   const previewUrlRef = useRef('')
   const [invoices, setInvoices] = useState([])
   const [invoiceForm, setInvoiceForm] = useState({
@@ -898,6 +915,21 @@ export default function GenerateBill() {
                               <Pencil size={15} /> Edit
                             </button>
                           ) : null}
+                          {doc.key === 'abstract' ? (
+                            <button className="btn btn-ghost" onClick={() => { setAbstractFromPreview(false); setAbstractEditorOpen(true) }} disabled={!!busy}>
+                              <Pencil size={15} /> Edit
+                            </button>
+                          ) : null}
+                          {doc.key === 'declaration' ? (
+                            <button className="btn btn-ghost" onClick={() => { setDeclarationFromPreview(false); setDeclarationEditorOpen(true) }} disabled={!!busy}>
+                              <Pencil size={15} /> Edit
+                            </button>
+                          ) : null}
+                          {doc.key === 'certificate' ? (
+                            <button className="btn btn-ghost" onClick={() => { setCertificateFromPreview(false); setCertificateEditorOpen(true) }} disabled={!!busy}>
+                              <Pencil size={15} /> Edit
+                            </button>
+                          ) : null}
                           <button className="btn btn-primary" onClick={() => downloadDoc(doc)} disabled={!!busy}>
                             {busy === doc.key ? <Spinner size={15} /> : <Download size={15} />} Download PDF
                           </button>
@@ -920,7 +952,7 @@ export default function GenerateBill() {
         title={preview ? `${preview.title} preview` : 'Preview'}
         subtitle={order?.order_number || ''}
         size="xl"
-        className={`bill-preview-modal ${preview?.doc?.key === 'mcs' ? 'mcs-preview-modal' : ''} ${preview?.doc?.key === 'smb' ? 'smb-preview-modal' : ''} ${preview?.doc?.key === 'abstract' ? 'abstract-preview-modal' : ''}`.trim()}
+        className={`bill-preview-modal ${preview?.doc?.key === 'mcs' ? 'mcs-preview-modal' : ''} ${preview?.doc?.key === 'smb' ? 'smb-preview-modal' : ''} ${preview?.doc?.key === 'abstract' ? 'abstract-preview-modal' : ''} ${['declaration', 'certificate'].includes(preview?.doc?.key) ? 'smb-preview-modal' : ''}`.trim()}
         footer={preview ? (
           <>
             <button className="btn btn-ghost" onClick={closePreview}>Close</button>
@@ -928,6 +960,21 @@ export default function GenerateBill() {
               <>
                 {preview.doc.key === 'smb' ? (
                   <button className="btn btn-ghost" onClick={() => { closePreview(); setSmbEditorOpen(true) }} disabled={!!busy}>
+                    <Pencil size={15} /> Edit
+                  </button>
+                ) : null}
+                {preview.doc.key === 'abstract' ? (
+                  <button className="btn btn-ghost" onClick={() => { setAbstractFromPreview(true); setAbstractEditorOpen(true) }} disabled={!!busy}>
+                    <Pencil size={15} /> Edit
+                  </button>
+                ) : null}
+                {preview.doc.key === 'declaration' ? (
+                  <button className="btn btn-ghost" onClick={() => { setDeclarationFromPreview(true); setDeclarationEditorOpen(true) }} disabled={!!busy}>
+                    <Pencil size={15} /> Edit
+                  </button>
+                ) : null}
+                {preview.doc.key === 'certificate' ? (
+                  <button className="btn btn-ghost" onClick={() => { setCertificateFromPreview(true); setCertificateEditorOpen(true) }} disabled={!!busy}>
                     <Pencil size={15} /> Edit
                   </button>
                 ) : null}
@@ -946,7 +993,7 @@ export default function GenerateBill() {
         ) : null}
       >
         {preview?.url ? (
-          <iframe className={`bill-preview-frame ${preview?.doc?.key === 'mcs' ? 'mcs-preview-frame' : ''} ${preview?.doc?.key === 'smb' ? 'smb-preview-frame' : ''} ${preview?.doc?.key === 'abstract' ? 'abstract-preview-frame' : ''}`.trim()} title={`${preview.title} preview`} src={preview.url} />
+          <iframe className={`bill-preview-frame ${preview?.doc?.key === 'mcs' ? 'mcs-preview-frame' : ''} ${preview?.doc?.key === 'smb' ? 'smb-preview-frame' : ''} ${preview?.doc?.key === 'abstract' ? 'abstract-preview-frame' : ''} ${['declaration', 'certificate'].includes(preview?.doc?.key) ? 'smb-preview-frame' : ''}`.trim()} title={`${preview.title} preview`} src={preview.url} />
         ) : null}
       </Modal>
 
@@ -971,6 +1018,69 @@ export default function GenerateBill() {
           orderId={order.id}
           orderNumber={order.order_number}
           onClose={() => setSmbEditorOpen(false)}
+        />
+      ) : null}
+
+      {abstractEditorOpen && order ? (
+        <AbstractEditorModal
+          orderId={order.id}
+          orderNumber={order.order_number}
+          resumePreview={abstractFromPreview}
+          onSaved={async () => {
+            if (!abstractFromPreview || !preview?.doc) return
+            try {
+              const blob = await fetchBillPdf(preview.doc.path(order.id))
+              const url = URL.createObjectURL(blob)
+              if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
+              previewUrlRef.current = url
+              setPreview((prev) => (prev ? { ...prev, url } : prev))
+            } catch (e) {
+              toast.error(e.message)
+            }
+          }}
+          onClose={() => { setAbstractEditorOpen(false); setAbstractFromPreview(false) }}
+        />
+      ) : null}
+
+      {declarationEditorOpen && order ? (
+        <DeclarationEditorModal
+          orderId={order.id}
+          orderNumber={order.order_number}
+          resumePreview={declarationFromPreview}
+          onSaved={async () => {
+            if (!declarationFromPreview || !preview?.doc) return
+            try {
+              const blob = await fetchBillPdf(preview.doc.path(order.id))
+              const url = URL.createObjectURL(blob)
+              if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
+              previewUrlRef.current = url
+              setPreview((prev) => (prev ? { ...prev, url } : prev))
+            } catch (e) {
+              toast.error(e.message)
+            }
+          }}
+          onClose={() => { setDeclarationEditorOpen(false); setDeclarationFromPreview(false) }}
+        />
+      ) : null}
+
+      {certificateEditorOpen && order ? (
+        <CertificateEditorModal
+          orderId={order.id}
+          orderNumber={order.order_number}
+          resumePreview={certificateFromPreview}
+          onSaved={async () => {
+            if (!certificateFromPreview || !preview?.doc) return
+            try {
+              const blob = await fetchBillPdf(preview.doc.path(order.id))
+              const url = URL.createObjectURL(blob)
+              if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
+              previewUrlRef.current = url
+              setPreview((prev) => (prev ? { ...prev, url } : prev))
+            } catch (e) {
+              toast.error(e.message)
+            }
+          }}
+          onClose={() => { setCertificateEditorOpen(false); setCertificateFromPreview(false) }}
         />
       ) : null}
     </>
