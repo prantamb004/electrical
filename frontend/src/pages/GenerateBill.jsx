@@ -698,6 +698,18 @@ export default function GenerateBill() {
                 <Field label="Memo Date">
                   <input type="date" className="input" value={invoiceForm.memo_date} onChange={(e) => setInv('memo_date', e.target.value)} />
                 </Field>
+                <Field label="Way Bill No.">
+                  <input className="input" value={invoiceForm.way_bill_no} onChange={(e) => setInv('way_bill_no', e.target.value)} placeholder="Optional" />
+                </Field>
+                <Field label="Way Bill Date">
+                  <input type="date" className="input" value={invoiceForm.way_bill_date} onChange={(e) => setInv('way_bill_date', e.target.value)} />
+                </Field>
+                <Field label="Challan No.">
+                  <input className="input" value={invoiceForm.challan_no} onChange={(e) => setInv('challan_no', e.target.value)} placeholder="Optional" />
+                </Field>
+                <Field label="Challan Date">
+                  <input type="date" className="input" value={invoiceForm.challan_date} onChange={(e) => setInv('challan_date', e.target.value)} />
+                </Field>
                 <Field label="Subject" className="span-2">
                   <textarea className="textarea" style={{ minHeight: 56 }} value={invoiceForm.subject} onChange={(e) => setInv('subject', e.target.value)} />
                 </Field>
@@ -715,42 +727,6 @@ export default function GenerateBill() {
                     <option value="">{(billDivision?.supplies || []).length ? 'Select supply' : 'Select a division with supplies'}</option>
                     {(billDivision?.supplies || []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                   </select>
-                </Field>
-                <Field label="Bill to address" className="span-2" hint="Editable. Refreshes only when the division changes.">
-                  {invoiceForm.bill_to_org ? (
-                    <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink)' }}>{invoiceForm.bill_to_org}</div>
-                  ) : null}
-                  <textarea className="textarea" style={{ minHeight: 56 }} value={invoiceForm.bill_to_address} onChange={(e) => setInv('bill_to_address', e.target.value)} />
-                </Field>
-                <Field label="Receiver email">
-                  <input className="input" value={invoiceForm.bill_to_email} onChange={(e) => setInv('bill_to_email', e.target.value)} />
-                </Field>
-                <Field label="Receiver contact">
-                  <input className="input" value={invoiceForm.bill_to_phone} onChange={(e) => setInv('bill_to_phone', e.target.value)} />
-                </Field>
-                <Field label="Ship to address" className="span-2" hint="Editable. Refreshes only when the supply changes.">
-                  {invoiceForm.ship_to_org ? (
-                    <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink)' }}>{invoiceForm.ship_to_org}</div>
-                  ) : null}
-                  <textarea className="textarea" style={{ minHeight: 56 }} value={invoiceForm.ship_to_address} onChange={(e) => setInv('ship_to_address', e.target.value)} />
-                </Field>
-                <Field label="Consignee email">
-                  <input className="input" value={invoiceForm.ship_to_email} onChange={(e) => setInv('ship_to_email', e.target.value)} />
-                </Field>
-                <Field label="Consignee contact">
-                  <input className="input" value={invoiceForm.ship_to_phone} onChange={(e) => setInv('ship_to_phone', e.target.value)} />
-                </Field>
-                <Field label="Way Bill No.">
-                  <input className="input" value={invoiceForm.way_bill_no} onChange={(e) => setInv('way_bill_no', e.target.value)} placeholder="Optional" />
-                </Field>
-                <Field label="Way Bill Date">
-                  <input type="date" className="input" value={invoiceForm.way_bill_date} onChange={(e) => setInv('way_bill_date', e.target.value)} />
-                </Field>
-                <Field label="Challan No.">
-                  <input className="input" value={invoiceForm.challan_no} onChange={(e) => setInv('challan_no', e.target.value)} placeholder="Optional" />
-                </Field>
-                <Field label="Challan Date">
-                  <input type="date" className="input" value={invoiceForm.challan_date} onChange={(e) => setInv('challan_date', e.target.value)} />
                 </Field>
               </div>
               <div className="bill-card-actions">

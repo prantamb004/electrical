@@ -3864,6 +3864,7 @@ def build_certificate_pdf(payload):
         "left_text": f"Generated: {generated_text}",
         "center_text": "CERTIFICATE \u00b7 WBSEDCL WORK COMPLETION & BILLING",
         "right_template": "Page {page} of {total}",
+        "document": "CERTIFICATE",
     })
     c.setTitle("CERTIFICATE")
 
@@ -3872,21 +3873,69 @@ def build_certificate_pdf(payload):
     CONTENT_L, CONTENT_R = FRAME_L + 14.0, FRAME_R - 14.0
     CONTENT_W = CONTENT_R - CONTENT_L
 
+    # ---- adaptive density tiers driven by embedded table rows ----
+    combined = len(sins) + len(srns)
+    if combined <= 8:
+        tier = "relaxed"
+        body_size = 10.0
+        lead = body_size * 1.45
+        clause_gap = 12.0
+        box_gap = 15.0
+        summary_gap = 25.0
+        cell_pad = 5.0
+        row_gap = 2.6
+        summary_h = 42.0
+        summary_pad = 10.0
+    elif combined <= 16:
+        tier = "balanced"
+        body_size = 9.5
+        lead = body_size * 1.35
+        clause_gap = 8.0
+        box_gap = 10.0
+        summary_gap = 16.0
+        cell_pad = 3.8
+        row_gap = 2.0
+        summary_h = 33.0
+        summary_pad = 8.0
+    else:
+        tier = "compact"
+        body_size = 8.8
+        lead = body_size * 1.25
+        clause_gap = 5.5
+        box_gap = 8.0
+        summary_gap = 12.0
+        cell_pad = 3.2
+        row_gap = 1.5
+        summary_h = 30.0
+        summary_pad = 7.0
+
+    pill_size = max(body_size - 0.9, 7.4)
+    badge_w = 24.0
+    badge_h = 13.0
+    text_x = CONTENT_L + badge_w + 8.0
+    text_w = CONTENT_R - text_x
+
+    BODY_TOP = page_h - 134.0
+    SIG_LINE_Y = FRAME_B + 64.0
+    SIGN_MIN = 44.0
+    SIGN_TARGET = 72.0
+    PAGE_CONT_BOTTOM = FRAME_B + 30.0
+
     def wrap(text, font, size, width):
         return _smb_wrap(text, font, size, width)
 
     def fit(text, font, size, width, min_size=6.0):
-        text, s = _fit_line(text, font, size, width, min_size)
+        _txt, s = _fit_line(text, font, size, width, min_size)
         return s
 
-    def frame():
+    def draw_frame():
         c.setFillColor(colors.white)
         c.setStrokeColor(ink)
         c.setLineWidth(1.5)
         c.rect(FRAME_L, FRAME_B, FRAME_R - FRAME_L, FRAME_T - FRAME_B, stroke=1, fill=1)
 
-    def header():
-        frame()
+    def draw_page_top():
+        draw_frame()
         c.setFillColor(muted)
         c.setFont(bold_font, 8.0)
         c.drawString(CONTENT_L, page_h - 50.0, eyebrow)
@@ -3900,7 +3949,6 @@ def build_certificate_pdf(payload):
         c.setLineWidth(1.0)
         c.rect(box_l, box_b, box_r - box_l, box_t - box_b, stroke=1, fill=1)
         c.setFillColor(muted)
-        c.setFont(body_font, 7.2)
         label_fit = fit(badge_label, body_font, 7.2, box_r - box_l - 16.0, 5.6)
         c.setFont(body_font, label_fit)
         c.drawRightString(box_r - 8.0, page_h - 56.5, badge_label)
@@ -3910,28 +3958,16 @@ def build_certificate_pdf(payload):
         c.drawRightString(box_r - 8.0, page_h - 70.0, badge_value or DASH)
         c.setFillColor(ink)
         c.rect(CONTENT_L, page_h - 84.0, CONTENT_W, 2.0, stroke=0, fill=1)
+        strip_y = page_h - 104.0
+        strip_h = 19.0
+        c.setFillColor(badge_bg)
+        c.rect(CONTENT_L, strip_y - 7.0, CONTENT_W, strip_h, stroke=0, fill=1)
+        c.setFillColor(ink)
+        c.rect(CONTENT_L, strip_y - 7.0, 3.0, strip_h, stroke=0, fill=1)
+        c.setFont(bold_font, 9.4)
+        c.drawString(CONTENT_L + 10.0, strip_y + 0.2, subhead)
 
-    header()
-
-    y = page_h - 104.0
-    # "Certified that" strip
-    strip_h = 19.0
-    c.setFillColor(badge_bg)
-    c.rect(CONTENT_L, y - 7.0, CONTENT_W, strip_h, stroke=0, fill=1)
-    c.setFillColor(ink)
-    c.rect(CONTENT_L, y - 7.0, 3.0, strip_h, stroke=0, fill=1)
-    c.setFont(bold_font, 9.4)
-    c.drawString(CONTENT_L + 10.0, y + 0.2, subhead)
-    y -= 30.0
-
-    clause_size = 9.6
-    clause_lead = 12.6
-    badge_w = 24.0
-    badge_h = 13.0
-    text_x = CONTENT_L + badge_w + 8.0
-    text_w = CONTENT_R - text_x
-
-    def draw_clause_number(num, base_y):
+    def draw_badge(num, base_y):
         c.setFillColor(badge_bg)
         c.setStrokeColor(pill_border)
         c.setLineWidth(0.75)
@@ -3940,188 +3976,316 @@ def build_certificate_pdf(payload):
         c.setFont(bold_font, 7.8)
         c.drawCentredString(CONTENT_L + badge_w / 2.0, base_y, f"{num:02d}")
 
-    def ensure(space):
-        nonlocal y
-        if y - space < FRAME_B + 158.0:
-            c.showPage()
-            header()
-            y = page_h - 104.0
-        return y
-
-    def draw_text_lines(lines, size=clause_size, lead=clause_lead, font=body_font):
-        nonlocal y
-        c.setFillColor(ink)
-        c.setFont(font, size)
-        for ln in lines:
-            c.drawString(text_x, y, ln)
-            y -= lead
-
-    for idx, clause in enumerate(clauses, start=1):
-        kind = (clause.get("kind") or "text").strip()
-        text = " ".join(str(clause.get("text") or "").split())
+    def draw_clause_item(top, num, kind, text, has_data):
+        first_baseline = top - body_size * 0.83
+        baseline = first_baseline
         if kind == "completion":
-            completion_text = completion_date or "–"
+            pill_text = completion_date or DASH
             prefix = text or "The work completed by the contractor on"
-            c.setFont(body_font, clause_size)
-            prefix_w = pdfmetrics.stringWidth(prefix + " ", body_font, clause_size)
             pill_font = bold_font
-            pill_size = 8.8
-            pill_w = pdfmetrics.stringWidth(completion_text, pill_font, pill_size) + 9.0
-            total_w = prefix_w + pill_w
-            if total_w > text_w:
-                prefix_lines = wrap(prefix, body_font, clause_size, text_w)
-                ensure(clause_lead * (len(prefix_lines) + 1) + 8.0)
-                draw_clause_number(idx, y)
-                draw_text_lines(prefix_lines)
-                x = text_x
-            else:
-                ensure(clause_lead + 8.0)
-                draw_clause_number(idx, y)
+            pill_w = pdfmetrics.stringWidth(pill_text, pill_font, pill_size) + 9.0
+            prefix_w = pdfmetrics.stringWidth(prefix, body_font, body_size)
+            if prefix_w + 4.0 + pill_w <= text_w:
+                draw_badge(num, baseline)
                 c.setFillColor(ink)
-                c.setFont(body_font, clause_size)
-                c.drawString(text_x, y, prefix)
-                x = text_x + prefix_w
-            c.setFillColor(badge_bg)
-            c.setStrokeColor(pill_border)
-            c.setLineWidth(0.6)
-            c.roundRect(x, y - 2.4, pill_w, 12.0, 2.0, stroke=1, fill=1)
+                c.setFont(body_font, body_size)
+                c.drawString(text_x, baseline, prefix)
+                px = text_x + prefix_w + 3.0
+                c.setFillColor(badge_bg)
+                c.setStrokeColor(pill_border)
+                c.setLineWidth(0.6)
+                c.roundRect(px, baseline - 2.6, pill_w, 12.4, 2.0, stroke=1, fill=1)
+                c.setFillColor(ink)
+                c.setFont(pill_font, pill_size)
+                c.drawString(px + 4.5, baseline, pill_text)
+            else:
+                lines = wrap(prefix, body_font, body_size, text_w)
+                draw_badge(num, baseline)
+                c.setFillColor(ink)
+                c.setFont(body_font, body_size)
+                for li, ln in enumerate(lines):
+                    c.drawString(text_x, baseline - li * lead, ln)
+                py = baseline - len(lines) * lead
+                c.setFillColor(badge_bg)
+                c.setStrokeColor(pill_border)
+                c.setLineWidth(0.6)
+                c.roundRect(text_x, py - 2.6, pill_w, 12.4, 2.0, stroke=1, fill=1)
+                c.setFillColor(ink)
+                c.setFont(pill_font, pill_size)
+                c.drawString(text_x + 4.5, py, pill_text)
+            return
+
+        lines = wrap(text, body_font, body_size, text_w) if text else [""]
+        draw_badge(num, baseline)
+        c.setFillColor(ink)
+        c.setFont(body_font, body_size)
+        for li, ln in enumerate(lines):
+            if ln:
+                c.drawString(text_x, baseline - li * lead, ln)
+        if kind in ("sirn", "srn") and not has_data:
+            dash_y = baseline - len(lines) * lead
             c.setFillColor(ink)
-            c.setFont(pill_font, pill_size)
-            c.drawString(x + 4.5, y, completion_text)
-            y -= clause_lead + 5.0
-            continue
+            c.setFont(body_font, body_size)
+            c.drawString(text_x, dash_y, DASH)
 
-        body_text = text
-        lines = wrap(body_text, body_font, clause_size, text_w) if body_text else []
-        ensure(clause_lead * max(len(lines), 1) + 4.0)
-        draw_clause_number(idx, y)
-        if lines:
-            draw_text_lines(lines)
-        else:
-            y -= clause_lead
-        y -= 5.0
-
-        if kind == "sirn":
-            if not sins:
-                ensure(clause_lead + 5.0)
-                c.setFillColor(ink)
-                c.setFont(body_font, clause_size)
-                c.drawString(text_x, y, DASH)
-                y -= clause_lead + 5.0
-            else:
-                half = (len(sins) + 1) // 2
-                col_w = text_w / 2.0
-                row_h = 13.5
-                total_h = half * row_h + 6.0
-                ensure(total_h)
-                c.setFillColor(ink)
-                c.setFont(body_font, 8.6)
-                for row_idx in range(half):
-                    left_item = sins[row_idx]
-                    right_idx = row_idx + half
-                    for col in range(2):
-                        item_idx = row_idx if col == 0 else right_idx
-                        if item_idx >= len(sins):
-                            continue
-                        item = sins[item_idx]
-                        x0 = text_x + col * col_w
-                        num = _roman(item_idx + 1)
-                        number = str(item.get("number") or "").strip() or DASH
-                        date_text = _bill_dot_date(item.get("date")) or DASH
-                        c.setStrokeColor(grid)
-                        c.setLineWidth(0.6)
-                        c.rect(x0, y - 9.0, col_w - 4.0, row_h, stroke=1, fill=0)
-                        c.setFillColor(ink)
-                        c.setFont(bold_font, 8.0)
-                        c.drawString(x0 + 5.0, y - 5.0, f"{num})")
-                        c.setFont(body_font, 8.4)
-                        line = f"{number}  \u00b7  {date_text}"
-                        line_fit = fit(line, body_font, 8.4, col_w - 24.0, 6.4)
-                        c.setFont(body_font, line_fit)
-                        c.drawString(x0 + 20.0, y - 5.0, line)
-                    y -= row_h + 1.5
-                y -= 5.0
-
-        if kind == "srn":
-            if not srns:
-                ensure(clause_lead + 5.0)
-                c.setFillColor(ink)
-                c.setFont(body_font, clause_size)
-                c.drawString(text_x, y, DASH)
-                y -= clause_lead + 5.0
-            else:
-                cols = (0.14, 0.50, 0.36)
-                row_h = 13.5
-                total_h = (len(srns) + 1) * row_h + 8.0
-                ensure(total_h)
-                c.setFillColor(ink)
-                c.rect(text_x, y - 11.5, text_w, 15.0, stroke=0, fill=1)
+    def draw_sirn_box(top):
+        half = (len(sins) + 1) // 2
+        col_gap = 6.0
+        col_w = (text_w - col_gap) / 2.0
+        row_h = body_size + 2 * cell_pad
+        for r in range(half):
+            cell_top = top - r * (row_h + row_gap)
+            for col in (0, 1):
+                item_idx = r if col == 0 else r + half
+                if item_idx >= len(sins):
+                    continue
+                item = sins[item_idx]
+                x0 = text_x + col * (col_w + col_gap)
+                c.setStrokeColor(grid)
+                c.setLineWidth(0.6)
                 c.setFillColor(colors.white)
-                c.setFont(bold_font, 7.4)
-                heads = ("SL.", "SRN NO.", "RETURN DATE")
-                cx = text_x
-                for ci, head in enumerate(heads):
-                    c.drawString(cx + 6.0, y - 6.8, head)
-                    cx += cols[ci] * text_w
-                y -= 15.0
-                for ri, item in enumerate(srns, start=1):
-                    row_bg = alt if ri % 2 == 1 else colors.white
-                    c.setFillColor(row_bg)
-                    c.setStrokeColor(grid)
-                    c.setLineWidth(0.6)
-                    c.rect(text_x, y - 9.0, text_w, row_h, stroke=1, fill=1)
-                    cx = text_x
-                    number = str(item.get("number") or "").strip() or DASH
-                    date_text = _bill_dot_date(item.get("date")) or DASH
-                    cells = (str(ri), number, date_text)
-                    c.setFillColor(ink)
-                    for ci, cell in enumerate(cells):
-                        seg_w = cols[ci] * text_w
-                        if ci > 0:
-                            c.setStrokeColor(grid)
-                            c.setLineWidth(0.6)
-                            c.line(cx, y - 9.0, cx, y + 4.5)
-                        cell_fit = fit(cell, body_font, 8.4, seg_w - 12.0, 6.4)
-                        c.setFont(bold_font if ci == 0 else body_font, cell_fit)
-                        c.drawString(cx + 6.0, y - 5.0, cell)
-                        cx += seg_w
-                    y -= row_h + 1.5
-                y -= 5.0
+                c.rect(x0, cell_top - row_h, col_w, row_h, stroke=1, fill=1)
+                baseline = cell_top - (row_h + body_size * 0.7) / 2.0
+                c.setFillColor(ink)
+                c.setFont(bold_font, max(body_size - 1.6, 7.2))
+                roman_label = f"{_roman(item_idx + 1)})"
+                c.setFont(bold_font, max(body_size - 1.6, 7.2))
+                c.setFillColor(ink)
+                c.drawString(x0 + 4.5, baseline, roman_label)
+                roman_w = pdfmetrics.stringWidth(roman_label, bold_font, max(body_size - 1.6, 7.2))
+                number = str(item.get("number") or "").strip() or DASH
+                date_text = _bill_dot_date(item.get("date")) or DASH
+                line = f"{number}  \u00b7  {date_text}"
+                text_x_cell = x0 + 4.5 + roman_w + 4.0
+                avail = x0 + col_w - 4.5 - text_x_cell
+                line_fit = fit(line, body_font, max(body_size - 1.2, 7.2), avail, 6.2)
+                c.setFont(body_font, line_fit)
+                c.drawString(text_x_cell, baseline, line)
 
-    # Summary strip: 4 cells
-    total_clauses = len(clauses)
-    summary = (
-        ("TOTAL SIRN REFERENCED", str(len(sins)) if sins else "0"),
-        ("TOTAL SRN REFERENCED", str(len(srns)) if srns else "0"),
-        ("COMPLETION DATE", completion_date or DASH),
-        ("TOTAL CLAUSES", str(total_clauses)),
-    )
-    cell_w = CONTENT_W / 4.0
-    strip_h = 36.0
-    ensure(strip_h + 8.0)
-    c.setFillColor(alt)
-    c.setStrokeColor(ink)
-    c.setLineWidth(0.8)
-    c.rect(CONTENT_L, y - strip_h + 8.0, CONTENT_W, strip_h, stroke=1, fill=1)
-    for i, (label, value) in enumerate(summary):
-        x0 = CONTENT_L + i * cell_w
-        if i > 0:
+    def draw_srn_table(top):
+        cols = (0.14, 0.50, 0.36)
+        row_h = body_size + 2 * cell_pad
+        head_h = row_h
+        head_size = max(body_size - 2.0, 7.0)
+        c.setFillColor(ink)
+        c.rect(text_x, top - head_h, text_w, head_h, stroke=0, fill=1)
+        c.setFillColor(colors.white)
+        c.setFont(bold_font, head_size)
+        cx = text_x
+        for ci, head in enumerate(("SL.", "SRN NO.", "RETURN DATE")):
+            c.drawString(cx + 6.0, top - (head_h + head_size * 0.7) / 2.0, head)
+            cx += cols[ci] * text_w
+        y_row = top - head_h
+        for ri, item in enumerate(srns, start=1):
+            row_top = y_row - (ri - 1) * row_h
+            row_bg = alt if ri % 2 == 1 else colors.white
+            c.setFillColor(row_bg)
             c.setStrokeColor(grid)
             c.setLineWidth(0.6)
-            c.line(x0, y - strip_h + 8.0, x0, y + 8.0)
-        c.setFillColor(muted)
-        c.setFont(bold_font, 6.8)
-        lab_fit = fit(label, bold_font, 6.8, cell_w - 12.0, 5.4)
-        c.setFont(bold_font, lab_fit)
-        c.drawString(x0 + 7.0, y - 4.0, label)
-        c.setFillColor(ink)
-        val_fit = fit(value, bold_font, 10.5, cell_w - 12.0, 7.6)
-        c.setFont(bold_font, val_fit)
-        c.drawString(x0 + 7.0, y - 19.0, value)
-    y = y - strip_h - 6.0
+            c.rect(text_x, row_top - row_h, text_w, row_h, stroke=1, fill=1)
+            cx = text_x
+            number = str(item.get("number") or "").strip() or DASH
+            date_text = _bill_dot_date(item.get("date")) or DASH
+            cells = (str(ri), number, date_text)
+            baseline = row_top - (row_h + body_size * 0.7) / 2.0
+            c.setFillColor(ink)
+            for ci, cell in enumerate(cells):
+                seg_w = cols[ci] * text_w
+                if ci > 0:
+                    c.setStrokeColor(grid)
+                    c.setLineWidth(0.6)
+                    c.line(cx, row_top - row_h, cx, row_top)
+                cell_fit = fit(cell, body_font, max(body_size - 1.2, 7.2), seg_w - 12.0, 6.2)
+                c.setFont(bold_font if ci == 0 else body_font, cell_fit)
+                c.drawString(cx + 6.0, baseline, cell)
+                cx += seg_w
 
-    # Signature footer anchored near bottom of the frame with wet-ink space
-    sig_top = max(y - 6.0, FRAME_B + 96.0)
+    def draw_summary(top):
+        total_clauses = len(clauses)
+        summary = (
+            ("TOTAL SIRN REFERENCED", str(len(sins)) if sins else "0"),
+            ("TOTAL SRN REFERENCED", str(len(srns)) if srns else "0"),
+            ("COMPLETION DATE", completion_date or DASH),
+            ("TOTAL CLAUSES", str(total_clauses)),
+        )
+        cell_w = CONTENT_W / 4.0
+        c.setFillColor(alt)
+        c.setStrokeColor(ink)
+        c.setLineWidth(0.8)
+        c.rect(CONTENT_L, top - summary_h, CONTENT_W, summary_h, stroke=1, fill=1)
+        for i, (label, value) in enumerate(summary):
+            x0 = CONTENT_L + i * cell_w
+            if i > 0:
+                c.setStrokeColor(grid)
+                c.setLineWidth(0.6)
+                c.line(x0, top - summary_h, x0, top)
+            c.setFillColor(muted)
+            lab_size = 6.8
+            lab_fit = fit(label, bold_font, lab_size, cell_w - 12.0, 5.4)
+            c.setFont(bold_font, lab_fit)
+            c.drawString(x0 + 7.0, top - summary_pad - 3.0, label)
+            c.setFillColor(ink)
+            val_size = 10.5 if tier != "compact" else 9.6
+            val_fit = fit(value, bold_font, val_size, cell_w - 12.0, 7.2)
+            c.setFont(bold_font, val_fit)
+            c.drawString(x0 + 7.0, top - summary_h + summary_pad - 2.0, value)
+
+    # ---- build measured groups ----
+    def make_clause_items():
+        seizure_groups = []
+        prev_gap = 0.0
+        for idx, clause in enumerate(clauses, start=1):
+            kind = (clause.get("kind") or "text").strip()
+            text = " ".join(str(clause.get("text") or "").split())
+            if kind == "completion":
+                pill_text = completion_date or DASH
+                prefix = text or "The work completed by the contractor on"
+                pill_w = pdfmetrics.stringWidth(pill_text, bold_font, pill_size) + 9.0
+                prefix_w = pdfmetrics.stringWidth(prefix, body_font, body_size)
+                inline = prefix_w + 4.0 + pill_w <= text_w
+                nlines = len(wrap(prefix, body_font, body_size, text_w))
+                lines_count = nlines if inline else nlines + 1
+                clause_h = max(lines_count, 1) * lead
+            else:
+                nlines = len(wrap(text, body_font, body_size, text_w)) if text else 1
+                has_dash = kind in ("sirn", "srn") and not (sins if kind == "sirn" else srns)
+                if has_dash:
+                    nlines += 1
+                clause_h = max(nlines, 1) * lead
+
+            cl_item = {
+                "height": clause_h,
+                "draw": (lambda top, num=idx, k=kind, t=text: draw_clause_item(top, num, k, t, bool(sins if k == "sirn" else srns))),
+            }
+            group = {"items": [cl_item], "gap_before": prev_gap}
+
+            box_item = None
+            if kind == "sirn" and sins:
+                half = (len(sins) + 1) // 2
+                row_h = body_size + 2 * cell_pad
+                box_h = half * row_h + (half - 1) * row_gap
+                box_item = {
+                    "height": box_h,
+                    "gap_before": box_gap,
+                    "draw": (lambda top: draw_sirn_box(top)),
+                }
+            elif kind == "srn" and srns:
+                row_h = body_size + 2 * cell_pad
+                box_h = len(srns) * row_h + row_h  # header + rows
+                box_item = {
+                    "height": box_h,
+                    "gap_before": box_gap,
+                    "draw": (lambda top: draw_srn_table(top)),
+                }
+            if box_item is not None:
+                group["items"].append(box_item)
+                prev_gap = box_gap
+            else:
+                prev_gap = clause_gap
+            seizure_groups.append(group)
+
+        summary_group = {
+            "items": [{
+                "height": summary_h,
+                "draw": (lambda top: draw_summary(top)),
+            }],
+            "gap_before": summary_gap,
+            "is_summary": True,
+        }
+        seizure_groups.append(summary_group)
+        return seizure_groups
+
+    groups = make_clause_items()
+
+    def group_height(group):
+        h = sum(item["height"] for item in group["items"])
+        for k in range(1, len(group["items"])):
+            h += group["items"][k].get("gap_before", 0.0)
+        return h
+
+    # ---- relaxed tier: stretch vertical gaps to fill the page naturally ----
+    if tier == "relaxed" and groups:
+        base_total = sum(group_height(g) for g in groups)
+        base_total += sum(g["gap_before"] for g in groups[1:])
+        target_bottom = SIG_LINE_Y + SIGN_TARGET
+        available = BODY_TOP - target_bottom
+        delta = available - base_total
+        if delta > 0:
+            gaps = [g for g in groups[1:] if g["gap_before"] > 0]
+            heads = []
+            for g in gaps:
+                cap = g["gap_before"] * 1.9
+                heads.append(max(cap - g["gap_before"], 0.0))
+            total_head = sum(heads)
+            if total_head > 0:
+                applied = min(delta, total_head)
+                for g, head in zip(gaps, heads):
+                    g["gap_before"] += applied * (head / total_head)
+
+    # ---- flow layout with clean pagination ----
+    state = {"page_started": False, "y": BODY_TOP, "first_on_page": True}
+
+    def new_page():
+        if state["page_started"]:
+            c.showPage()
+        draw_page_top()
+        state["y"] = BODY_TOP
+        state["first_on_page"] = True
+        state["page_started"] = True
+
+    def place_item(item, gap):
+        state["y"] -= gap
+        item["draw"](state["y"])
+        state["y"] -= item["height"]
+
+    def place_group_individually(group):
+        items = group["items"]
+        for k, item in enumerate(items):
+            gap = item.get("gap_before", 0.0) if k > 0 else 0.0
+            need = gap + item["height"]
+            # Keep a clause glued to its directly following embedded box when
+            # both fit together on a fresh page.
+            glued_need = need
+            if k + 1 < len(items):
+                nxt = items[k + 1]
+                glued_need = need + nxt.get("gap_before", 0.0) + nxt["height"]
+            if state["y"] - glued_need < PAGE_CONT_BOTTOM and not state["first_on_page"]:
+                fresh_fits_glued = BODY_TOP - glued_need >= PAGE_CONT_BOTTOM
+                if fresh_fits_glued or state["y"] - need < PAGE_CONT_BOTTOM:
+                    new_page()
+                    gap = 0.0
+            place_item(item, gap)
+            state["first_on_page"] = False
+
+    new_page()
+    for group in groups:
+        gap = 0.0 if state["first_on_page"] else group["gap_before"]
+        gh = group_height(group)
+        limit = PAGE_CONT_BOTTOM
+        if group.get("is_summary"):
+            limit = SIG_LINE_Y + SIGN_MIN
+        fits = state["y"] - (gap + gh) >= limit
+        if not fits:
+            fresh_fits = BODY_TOP - gh >= limit
+            if not state["first_on_page"] and fresh_fits:
+                new_page()
+                gap = 0.0
+            elif not fresh_fits:
+                place_group_individually(group)
+                continue
+        place_item_group = group
+        state["y"] -= gap
+        for k, item in enumerate(place_item_group["items"]):
+            if k > 0:
+                state["y"] -= item.get("gap_before", 0.0)
+            item["draw"](state["y"])
+            state["y"] -= item["height"]
+        state["first_on_page"] = False
+
+    # ---- signatures anchored cleanly above the footer ----
+    if state["y"] < SIG_LINE_Y + SIGN_MIN:
+        new_page()
+
     sig_blocks = signatures or [
         {
             "id": "left",
@@ -4146,11 +4310,10 @@ def build_certificate_pdf(payload):
         x0 = CONTENT_L + si * (block_w + gap)
         x1 = x0 + block_w
         cx = (x0 + x1) / 2.0
-        line_y = sig_top - 8.0
         c.setStrokeColor(colors.black)
         c.setLineWidth(1.1)
-        c.line(x0, line_y, x1, line_y)
-        ty = line_y - 13.0
+        c.line(x0, SIG_LINE_Y, x1, SIG_LINE_Y)
+        ty = SIG_LINE_Y - 13.5
         caption = " ".join(str(sig.get("caption") or "").split())
         if caption:
             cap_fit = fit(caption, body_font, 8.0, block_w, 6.0)
@@ -4167,7 +4330,6 @@ def build_certificate_pdf(payload):
             ty -= 12.0
         office = str(sig.get("office") or "")
         office_lines = [ln.strip() for ln in office.splitlines() if ln.strip()]
-        # Never duplicate the organisation suffix across wrapped office lines.
         cleaned_office_lines = []
         for ln in office_lines:
             parts = ln.upper().replace("W.B.S.E.D.C.L.", "WBSEDCL").split()
@@ -4183,9 +4345,8 @@ def build_certificate_pdf(payload):
                     kept.append(tok)
             cleaned_office_lines.append(" ".join(kept))
         if cleaned_office_lines:
-            office_size = 8.4
             for ln in cleaned_office_lines[:2]:
-                off_fit = fit(ln, body_font, office_size, block_w, 6.4)
+                off_fit = fit(ln, body_font, 8.4, block_w, 6.4)
                 c.setFillColor(muted)
                 c.setFont(body_font, off_fit)
                 c.drawCentredString(cx, ty, ln)
