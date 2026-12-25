@@ -4971,26 +4971,25 @@ def build_tax_invoice_pdf(payload):
     for w in widths[:-1]:
         xs.append(xs[-1] + w)
 
-    balanced_tier = len(items) >= 13
-    row_fs = 8.0 if balanced_tier else 8.1
-    row_lead = 9.0
-    row_pad_top, row_pad_bottom = 2.6, 1.6
-    row_min_h = 12.6
-    thead_h = 34
-    party_head_h = 19
-    party_lead_b, party_lead_n = 8.7, 8.5
-    party_gap_y = 0.5
-    party_bottom_pad = 2.2
-    meta_step = 9.0
-    subject_fs, subject_lead = 7.6, 8.8
-    total_h = 20
-    panel_h = 104
-    words_h = 20
-    sign_h = 48
-    gap_section = 4
-    gap_total_panel = 8
-    gap_panel_words = 7
-    gap_words_sign = 7
+    row_fs = 8.2
+    row_lead = 9.2
+    row_pad_top, row_pad_bottom = 2.4, 1.4
+    row_min_h = 12.8
+    thead_h = 31
+    party_head_h = 18
+    party_lead_b, party_lead_n = 8.4, 8.2
+    party_gap_y = 0.4
+    party_bottom_pad = 1.8
+    meta_step = 8.4
+    subject_fs, subject_lead = 7.4, 8.4
+    total_h = 18
+    panel_h = 90
+    words_h = 16
+    sign_h = 40
+    gap_section = 3
+    gap_total_panel = 6
+    gap_panel_words = 4
+    gap_words_sign = 4
     tail_reserve = total_h + gap_total_panel + panel_h + gap_panel_words + words_h + gap_words_sign + sign_h
 
     def set_ink(color=None):
@@ -5113,7 +5112,7 @@ def build_tax_invoice_pdf(payload):
         return addr_top - 25
 
     def draw_title_bar(y):
-        h = 28
+        h = 26
         fill_rect(left, y - h, right, y, INVOICE_TINT, radius=5)
         stroke_box(left, y - h, right, y, INVOICE_TEAL, width=0.9, radius=5)
         fill_rect(left, y - h, left + 4, y, INVOICE_TEAL)
@@ -5165,10 +5164,10 @@ def build_tax_invoice_pdf(payload):
         fill_rect(x, y - party_head_h, x + width, y, INVOICE_TINT, radius=4)
         fill_rect(x, y - party_head_h, x + width, y - party_head_h + 5, INVOICE_TINT)
         line(x + 2, y - party_head_h, x + width - 2, y - party_head_h, INVOICE_AMBER, width=1.4)
-        ty = y - 13.0
-        title_size = 8.2 if len(title) > 30 else 8.4
+        ty = y - 12.4
+        title_size = 8.1 if len(title) > 30 else 8.3
         text(x + party_pad_x, ty, title, font=_inv_font(True), size=title_size, color=INVOICE_DEEP)
-        cursor = y - (party_head_h + 6.5)
+        cursor = y - (party_head_h + 6.0)
         for content, bold in entries:
             font = _inv_font(True) if bold else "Times-Roman"
             size = 8.5 if bold else 7.9
@@ -5182,8 +5181,8 @@ def build_tax_invoice_pdf(payload):
         fill_rect(x, y - party_head_h, x + width, y, INVOICE_TINT, radius=4)
         fill_rect(x, y - party_head_h, x + width, y - party_head_h + 5, INVOICE_TINT)
         line(x + 2, y - party_head_h, x + width - 2, y - party_head_h, INVOICE_AMBER, width=1.4)
-        text(x + party_pad_x, y - 13.0, "INVOICE & ORDER DETAILS", font=_inv_font(True), size=7.9, color=INVOICE_DEEP)
-        cursor = y - (party_head_h + 8.0)
+        text(x + party_pad_x, y - 12.4, "INVOICE & ORDER DETAILS", font=_inv_font(True), size=7.9, color=INVOICE_DEEP)
+        cursor = y - (party_head_h + 7.6)
         for label, value in rows:
             text(x + party_pad_x, cursor, label, font="Times-Roman", size=7.4, color=INVOICE_MUTED)
             text(x + width - party_pad_x, cursor, value or "—", font=_inv_font(True), size=7.6, align="right", color=INVOICE_DEEP)
@@ -5193,13 +5192,13 @@ def build_tax_invoice_pdf(payload):
     def draw_subject(y):
         subject = (payload.get("subject") or "").strip()
         lines = wrapped(subject, "Times-Roman", subject_fs, usable - 64) if subject else []
-        h = max(21.0, 10 + len(lines) * subject_lead)
+        h = max(20.0, 8 + len(lines) * subject_lead)
         fill_rect(left, y - h, right, y, INVOICE_PALE, radius=4)
         stroke_box(left, y - h, right, y, INVOICE_LINE, width=0.7, radius=4)
         fill_rect(left, y - h, left + 3.5, y, INVOICE_TEAL)
-        text(left + 10, y - h / 2 - 2.6, "Subject:", font=_inv_font(True), size=8.0, color=INVOICE_DEEP)
+        text(left + 10, y - h / 2 - 2.4, "Subject:", font=_inv_font(True), size=7.9, color=INVOICE_DEEP)
         if lines:
-            first_base = y - (h - (len(lines) - 1) * subject_lead) / 2 - 2.2
+            first_base = y - (h - (len(lines) - 1) * subject_lead) / 2 - 2.0
             draw_wrapped(left + 54, first_base, subject, "Times-Roman", subject_fs, usable - 64, subject_lead, color=INVOICE_INK)
         return y - h
 
@@ -5214,8 +5213,8 @@ def build_tax_invoice_pdf(payload):
         line(left, y, left, y_bot, INVOICE_TEAL, width=0.9)
         line(right, y, right, y_bot, INVOICE_TEAL, width=0.9)
         ink_c = INVOICE_INK
-        two_a, two_b = y - 12.6, y - 23.8
-        one = y - head_h / 2 - 2.4
+        two_a, two_b = y - 11.6, y - 22.2
+        one = y - head_h / 2 - 2.2
         text((xs[0] + xs[1]) / 2, one, "Sl.", font=_inv_font(True), size=7.2, align="center", color=ink_c)
         text((xs[1] + xs[2]) / 2, two_a, "Product /", font=_inv_font(True), size=7.5, align="center", color=ink_c)
         text((xs[1] + xs[2]) / 2, two_b, "Description", font=_inv_font(True), size=7.5, align="center", color=ink_c)
@@ -5226,7 +5225,7 @@ def build_tax_invoice_pdf(payload):
         text((xs[5] + xs[6]) / 2, one, "Qty", font=_inv_font(True), size=7.5, align="center", color=ink_c)
         text((xs[6] + xs[7]) / 2, two_a, "Taxable Val.", font=_inv_font(True), size=7.3, align="center", color=ink_c)
         text((xs[6] + xs[7]) / 2, two_b, f"({_inv_rupee()})", font=_inv_font(True), size=7.3, align="center", color=ink_c)
-        line(xs[7], y - 18, right, y - 18, INVOICE_LINE, width=0.6)
+        line(xs[7], y - 16.6, right, y - 16.6, INVOICE_LINE, width=0.6)
         text((xs[7] + xs[9]) / 2, two_a, "CGST", font=_inv_font(True), size=8.0, align="center", color=ink_c)
         text((xs[9] + right) / 2, two_a, "SGST", font=_inv_font(True), size=8.0, align="center", color=ink_c)
         text((xs[7] + xs[8]) / 2, two_b, "%", font=_inv_font(True), size=7.5, align="center", color=ink_c)
@@ -5328,9 +5327,9 @@ def build_tax_invoice_pdf(payload):
     meta_rows_cap = 11
     if len(meta) > meta_rows_cap:
         meta = meta[:meta_rows_cap]
-    bill_h = party_head_h + 7.5 + party_entries_height(bill_lines, col_w - 16) + party_bottom_pad
-    ship_h = party_head_h + 7.5 + party_entries_height(ship_lines, col_w - 16) + party_bottom_pad
-    meta_h = party_head_h + 9.3 + len(meta) * meta_step + party_bottom_pad
+    bill_h = party_head_h + 7.0 + party_entries_height(bill_lines, col_w - 16) + party_bottom_pad
+    ship_h = party_head_h + 7.0 + party_entries_height(ship_lines, col_w - 16) + party_bottom_pad
+    meta_h = party_head_h + 8.8 + len(meta) * meta_step + party_bottom_pad
     party_h = max(bill_h, ship_h, meta_h, 86.0)
     party_bottom = party_y - party_h
     b1 = draw_party_box(x1, party_y, col_w, "DETAILS OF RECEIVER (BILL TO)", bill_lines, party_bottom)
@@ -5353,66 +5352,40 @@ def build_tax_invoice_pdf(payload):
         return ny
 
     if not items:
-        row_h = 30
+        row_h = 28
         if y - row_h < bottom + tail_reserve:
             y = start_continuation_page(show_title=False)
             y = draw_table_header(y)
         y = draw_item_row(y, {"product": "No material or service rows"}, row_h)
 
     row_heights = [item_row_height(item) for item in items]
-    total_rows_h = sum(row_heights)
 
-    def continuation_rows_cap():
-        cy = top - (132.0 if pdf_pad_drawn else 0.0) - 14 - thead_h
-        return cy - (bottom + tail_reserve)
+    # Strict sequential fill-first pagination. No balanced split and no fixed
+    # rows-per-page cap: rows are packed in order until the next row physically
+    # cannot fit above the safe bottom margin. The closing block (total + bank /
+    # cost summary + words + declaration and signature) stays on the same page
+    # when it genuinely fits; otherwise only the overflowing closing block is
+    # moved to a continuation page (repeating the table header and total row).
+    closing_block_h = (
+        total_h + gap_total_panel + panel_h + gap_panel_words
+        + words_h + gap_words_sign + sign_h
+    )
 
-    split_at = None
-    if items and y - total_rows_h < bottom + tail_reserve:
-        p1_cap = y - (bottom + 8)
-        p2_cap = continuation_rows_cap()
-        n_items = len(items)
-        preferred = []
-        running = 0.0
-        for k in range(1, n_items):
-            running += row_heights[k - 1]
-            if running > p1_cap:
-                break
-            rest = total_rows_h - running
-            if rest <= p2_cap:
-                preferred.append(k)
-        if preferred:
-            target = n_items / 2
-            split_at = min(preferred, key=lambda k: abs(k - target))
-        else:
-            split_at = 0
-            running = 0.0
-            for h in row_heights:
-                if running + h > p1_cap:
-                    break
-                running += h
-                split_at += 1
+    def next_page():
+        nonlocal y
+        y = start_continuation_page(show_title=True)
+        y = draw_table_header(y)
 
-    if split_at is None:
-        for item, row_h in zip(items, row_heights):
-            if y - row_h < bottom + 8:
-                y = start_continuation_page(show_title=True)
-                y = draw_table_header(y)
-            y = draw_item_row(y, item, row_h)
-    else:
-        first_items = list(zip(items, row_heights))[:split_at]
-        rest_items = list(zip(items, row_heights))[split_at:]
-        for item, row_h in first_items:
-            y = draw_item_row(y, item, row_h)
-        if rest_items:
-            y = start_continuation_page(show_title=True)
-            y = draw_table_header(y)
-            for item, row_h in rest_items:
-                if y - row_h < bottom + 8:
-                    y = start_continuation_page(show_title=True)
-                    y = draw_table_header(y)
-                y = draw_item_row(y, item, row_h)
+    for item, row_h in zip(items, row_heights):
+        if y - row_h < bottom + 4:
+            next_page()
+        y = draw_item_row(y, item, row_h)
 
-    if y - total_h < bottom + tail_reserve - total_h:
+    # Rows fill the page first. If the closing block cannot follow the last row,
+    # start a fresh table page for the closing block only and repeat the header.
+    if y - total_h < bottom + 4:
+        next_page()
+    if y - closing_block_h < bottom:
         y = start_continuation_page(show_title=True)
         y = draw_table_header(y)
     y_bot = y - total_h
@@ -5428,61 +5401,57 @@ def build_tax_invoice_pdf(payload):
     text(right - 4, total_base, _inv_money(sgst_amount), font=_inv_font(True), size=7.9, align="right", color=INVOICE_INK)
     y = y_bot - gap_total_panel
 
-    if y - (panel_h + gap_panel_words + words_h + gap_words_sign + sign_h) < bottom + 5:
-        y = start_continuation_page(show_title=False)
-        y -= 4
-
     bank_right = left + usable * 0.5705
     cost_left = bank_right + 10
     foot_top = y
     foot_bot = y - panel_h
     stroke_box(left, foot_bot, bank_right, foot_top, INVOICE_LINE, width=0.8, radius=4)
-    fill_rect(left + 1, foot_top - 18, bank_right - 1, foot_top - 1, INVOICE_TINT)
-    fill_rect(left + 1, foot_top - 18, bank_right - 1, foot_top - 15, INVOICE_TINT)
-    line(left + 2, foot_top - 18, bank_right - 2, foot_top - 18, INVOICE_AMBER, width=1.4)
-    text(left + 9, foot_top - 12.2, "BANK DETAILS (NEFT / RTGS PAYMENT)", font=_inv_font(True), size=7.8, color=INVOICE_DEEP)
-    fill_rect(left + 1, foot_bot + 1, bank_right - 1, foot_top - 18, INVOICE_PALE)
+    fill_rect(left + 1, foot_top - 16, bank_right - 1, foot_top - 1, INVOICE_TINT)
+    fill_rect(left + 1, foot_top - 16, bank_right - 1, foot_top - 13.5, INVOICE_TINT)
+    line(left + 2, foot_top - 16, bank_right - 2, foot_top - 16, INVOICE_AMBER, width=1.4)
+    text(left + 9, foot_top - 11.3, "BANK DETAILS (NEFT / RTGS PAYMENT)", font=_inv_font(True), size=7.6, color=INVOICE_DEEP)
+    fill_rect(left + 1, foot_bot + 1, bank_right - 1, foot_top - 16, INVOICE_PALE)
 
     bank_rows = [
         ("A/C Holder Name:", payload.get("bank_account_name") or payload.get("supplier_name") or ""),
         ("Bank Name:", payload.get("bank_name") or ""),
         ("Account No.:", payload.get("bank_account_number") or ""),
     ]
-    cursor = foot_top - 29
+    cursor = foot_top - 26
     for label, value in bank_rows:
-        text(left + 9, cursor, label, font=_inv_font(True), size=7.4, color=INVOICE_DEEP)
-        text(left + 9 + pdfmetrics.stringWidth(label, _inv_font(True), 7.4) + 4, cursor, value, font="Times-Roman", size=7.5, color=INVOICE_INK)
-        cursor -= 9.4
+        text(left + 9, cursor, label, font=_inv_font(True), size=7.2, color=INVOICE_DEEP)
+        text(left + 9 + pdfmetrics.stringWidth(label, _inv_font(True), 7.2) + 4, cursor, value, font="Times-Roman", size=7.3, color=INVOICE_INK)
+        cursor -= 8.6
     branch_label = "Branch Name:"
     branch_val = payload.get("bank_branch") or ""
     branch_text = f"{branch_label} {branch_val}" if branch_val else ""
     if payload.get("bank_ifsc"):
         branch_text = f"{branch_text}   |   IFSC: {payload.get('bank_ifsc')}" if branch_text else f"IFSC: {payload.get('bank_ifsc')}"
-    text(left + 9, cursor, branch_text, font="Times-Roman", size=7.5, color=INVOICE_INK)
-    note_top = foot_bot + 41
+    text(left + 9, cursor, branch_text, font="Times-Roman", size=7.3, color=INVOICE_INK)
+    note_top = foot_bot + 32
     line(left + 7, note_top, bank_right - 7, note_top, INVOICE_LINE, width=0.5)
     note_lines = [
         "Kindly communicate invoice details against your payments to",
         "facilitate accounting. For IT-TDS / GST-TDS deduction, if any,",
         "certificate has to be provided along with the payment.",
     ]
-    ny = note_top - 8.4
+    ny = note_top - 7.2
     for nl in note_lines:
-        text(left + 9, ny, nl, font="Times-Roman", size=6.8, color=INVOICE_MUTED)
-        ny -= 8.2
+        text(left + 9, ny, nl, font="Times-Roman", size=6.6, color=INVOICE_MUTED)
+        ny -= 7.2
 
     stroke_box(cost_left, foot_bot, right, foot_top, INVOICE_LINE, width=0.8, radius=4)
-    fill_rect(cost_left + 1, foot_top - 18, right - 1, foot_top - 1, INVOICE_TINT)
-    line(cost_left + 2, foot_top - 18, right - 2, foot_top - 18, INVOICE_AMBER, width=1.4)
-    text(cost_left + 9, foot_top - 12.2, "COST SUMMARY", font=_inv_font(True), size=7.8, color=INVOICE_DEEP)
+    fill_rect(cost_left + 1, foot_top - 16, right - 1, foot_top - 1, INVOICE_TINT)
+    line(cost_left + 2, foot_top - 16, right - 2, foot_top - 16, INVOICE_AMBER, width=1.4)
+    text(cost_left + 9, foot_top - 11.3, "COST SUMMARY", font=_inv_font(True), size=7.6, color=INVOICE_DEEP)
     summary = [
         ("Taxable Amount (Rs.)", _inv_money(taxable)),
         ("Tax + GST @ 18%", _inv_money(cgst_amount + sgst_amount + igst_amount)),
         ("Total Amount Including Tax (Rs.)", _inv_money(grand_total)),
         ("Say Amount (Rounded Rs.)", _inv_money(say_amount)),
     ]
-    row_heights_cs = [19, 18, 29, 19]
-    ry = foot_top - 18
+    row_heights_cs = [16, 15, 24, 17]
+    ry = foot_top - 16
     for i, (label, value) in enumerate(summary):
         rh = row_heights_cs[i]
         if i in (1, 2):
@@ -5495,36 +5464,32 @@ def build_tax_invoice_pdf(payload):
         else:
             font_l = "Times-Roman"
             font_v = _inv_font(True)
-        label_size = 7.8 if i < 2 else (7.0 if len(label) > 32 else 7.6)
-        text(cost_left + 9, ry - rh / 2 - 2.2, label, font=font_l, size=label_size, color=INVOICE_AMBER if i == 3 else INVOICE_DEEP)
-        text(right - 9, ry - rh / 2 - 2.2, value, font=font_v, size=8.5 if i == 2 else 8.0, align="right", color=INVOICE_AMBER if i == 3 else INVOICE_DEEP)
+        label_size = 7.5 if i < 2 else (6.8 if len(label) > 32 else 7.3)
+        text(cost_left + 9, ry - rh / 2 - 2.0, label, font=font_l, size=label_size, color=INVOICE_AMBER if i == 3 else INVOICE_DEEP)
+        text(right - 9, ry - rh / 2 - 2.0, value, font=font_v, size=8.2 if i == 2 else 7.8, align="right", color=INVOICE_AMBER if i == 3 else INVOICE_DEEP)
         ry -= rh
     line(cost_left + 7, foot_bot + 1, right - 7, foot_bot + 1, INVOICE_AMBER, width=1.2)
 
     y = foot_bot - gap_panel_words
     fill_rect(left, y - words_h, right, y, INVOICE_AMBER_SOFT, radius=4)
-    words_base = y - words_h + 6.6
+    words_base = y - words_h + 5.2
     words_label = "Amount Chargeable (in words):"
-    text(left + 9, words_base, words_label, font=_inv_font(True), size=7.6, color=INVOICE_DEEP)
-    text(left + 9 + pdfmetrics.stringWidth(words_label, _inv_font(True), 7.6) + 6, words_base, amount_words, font=_inv_font(True), size=7.6, color=INVOICE_DEEP)
+    text(left + 9, words_base, words_label, font=_inv_font(True), size=7.4, color=INVOICE_DEEP)
+    text(left + 9 + pdfmetrics.stringWidth(words_label, _inv_font(True), 7.4) + 6, words_base, amount_words, font=_inv_font(True), size=7.4, color=INVOICE_DEEP)
 
     sign_h_box = sign_h
-    decl_base = bottom + 40
-    sign_base = bottom + 12 + sign_h_box
-    flow_bottom = y - words_h
-    if flow_bottom - bottom > 120:
-        sign_base = flow_bottom - gap_words_sign
-        decl_base = sign_base - 3
+    sign_base = bottom + 4 + sign_h_box
+    decl_base = sign_base - 3
     declaration = "Declaration: We declare that this invoice shows the actual price of the goods/services described and that all particulars are true and correct."
-    draw_wrapped(left, decl_base, declaration, "Times-Roman", 7.2, usable * 0.62, 8.8, color=INVOICE_MUTED)
+    draw_wrapped(left, decl_base, declaration, "Times-Roman", 7.0, usable * 0.62, 8.4, color=INVOICE_MUTED)
 
     sign_x = right - 162
     fill_rect(sign_x, sign_base - sign_h_box, right, sign_base, INVOICE_PALE, radius=4)
     stroke_box(sign_x, sign_base - sign_h_box, right, sign_base, INVOICE_LINE, width=0.7, radius=4)
     supplier_name = payload.get("supplier_name") or ""
-    text((sign_x + right) / 2, sign_base - 16, f"For {supplier_name}", font=_inv_font(True), size=7.8, align="center", color=INVOICE_DEEP)
-    line(sign_x + 16, sign_base - 32, right - 16, sign_base - 32, INVOICE_INK, width=0.7)
-    text((sign_x + right) / 2, sign_base - 42, "Authorised Signatory", font="Times-Roman", size=7.4, align="center", color=INVOICE_INK)
+    text((sign_x + right) / 2, sign_base - 14, f"For {supplier_name}", font=_inv_font(True), size=7.6, align="center", color=INVOICE_DEEP)
+    line(sign_x + 16, sign_base - 27, right - 16, sign_base - 27, INVOICE_INK, width=0.7)
+    text((sign_x + right) / 2, sign_base - 36, "Authorised Signatory", font="Times-Roman", size=7.2, align="center", color=INVOICE_INK)
 
     contact_email = (payload.get("supplier_email") or "").strip()
     contact_phone = (payload.get("supplier_phone") or "").strip()
