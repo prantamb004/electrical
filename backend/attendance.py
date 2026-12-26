@@ -1,7 +1,7 @@
 from calendar import monthrange
 from datetime import date, datetime, timedelta
 
-from models import Assignment, LabourAttendance, Labourer, SalarySettlement, db, assignment_labourers
+from models import Assignment, LabourAttendance, Labourer, SalarySettlement, db, assignment_labourers, category_label
 
 PRESENT = "Present"
 ABSENT = "Absent"
@@ -362,6 +362,8 @@ def hours_changed(existing, hours):
 
 def set_status(labourer, work_date, status, notes="", actor=None, locked=None, hours_data=None):
     actor = actor or actor_name()
+    if is_finalized_date(work_date, locked):
+        raise PermissionError("This month is finalized and locked. Reopen the payroll month to edit attendance.")
     existing = LabourAttendance.query.filter_by(labourer_id=labourer.id, work_date=work_date).first()
     hours = normalize_hours_fields(status or UNMARKED, hours_data or {}, existing, labourer)
     if status is None:
@@ -396,6 +398,7 @@ def calendar_payload(labourer, year, month):
     start, end = month_bounds(year, month)
     records = records_for(labourer.id, start, end)
     today = date.today()
+    locked = is_finalized_date(start)
     days = []
     for day in daterange(start, end):
         row = records.get(day)
@@ -406,7 +409,7 @@ def calendar_payload(labourer, year, month):
             "weekday": day.strftime("%a"),
             "status": status,
             "notes": row.notes if row else "",
-            "locked": False,
+            "locked": locked,
             "is_today": day == today,
             "is_future": day > today,
             "updated_by": row.updated_by if row else "",
@@ -418,12 +421,12 @@ def calendar_payload(labourer, year, month):
         "labourer_name": labourer.full_name,
         "labour_code": labourer.labour_code,
         "salary_type": labourer.salary_type or "daily",
-        "category": labourer.category or "",
+        "category": category_label(labourer.category) if labourer else "",
         "photo_url": f"/api/labourers/{labourer.id}/photo" if labourer.photo else "",
         "month": f"{year:04d}-{month:02d}",
         "days": days,
         **totals,
-        "finalized": False,
+        "finalized": locked,
     }
 
 
@@ -433,7 +436,7 @@ def daily_sheet(work_date, labourers=None):
         row.labourer_id: row
         for row in LabourAttendance.query.filter_by(work_date=work_date).all()
     }
-    locked = False
+    locked = is_finalized_date(work_date)
     items = []
     present = absent = unmarked = 0
     for labourer in labourers:
@@ -449,7 +452,7 @@ def daily_sheet(work_date, labourers=None):
             "labourer_id": labourer.id,
             "labour_code": labourer.labour_code,
             "full_name": labourer.full_name,
-            "category": labourer.category or "",
+            "category": category_label(labourer.category),
             "salary_type": labourer.salary_type or "daily",
             "daily_wage": labourer.daily_wage or 0,
             "monthly_salary": labourer.monthly_salary or 0,

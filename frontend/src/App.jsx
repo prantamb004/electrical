@@ -9,6 +9,7 @@ import { useAuth } from './auth'
 import { useSettings } from './settings'
 import { api } from './api'
 import { Spinner, Loading } from './components/ui'
+import ErrorBoundary from './components/ErrorBoundary'
 import { fmtDate, inr } from './utils'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
@@ -386,6 +387,7 @@ function Topbar({ onMenu, overdue, collapsed }) {
 }
 
 function Shell() {
+  const location = useLocation()
   const { stockEnabled } = useSettings()
   const isMobile = useMediaQuery('(max-width: 960px)')
   const [menuOpen, setMenuOpen] = useState(false)
@@ -418,6 +420,7 @@ function Shell() {
       <div className="main">
         <Topbar onMenu={toggleSidebar} overdue={overdue} collapsed={collapsed} />
         <main className="content">
+          <ErrorBoundary key={location.pathname}>
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/orders" element={<Orders />} />
@@ -447,6 +450,7 @@ function Shell() {
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          </ErrorBoundary>
         </main>
       </div>
     </div>

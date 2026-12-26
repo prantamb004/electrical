@@ -27,7 +27,7 @@ from models import (
     Supply, Substation, AssignmentPayment, LabourAttendance, SalaryAssignmentItem,
     WorkOrderSequence, MaterialConsumption, org_site_label, assignment_labourers,
     TaxInvoice, TaxInvoiceItem, TaxInvoiceSequence, CompanyClient, OrderMaterialAsset,
-    derive_client_short_name,
+    derive_client_short_name, category_label,
 )
 import sheet_import
 import extract as extract_mod
@@ -72,7 +72,7 @@ ORDER_DATE_FIELDS = [
 ORDER_REGISTER_EXTRA_FIELDS = [
     "memo_date", "loi_date", "note_sheet_date",
 ]
-LABOUR_CATEGORIES = ["Skilled", "Unskilled", "Superviser", "Other"]
+LABOUR_CATEGORIES = ["Skilled", "Unskilled", "Supervisor", "Other"]
 MAX_FILE_BYTES = 10 * 1024 * 1024
 SECRET = os.environ.get("APP_SECRET", "electrical-portal-secret-change-me")
 TOKEN_HOURS = 12
@@ -245,6 +245,7 @@ def ensure_schema():
             if name not in cols:
                 db.session.execute(text(ddl))
         db.session.commit()
+        dedupe_settlement_lines()
     if "salary_payments" in insp.get_table_names():
         cols = {c["name"] for c in insp.get_columns("salary_payments")}
         for name, ddl in {
@@ -414,6 +415,50 @@ def ensure_schema():
             db.session.execute(text("ALTER TABLE work_orders ADD COLUMN company_client_id INTEGER"))
             db.session.commit()
     migrate_company_clients()
+
+
+def dedupe_settlement_lines():
+    """Merge duplicate settlement lines created by concurrent refreshes and enforce one line per labourer."""
+    from sqlalchemy import text
+    groups = db.session.execute(text(
+        "SELECT settlement_id, labourer_id FROM salary_settlement_lines "
+        "GROUP BY settlement_id, labourer_id HAVING COUNT(*) > 1"
+    )).fetchall()
+    for settlement_id, labourer_id in groups:
+        rows = SalarySettlementLine.query.filter_by(
+            settlement_id=settlement_id, labourer_id=labourer_id
+        ).order_by(SalarySettlementLine.id.asc()).all()
+        if len(rows) < 2:
+            continue
+        keep = max(rows, key=lambda r: (
+            payroll_mod.money(r.paid_amount) > 0,
+            bool(r.payments),
+            r.status == "finalized",
+            r.updated_at or datetime.min,
+            r.id,
+        ))
+        for dup in rows:
+            if dup.id == keep.id:
+                continue
+            for payment in list(dup.payments):
+                payment.line_id = keep.id
+            for recovery in list(dup.recoveries):
+                recovery.settlement_line_id = keep.id
+            for item in list(dup.assignment_items):
+                item.settlement_line_id = keep.id
+            db.session.flush()
+            db.session.delete(dup)
+        if payroll_mod.money(keep.paid_amount) <= 0 and keep.payments:
+            keep.paid_amount = payroll_mod.money(sum((p.amount or 0) for p in keep.payments))
+        db.session.commit()
+    try:
+        db.session.execute(text(
+            "CREATE UNIQUE INDEX uq_settlement_line_labourer "
+            "ON salary_settlement_lines (settlement_id, labourer_id)"
+        ))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
 
 
 def migrate_company_clients():
@@ -1149,9 +1194,20 @@ def display_advance_status(status):
     }.get((status or "open").lower(), status or "Pending")
 
 
+def canonical_settlement_lines(settlement):
+    by_labourer = {}
+    for line in sorted(settlement.lines, key=lambda x: x.id or 0):
+        current = by_labourer.get(line.labourer_id)
+        if current is None:
+            by_labourer[line.labourer_id] = line
+        elif payroll_mod.money(line.paid_amount) > payroll_mod.money(current.paid_amount):
+            by_labourer[line.labourer_id] = line
+    return sorted(by_labourer.values(), key=lambda x: x.id or 0)
+
+
 def settlement_totals(settlement):
     payload = []
-    for x in settlement.lines:
+    for x in canonical_settlement_lines(settlement):
         payload.append({
             "gross_amount": x.gross_amount,
             "base_earnings": getattr(x, "base_earnings", 0) or 0,
@@ -1182,7 +1238,7 @@ def serialize_settlement(settlement, include_lines=False):
     extra = settlement_totals(settlement)
     extra["recovery_policy"] = payroll_mod.recovery_policy_value()
     if include_lines:
-        extra["lines"] = [serialize_settlement_line(x) for x in settlement.lines]
+        extra["lines"] = [serialize_settlement_line(x) for x in canonical_settlement_lines(settlement)]
     return settlement.to_dict(extra)
 
 
@@ -2339,7 +2395,7 @@ def list_labourers():
             Labourer.labour_code.ilike(term), Labourer.category.ilike(term),
         ))
     if a.get("category"):
-        q = q.filter(Labourer.category == a["category"])
+        q = q.filter(db.func.lower(Labourer.category) == a["category"].strip().lower())
     if a.get("active") == "true":
         q = q.filter(Labourer.active.is_(True))
     if a.get("active") == "false":
@@ -2426,7 +2482,7 @@ def create_labourer():
         full_name=name,
         mobile=mobile,
         address=data.get("address", ""),
-        category=data.get("category", "Skilled"),
+        category=category_label(data.get("category", "Skilled")),
         joining_date=parse_date(data.get("joining_date")) if data.get("joining_date") else date.today(),
         active=bool(data.get("active", True)),
         remarks=data.get("remarks", ""),
@@ -2453,7 +2509,7 @@ def update_labourer(lid):
     l.full_name = name
     l.mobile = mobile
     l.address = data.get("address", l.address)
-    l.category = data.get("category", l.category)
+    l.category = category_label(data.get("category", l.category))
     apply_labourer_pay(l, data, is_new=False)
     if data.get("joining_date"):
         l.joining_date = parse_date(data.get("joining_date"))
@@ -2716,11 +2772,15 @@ def build_payroll_period_lines(start, end, filters=None):
 def refresh_draft_settlement_for_date(work_date):
     month_key = attendance_mod.month_key(work_date)
     settlement = SalarySettlement.query.filter_by(month=month_key).first()
-    if not settlement:
+    if not settlement or settlement.status == "finalized":
         return
-    year, month = work_date.year, work_date.month
+    refresh_settlement_lines(settlement, work_date.year, work_date.month, prune=True, reset_status=True)
+
+
+def refresh_settlement_lines(settlement, year, month, prune=False, reset_status=False):
     labourers = Labourer.query.order_by(Labourer.full_name).all()
-    existing = {line.labourer_id: line for line in settlement.lines}
+    existing_rows = SalarySettlementLine.query.filter_by(settlement_id=settlement.id).order_by(SalarySettlementLine.id.asc()).all()
+    existing = {line.labourer_id: line for line in existing_rows}
     keep_ids = set()
     for labourer in labourers:
         if not labourer.active and not labourer_has_month_activity(labourer, year, month):
@@ -2743,18 +2803,19 @@ def refresh_draft_settlement_for_date(work_date):
             line = SalarySettlementLine(settlement_id=settlement.id, labourer_id=labourer.id, status="draft")
             db.session.add(line)
             db.session.flush()
+            existing[labourer.id] = line
         apply_line_preview(line, preview)
         rebuild_line_recoveries(line)
-        keep_ids.add(labourer.id)
-    for line in list(settlement.lines):
-        if line.labourer_id not in keep_ids and not line.payments:
-            db.session.delete(line)
-    for line in settlement.lines:
-        if payroll_mod.money(line.paid_amount) <= 0:
-            if line.status in ("draft", "reviewed", "finalized"):
-                line.status = "draft"
-        else:
+        if payroll_mod.money(line.paid_amount) > 0:
             line.status = payroll_mod.line_payment_status(line)
+        elif reset_status and line.status in ("draft", "reviewed", "finalized"):
+            line.status = "draft"
+        keep_ids.add(labourer.id)
+    if prune:
+        for line in list(settlement.lines):
+            if line.labourer_id not in keep_ids and not line.payments:
+                db.session.delete(line)
+    return keep_ids
 
 
 def commit_attendance_and_refresh(work_date):
@@ -2785,7 +2846,7 @@ def get_labourer_attendance(lid):
                 "date": day.isoformat(),
                 "status": row.status if row else attendance_mod.UNMARKED,
                 "notes": row.notes if row else "",
-                "locked": False,
+                "locked": attendance_mod.is_finalized_date(day),
                 **attendance_mod.hours_payload(row, row.status if row else attendance_mod.UNMARKED, labourer),
             })
         return jsonify({
@@ -2843,7 +2904,7 @@ def list_attendance():
             Labourer.labour_code.ilike(term), Labourer.category.ilike(term),
         ))
     if args.get("category"):
-        q = q.filter(Labourer.category == args["category"])
+        q = q.filter(db.func.lower(Labourer.category) == args["category"].strip().lower())
     if args.get("active") == "true":
         q = q.filter(Labourer.active.is_(True))
     if args.get("active") == "false":
@@ -3149,46 +3210,31 @@ def create_or_refresh_settlement():
         return jsonify({"error": str(exc)}), 400
     settlement = SalarySettlement.query.filter_by(month=month_key).first()
     if not settlement:
-        settlement = SalarySettlement(month=month_key, status="draft", created_by=g.user.username, notes=data.get("notes") or "")
-        db.session.add(settlement)
-        db.session.flush()
-    labourers = Labourer.query.order_by(Labourer.full_name).all()
-    existing = {line.labourer_id: line for line in settlement.lines}
-    keep_ids = set()
-    for labourer in labourers:
-        if not labourer.active and not labourer_has_month_activity(labourer, year, month):
-            continue
-        line = existing.get(labourer.id)
-        overrides = {"recovery_policy": load_settings().get("advance_recovery_policy")}
-        if line:
-            overrides.update({
-                "adjustment_amount": line.adjustment_amount,
-                "other_additions": line.adjustment_amount,
-                "adjustment_reason": line.adjustment_reason,
-                "other_addition_notes": line.adjustment_reason,
-                "other_deductions": line.other_deductions,
-                "other_deduction_notes": line.other_deduction_notes,
-                "advance_deduction": line.advance_deduction,
-                "notes": line.notes,
-            })
-        preview = payroll_mod.preview_labourer(labourer, year, month, overrides, exclude_settlement_id=settlement.id)
-        if not line:
-            line = SalarySettlementLine(settlement_id=settlement.id, labourer_id=labourer.id, status="draft")
-            db.session.add(line)
-            db.session.flush()
-        apply_line_preview(line, preview)
-        rebuild_line_recoveries(line)
-        if payroll_mod.money(line.paid_amount) > 0:
-            line.status = payroll_mod.line_payment_status(line)
-        keep_ids.add(labourer.id)
+        try:
+            settlement = SalarySettlement(month=month_key, status="draft", created_by=g.user.username, notes=data.get("notes") or "")
+            db.session.add(settlement)
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            settlement = SalarySettlement.query.filter_by(month=month_key).first()
+    if not settlement:
+        return jsonify({"error": "Could not prepare payroll for this month."}), 500
+    had_lines = bool(SalarySettlementLine.query.filter_by(settlement_id=settlement.id).first())
+    if settlement.status == "finalized":
+        return jsonify(serialize_settlement(settlement, include_lines=True)), 200
+    keep_ids = refresh_settlement_lines(settlement, year, month)
     for line in list(settlement.lines):
         if line.labourer_id not in keep_ids:
             if line.payments:
                 return jsonify({"error": f"Cannot drop {line.labourer.full_name} because payments already exist."}), 400
             db.session.delete(line)
     audit("settlement", settlement.id, "prepare", month_key)
-    db.session.commit()
-    return jsonify(serialize_settlement(settlement, include_lines=True)), 201 if not existing else 200
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        settlement = SalarySettlement.query.filter_by(month=month_key).first()
+    return jsonify(serialize_settlement(settlement, include_lines=True)), 200 if had_lines else 201
 
 
 @app.put("/api/payroll/settlements/<int:sid>/lines/<int:lid>")
@@ -11847,7 +11893,7 @@ def seed_demo_data():
                  address="Nigdi, Pune", category="Skilled", daily_wage=900, salary_type="daily",
                  joining_date=date(2023, 6, 15)),
         Labourer(labour_code="LAB-0006", full_name="Ramesh Pawar", mobile="9822011006",
-                 address="Pimpri", category="Superviser", monthly_salary=39000, salary_type="monthly",
+                 address="Pimpri", category="Supervisor", monthly_salary=39000, salary_type="monthly",
                  leave_policy="fixed", overtime_rate=1300, joining_date=date(2020, 5, 4),
                  remarks="Site supervisor for industrial projects."),
         Labourer(labour_code="LAB-0007", full_name="Amit Gaikwad", mobile="9822011007",

@@ -39,7 +39,7 @@ const slipNumber = (line, month) => {
 }
 
 const leavePolicyLabel = (policy) => {
-  if (policy === 'pro_rata') return 'Pro-rata of monthly salary'
+  if (policy === 'pro_rata') return 'Fixed monthly salary (not pro-rated)'
   if (policy === 'fixed') return 'Fixed monthly salary'
   return '—'
 }
@@ -90,8 +90,6 @@ export default function SalarySlip({ line, month, settlement }) {
     basis = qtyText ? `Assignment quantity × rate (${qtyText})` : 'Assignment quantity × rate'
   } else if (daily) {
     basis = `Daily wage ${inr2(line.daily_wage)} × ${qty(payableDays)} payable day${Number(payableDays) === 1 ? '' : 's'}`
-  } else if ((line.leave_policy || 'fixed') === 'pro_rata' && calendarDays) {
-    basis = `Monthly salary ${inr2(line.monthly_salary)} × ${qty(payableDays)} / ${calendarDays} calendar days`
   } else {
     basis = `Fixed monthly salary ${inr2(line.monthly_salary)}`
   }

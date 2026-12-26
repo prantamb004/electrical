@@ -12,10 +12,17 @@ export function AuthProvider({ children }) {
       setLoading(false)
       return
     }
+    let active = true
     api.get('/auth/me')
-      .then(setUser)
-      .catch(() => clearToken())
-      .finally(() => setLoading(false))
+      .then((row) => { if (active) setUser(row) })
+      .catch(() => { if (active) clearToken() })
+      .finally(() => { if (active) setLoading(false) })
+    const onExpired = () => { if (active) setUser(null) }
+    window.addEventListener('sep:session-expired', onExpired)
+    return () => {
+      active = false
+      window.removeEventListener('sep:session-expired', onExpired)
+    }
   }, [])
 
   const login = useCallback(async (username, password) => {
@@ -28,6 +35,12 @@ export function AuthProvider({ children }) {
   const logout = useCallback(() => {
     clearToken()
     setUser(null)
+  }, [])
+
+  useEffect(() => {
+    const onExpired = () => setUser(null)
+    window.addEventListener('sep:session-expired', onExpired)
+    return () => window.removeEventListener('sep:session-expired', onExpired)
   }, [])
 
   return (

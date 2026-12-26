@@ -131,6 +131,7 @@ export default function Payroll() {
   const [preview, setPreview] = useState(null)
   const [settlement, setSettlement] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState('')
   const [editLine, setEditLine] = useState(null)
   const [payLine, setPayLine] = useState(null)
@@ -162,19 +163,32 @@ export default function Payroll() {
     return next
   }
 
-  const load = (m = month, range = filters) => {
+  const loadSeq = useRef(0)
+
+  const load = async (m = month, range = filters) => {
     const bounds = monthBounds(m)
     const fromDate = range.from_date || bounds.from_date
     const toDate = range.to_date || bounds.to_date
+    const seq = loadSeq.current + 1
+    loadSeq.current = seq
     setLoading(true)
-    api.post('/payroll/settlements', { month: m })
-      .then(async (row) => {
-        setSettlement(row)
-        const qs = new URLSearchParams({ from_date: fromDate, to_date: toDate, month: m })
-        setPreview(await api.get(`/payroll/preview?${qs}`))
-      })
-      .catch((e) => toast.error(e.message))
-      .finally(() => setLoading(false))
+    setLoadError('')
+    try {
+      const row = await api.post('/payroll/settlements', { month: m })
+      const qs = new URLSearchParams({ from_date: fromDate, to_date: toDate, month: m })
+      const data = await api.get(`/payroll/preview?${qs}`)
+      if (loadSeq.current !== seq) return
+      setSettlement(row)
+      setPreview(data)
+    } catch (e) {
+      if (loadSeq.current !== seq) return
+      if (e.status !== 401) {
+        setLoadError(e.message || 'Could not load payroll. Please try again.')
+        toast.error(e.message)
+      }
+    } finally {
+      if (loadSeq.current === seq) setLoading(false)
+    }
   }
 
   useEffect(() => { load(month, filters) }, [month, filters.from_date, filters.to_date]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -516,7 +530,15 @@ export default function Payroll() {
             </button>
           </div>
         </div>
-        {loading ? <Loading label="Loading payroll..." /> : (
+        {loading ? <Loading label="Loading payroll..." /> : loadError ? (
+          <Empty icon={AlertTriangle} title="Could not load payroll" message={loadError}
+            action={(
+              <button className="btn btn-primary" onClick={() => load(month, filters)}>
+                <RefreshCw size={15} /> Retry
+              </button>
+            )} />
+        ) : (
+          <>
           <div className="table-wrap">
             <table className="data">
               <thead>
@@ -616,6 +638,7 @@ export default function Payroll() {
                 message="No labourers match the selected period and filters. Change the date range or other filters and apply again." />
             )}
           </div>
+          </>
         )}
       </Card>
 

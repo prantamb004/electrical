@@ -11,7 +11,7 @@ import PersonAvatar from '../components/PersonAvatar'
 import AttendanceCalendar from '../components/AttendanceCalendar'
 import { inr, fmtDate, todayISO, salaryTypeLabel, rateLabel } from '../utils'
 
-const CATEGORIES = ['Skilled', 'Unskilled', 'Superviser', 'Other']
+const CATEGORIES = ['Skilled', 'Unskilled', 'Supervisor', 'Other']
 const blank = {
   full_name: '', mobile: '', address: '', category: 'Skilled', salary_type: 'daily',
   daily_wage: '', monthly_salary: '', leave_policy: 'fixed', overtime_rate: '',
@@ -123,7 +123,7 @@ export default function Labourers() {
   const filtered = useMemo(() => rows.filter((l) => {
     if (activeTab === 'active' && !l.active) return false
     if (activeTab === 'inactive' && l.active) return false
-    if (category && l.category !== category) return false
+    if (category && (l.category || '').trim().toLowerCase() !== category.toLowerCase()) return false
     if (search) {
       const t = search.toLowerCase()
       if (!`${l.full_name} ${l.labour_code} ${l.mobile} ${l.category} ${l.address}`.toLowerCase().includes(t)) return false

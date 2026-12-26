@@ -7,6 +7,13 @@ db = SQLAlchemy()
 DateTime = db.DateTime().with_variant(MYSQL_DATETIME(fsp=6), "mysql")
 
 
+def category_label(value):
+    text = (value or "").strip()
+    if text.lower() == "superviser":
+        return "Supervisor"
+    return text
+
+
 def org_site_label(obj):
     supply = getattr(obj, "supply", None)
     if supply:
@@ -217,7 +224,7 @@ class Labourer(db.Model):
             "full_name": self.full_name,
             "mobile": self.mobile or "",
             "address": self.address or "",
-            "category": self.category or "",
+            "category": category_label(self.category),
             "photo": self.photo or "",
             "photo_url": f"/api/labourers/{self.id}/photo" if self.photo else "",
             "daily_wage": self.daily_wage or 0,
@@ -1387,6 +1394,9 @@ class SalarySettlement(db.Model):
 
 class SalarySettlementLine(db.Model):
     __tablename__ = "salary_settlement_lines"
+    __table_args__ = (
+        db.UniqueConstraint("settlement_id", "labourer_id", name="uq_settlement_line_labourer"),
+    )
     id = db.Column(db.Integer, primary_key=True)
     settlement_id = db.Column(db.Integer, db.ForeignKey("salary_settlements.id"), nullable=False)
     labourer_id = db.Column(db.Integer, db.ForeignKey("labourers.id"), nullable=False)
@@ -1441,7 +1451,7 @@ class SalarySettlementLine(db.Model):
             "labourer_id": self.labourer_id,
             "labourer_name": self.labourer.full_name if self.labourer else "",
             "labour_code": self.labourer.labour_code if self.labourer else "",
-            "category": self.labourer.category if self.labourer else "",
+            "category": category_label(self.labourer.category) if self.labourer else "",
             "photo_url": f"/api/labourers/{self.labourer_id}/photo" if self.labourer and self.labourer.photo else "",
             "salary_type": self.salary_type or "daily",
             "daily_wage": self.daily_wage or 0,

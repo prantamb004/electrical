@@ -14,7 +14,7 @@ import AttendanceCalendar from '../components/AttendanceCalendar'
 import { useSettings } from '../settings'
 import { inr, fmtDate, statusTone, fileSize, isOverdue, salaryTypeLabel, rateLabel, todayISO } from '../utils'
 
-const CATEGORIES = ['Skilled', 'Unskilled', 'Superviser', 'Other']
+const CATEGORIES = ['Skilled', 'Unskilled', 'Supervisor', 'Other']
 
 export default function LabourDetail() {
   const { id } = useParams()

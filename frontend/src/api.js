@@ -1,4 +1,5 @@
-const TOKEN_KEY = 'sep_token'
+export const TOKEN_KEY = 'sep_token'
+export const DEFAULT_TIMEOUT_MS = 30000
 
 export const getToken = () => localStorage.getItem(TOKEN_KEY)
 export const setToken = (t) => localStorage.setItem(TOKEN_KEY, t)
@@ -11,9 +12,20 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, { method = 'GET', body, headers = {}, raw = false } = {}) {
+async function request(path, { method = 'GET', body, headers = {}, raw = false, timeout = DEFAULT_TIMEOUT_MS, signal } = {}) {
   const token = getToken()
   const opts = { method, headers: { ...headers } }
+  let clearTimer = null
+  if (signal) {
+    opts.signal = signal
+  } else if (typeof AbortController !== 'undefined') {
+    const controller = new AbortController()
+    opts.signal = controller.signal
+    if (timeout > 0) {
+      const timer = setTimeout(() => controller.abort(), timeout)
+      clearTimer = () => clearTimeout(timer)
+    }
+  }
   if (token) opts.headers.Authorization = `Bearer ${token}`
   if (body instanceof FormData) {
     opts.body = body
@@ -24,13 +36,20 @@ async function request(path, { method = 'GET', body, headers = {}, raw = false }
   let res
   try {
     res = await fetch(`/api${path}`, opts)
-  } catch {
+  } catch (err) {
+    if (clearTimer) clearTimer()
+    if (err && err.name === 'AbortError') {
+      throw new ApiError('The request timed out. Please check the server and try again.', 0)
+    }
     throw new ApiError('Unable to reach the server. Please check your connection.', 0)
   }
+  if (clearTimer) clearTimer()
   if (res.status === 401 && !path.startsWith('/auth/login')) {
     clearToken()
-    if (window.location.pathname !== '/login') window.location.href = '/login'
-    throw new ApiError('Your session has expired.', 401)
+    if (window.location.pathname !== '/login') {
+      window.dispatchEvent(new CustomEvent('sep:session-expired'))
+    }
+    throw new ApiError('Your session has expired. Please sign in again.', 401)
   }
   if (raw) {
     if (!res.ok) {

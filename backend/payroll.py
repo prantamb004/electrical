@@ -3,7 +3,7 @@ from datetime import date
 
 from models import (
     Assignment, LabourAdvance, WageHistory, assignment_labourers, db,
-    SalaryAssignmentItem, SalarySettlementLine,
+    SalaryAssignmentItem, SalarySettlementLine, category_label,
 )
 import attendance as attendance_mod
 
@@ -468,7 +468,6 @@ def compute_gross(rates, payable_days, year, month, overtime_days=0, adjustment_
 
     if salary_type == "monthly":
         monthly = money(rates.get("monthly_salary"))
-        policy = rates.get("leave_policy") or "fixed"
         days_in_month = calendar_days(year, month)
         month_start, month_end = month_bounds(year, month)
         span_start = period_start or month_start
@@ -476,14 +475,9 @@ def compute_gross(rates, payable_days, year, month, overtime_days=0, adjustment_
         overlap_days = max(0, (span_end - span_start).days + 1)
         if monthly <= 0:
             warnings.append("Monthly salary is missing. Set the agreed monthly salary before finalizing.")
-        if policy == "pro_rata" and days_in_month:
-            base_earnings = money(monthly * (payable_days / days_in_month))
-        elif days_in_month and overlap_days < days_in_month:
-            base_earnings = money(monthly * (overlap_days / days_in_month))
-        else:
-            base_earnings = monthly
-            if payable_days <= 0:
-                warnings.append("No payable days recorded this month. Fixed monthly salary is still applied.")
+        base_earnings = monthly
+        if payable_days <= 0:
+            warnings.append("No payable days recorded this month. Fixed monthly salary is still applied.")
     elif salary_type == "other":
         overtime_amount = 0.0
         overtime_hours = 0.0
@@ -663,7 +657,7 @@ def preview_labourer(labourer, year, month, overrides=None, exclude_settlement_i
         "labourer_id": labourer.id,
         "labourer_name": labourer.full_name,
         "labour_code": labourer.labour_code,
-        "category": labourer.category,
+        "category": category_label(labourer.category),
         "photo_url": f"/api/labourers/{labourer.id}/photo" if labourer.photo else "",
         "active": bool(labourer.active),
         **gross_info,

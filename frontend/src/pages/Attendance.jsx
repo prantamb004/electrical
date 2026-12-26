@@ -6,7 +6,7 @@ import { Card, Badge, Loading, SearchBox, Empty, Spinner, Modal, Field } from '.
 import PersonAvatar from '../components/PersonAvatar'
 import { fmtDate, todayISO, salaryTypeLabel, inr } from '../utils'
 
-const CATEGORIES = ['Skilled', 'Unskilled', 'Superviser', 'Other']
+const CATEGORIES = ['Skilled', 'Unskilled', 'Supervisor', 'Other']
 const STANDARD_HOURS = 8
 const DEFAULT_OT_RATE = 50
 
@@ -86,7 +86,7 @@ export default function Attendance() {
 
   const items = sheet?.items || []
   const filtered = useMemo(() => items.filter((l) => {
-    if (category && l.category !== category) return false
+    if (category && (l.category || '').trim().toLowerCase() !== category.toLowerCase()) return false
     if (salaryType && l.salary_type !== salaryType) return false
     if (search) {
       const t = search.toLowerCase()
@@ -108,6 +108,10 @@ export default function Attendance() {
   }
 
   const persist = async (entries, message, { bulk = false } = {}) => {
+    if (locked) {
+      toast.error('This month is finalized and locked. Reopen the payroll month to edit attendance.')
+      return false
+    }
     if (!entries.length) return false
     const ids = entries.map((e) => e.labourer_id)
     ids.forEach((id) => savingRef.current.add(id))
@@ -131,8 +135,10 @@ export default function Attendance() {
     }
   }
 
+  const locked = Boolean(sheet?.locked)
+
   const setStatus = (id, status) => {
-    if (busy || savingIds.includes(id)) return
+    if (locked || busy || savingIds.includes(id)) return
     const current = draft[id] || { hours_worked: '', overtime_approved: false }
     const hours = status === 'Present' ? (current.hours_worked || 8) : ''
     const next = {
@@ -300,7 +306,7 @@ export default function Attendance() {
   }
 
   const markFiltered = (status) => {
-    if (busy || savingIds.length || selectingPresent) return
+    if (locked || busy || savingIds.length || selectingPresent) return
     const nextDraft = { ...draft }
     filtered.forEach((l) => {
       const current = nextDraft[l.labourer_id] || {}
@@ -354,11 +360,17 @@ export default function Attendance() {
             <span>Work date</span>
             <input type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} />
           </label>
-          <button className="btn btn-primary" onClick={save} disabled={busy || savingIds.length}>
+          <button className="btn btn-primary" onClick={save} disabled={locked || busy || savingIds.length}>
             {busy ? <Spinner size={15} /> : <Save size={15} />} Save attendance
           </button>
         </div>
       </div>
+
+      {locked && (
+        <div className="alert alert-warn" role="status" style={{ marginBottom: 16 }}>
+          This month is finalized and locked. Reopen the payroll month in Payroll to edit attendance.
+        </div>
+      )}
 
       <div className="stats-grid">
         <div className="stat-card stat-success">
@@ -418,9 +430,9 @@ export default function Attendance() {
             </div>
           ) : (
             <>
-              <button className="btn btn-ghost btn-sm" onClick={startSelectPresent} disabled={busy || savingIds.length}>Mark Present</button>
-              <button className="btn btn-ghost btn-sm" onClick={() => markFiltered('Absent')} disabled={busy || savingIds.length}>Mark absent</button>
-              <button className="btn btn-ghost btn-sm" onClick={() => markFiltered('Not Marked')} disabled={busy || savingIds.length}>Clear</button>
+              <button className="btn btn-ghost btn-sm" onClick={startSelectPresent} disabled={locked || busy || savingIds.length}>Mark Present</button>
+              <button className="btn btn-ghost btn-sm" onClick={() => markFiltered('Absent')} disabled={locked || busy || savingIds.length}>Mark absent</button>
+              <button className="btn btn-ghost btn-sm" onClick={() => markFiltered('Not Marked')} disabled={locked || busy || savingIds.length}>Clear</button>
             </>
           )}
         </div>
@@ -460,7 +472,7 @@ export default function Attendance() {
                   const status = row.status || 'Not Marked'
                   const present = status === 'Present'
                   const overtime = otHours(status, row.hours_worked)
-                  const disabled = busy || savingIds.includes(l.labourer_id) || selectingPresent
+                  const disabled = locked || busy || savingIds.includes(l.labourer_id) || selectingPresent
                   const checked = selected.has(l.labourer_id)
                   return (
                     <tr key={l.labourer_id} className={selectingPresent && checked ? 'att-row-selected' : ''}>
