@@ -3,7 +3,7 @@ import { Routes, Route, NavLink, Navigate, useLocation, useNavigate } from 'reac
 import {
   LayoutDashboard, ClipboardList, Layers, Users, CalendarCheck, Package,
   Receipt, FileBarChart, FileText, Settings as SettingsIcon, LogOut, Bell, Menu, X, Wallet,
-  Search, Zap, ArrowRight, ChevronDown, ChevronRight, Building2,
+  Search, Zap, ArrowRight, ChevronDown, ChevronRight, Building2, LayoutTemplate,
 } from 'lucide-react'
 import { useAuth } from './auth'
 import { useSettings } from './settings'
@@ -29,6 +29,7 @@ import Expenses from './pages/Expenses'
 import Reports from './pages/Reports'
 import GenerateBill from './pages/GenerateBill'
 import SettingsPage from './pages/Settings'
+import ShutdownTemplate from './pages/ShutdownTemplate'
 import Stock from './pages/Stock'
 import Payroll from './pages/Payroll'
 import Attendance from './pages/Attendance'
@@ -63,6 +64,14 @@ const NAV = [
   },
   { to: '/expenses', label: 'Expenses', icon: Receipt },
   { to: '/reports', label: 'Reports', icon: FileBarChart },
+  {
+    key: 'templates',
+    label: 'Template',
+    icon: LayoutTemplate,
+    children: [
+      { to: '/templates/shutdown', label: 'Shutdown', end: true },
+    ],
+  },
   { to: '/settings', label: 'Settings', icon: SettingsIcon },
 ]
 
@@ -433,6 +442,8 @@ function Shell() {
             <Route path="/payroll" element={<Payroll />} />
             <Route path="/bills" element={<GenerateBill />} />
             <Route path="/reports" element={<Reports />} />
+            <Route path="/templates" element={<Navigate to="/templates/shutdown" replace />} />
+            <Route path="/templates/shutdown" element={<ShutdownTemplate />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

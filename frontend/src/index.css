@@ -2794,3 +2794,27 @@ td.mcs-num .mcs-cell-input { text-align: right; min-width: 46px; }
   height: 15px;
   accent-color: var(--primary);
 }
+
+/* ---------- Shutdown Safety Induction template ---------- */
+.shutdown-card { margin-bottom: 16px; }
+.shutdown-order-row {
+  display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap;
+}
+.shutdown-layout {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px; align-items: start;
+}
+.shutdown-recipients { display: flex; flex-direction: column; gap: 8px; }
+.shutdown-recipient-row {
+  display: grid; grid-template-columns: 26px minmax(0, 1fr) auto;
+  gap: 8px; align-items: center;
+}
+.shutdown-recipient-sl {
+  font-size: 11.5px; font-weight: 700; color: var(--ink-2); text-align: center;
+}
+@media (max-width: 960px) {
+  .shutdown-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 760px) {
+  .shutdown-order-row { flex-direction: column; align-items: stretch; }
+}

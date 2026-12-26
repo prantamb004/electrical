@@ -16,6 +16,7 @@ from reportlab.platypus import (HRFlowable, KeepTogether, Paragraph, SimpleDocTe
                                 Spacer, Table, TableStyle)
 
 import print_theme as pt
+import shutdown_workspace
 
 
 OFFICIAL_INK = pt.INK
@@ -5517,3 +5518,279 @@ def build_tax_invoice_pdf(payload):
     buf.seek(0)
     return buf
 
+
+
+def _shutdown_work_date(value):
+    text = str(value or "").strip()
+    if not text:
+        return "DD.MM.YYYY"
+    if hasattr(value, "strftime"):
+        return value.strftime("%d.%m.%Y")
+    for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%d/%m/%Y", "%d-%m-%Y"):
+        try:
+            return datetime.strptime(text, fmt).strftime("%d.%m.%Y")
+        except ValueError:
+            continue
+    return text
+
+
+def build_shutdown_form_pdf(payload):
+    payload = payload if isinstance(payload, dict) else {}
+    generated = payload.get("generated") or datetime.now()
+    generated_text = generated.strftime("%d-%m-%Y %H:%M") if hasattr(generated, "strftime") else str(generated)
+    raw_doc = payload.get("document") if isinstance(payload.get("document"), dict) else payload
+    doc = shutdown_workspace.normalize_document(raw_doc)
+
+    page_w, page_h = A4
+    teal = colors.HexColor("#0F3D34")
+    teal_soft = colors.HexColor("#E6F0EE")
+    alt = colors.HexColor("#F6FAF9")
+    grid = colors.HexColor("#C9D6D2")
+    ink = colors.HexColor("#12211F")
+    muted = colors.HexColor("#4A5D59")
+    foot_muted = colors.HexColor("#555555")
+    body_font = "InvUnicode" if _UNICODE_FONT_READY else "Helvetica"
+    bold_font = "InvUnicodeBold" if _UNICODE_FONT_READY else "Helvetica-Bold"
+
+    workmen_count = (doc.get("workmen_count") or "").strip()
+    declaration_2 = (doc.get("declaration_2") or "").replace("{count}", workmen_count or "0")
+    location = (doc.get("location") or "").strip()
+    location_display = location if location else ("_" * 38)
+    rows = [
+        ("Name of the Contractor / Agency", (doc.get("contractor_name") or "").strip() or "\u2014"),
+        ("Address", (doc.get("address") or "").strip() or "\u2014"),
+        ("L.O.I. / E.O. / P.O. No.", (doc.get("loi_no") or "").strip() or "\u2014"),
+        ("Name of Work / Subject", (doc.get("subject") or "").strip() or "\u2014"),
+        ("Division / Region", (doc.get("division_region") or "").strip() or "\u2014"),
+        ("Feeder", (doc.get("feeder") or "").strip() or "\u2014"),
+        ("Location", location_display),
+        ("Date of Works", _shutdown_work_date(doc.get("date_of_works"))),
+        ("Duration of Works", (doc.get("duration") or "").strip() or "\u2014"),
+    ]
+    recipients = list(doc.get("recipients") or [])
+
+    buf = io.BytesIO()
+    c = OfficialCanvas(buf, pagesize=A4, footer_meta={
+        "left": 44,
+        "right_m": 44,
+        "y": 24,
+        "rule": False,
+        "color": foot_muted,
+        "font": body_font,
+        "font_size": 7.6,
+        "left_text": "Safety Induction Form",
+        "center_text": "Shutdown Template",
+        "right_template": "Page {page} of {total}",
+    })
+    c.setTitle("SAFETY INDUCTION FORM")
+
+    FRAME_L, FRAME_R = 36.0, page_w - 36.0
+    FRAME_T, FRAME_B = page_h - 30.0, 46.0
+    INNER_L, INNER_R = FRAME_L + 16.0, FRAME_R - 16.0
+    CONTENT_W = INNER_R - INNER_L
+    MID = (INNER_L + INNER_R) / 2.0
+
+    def render(scale, canvas, gap_extra=0.0):
+        s = scale
+
+        def txt(x, y, value, font, size, align="left", color=None):
+            if canvas is None or not value:
+                return
+            canvas.setFont(font, size)
+            canvas.setFillColor(color or ink)
+            if align == "center":
+                canvas.drawCentredString(x, y, value)
+            elif align == "right":
+                canvas.drawRightString(x, y, value)
+            else:
+                canvas.drawString(x, y, value)
+
+        def rule(x1, y, x2, color=None, width=0.5):
+            if canvas is None:
+                return
+            canvas.setStrokeColor(color or grid)
+            canvas.setLineWidth(width)
+            canvas.line(x1, y, x2, y)
+
+        def draw_lines(x, top, lines, font, size, leading, align="left", color=None):
+            for i, ln in enumerate(lines):
+                if not ln:
+                    continue
+                txt(x, top - size * 0.82 - i * leading, ln, font, size, align=align, color=color)
+            return top - len(lines) * leading
+
+        y = FRAME_T - 12.0
+
+        org_lines = _smb_wrap(doc.get("org_line") or "", bold_font, 9.8 * s, CONTENT_W - 12.0)
+        y = draw_lines(MID, y, org_lines, bold_font, 9.8 * s, 11.4 * s, align="center", color=teal)
+        if (doc.get("org_subline") or "").strip():
+            sub_lines = _smb_wrap(doc["org_subline"], body_font, 7.5 * s, CONTENT_W - 20.0)
+            y = draw_lines(MID, y, sub_lines, body_font, 7.5 * s, 8.9 * s, align="center", color=muted)
+        for key in ("office_line1", "office_line2"):
+            office_text = (doc.get(key) or "").strip()
+            if not office_text:
+                continue
+            office_lines = _smb_wrap(office_text, body_font, 8.1 * s, CONTENT_W - 24.0)
+            y = draw_lines(MID, y, office_lines, body_font, 8.1 * s, 9.7 * s, align="center", color=ink)
+        y -= 1.0 * s
+        title_size = 15.5 * s
+        title_lines = _smb_wrap(doc.get("form_title") or "SAFETY INDUCTION FORM", bold_font, title_size, CONTENT_W - 24.0)
+        y = draw_lines(MID, y, title_lines, bold_font, title_size, title_size * 1.2, align="center", color=teal)
+        if title_lines:
+            last_w = pdfmetrics.stringWidth(title_lines[-1], bold_font, title_size)
+            half = min(last_w, CONTENT_W - 24.0) / 2.0
+            rule(MID - half, y - 2.2 * s, MID + half, color=teal, width=1.15)
+            y -= 5.4 * s
+        if (doc.get("form_subtitle") or "").strip():
+            subtitle_lines = _smb_wrap(doc["form_subtitle"], body_font, 7.8 * s, CONTENT_W - 24.0)
+            y = draw_lines(MID, y, subtitle_lines, body_font, 7.8 * s, 9.4 * s, align="center", color=muted)
+        y -= 6.5 * s
+        rule(INNER_L, y, INNER_R, color=grid, width=0.6)
+        y -= 7.0 * s + gap_extra
+
+        # ---- 1-9 particulars table ----
+        num_w = 26.0 * s
+        label_w = 150.0 * s
+        value_w = CONTENT_W - num_w - label_w
+        pad_x = 5.0 * s
+        pad_y = 4.2 * s
+        body_sz = 8.5 * s
+        lead = 10.4 * s
+        header_sz = 7.5 * s
+        header_h = 16.5 * s
+        table_top = y
+
+        if canvas is not None:
+            canvas.setFillColor(teal_soft)
+            canvas.rect(INNER_L, y - header_h, CONTENT_W, header_h, stroke=0, fill=1)
+        header_base = y - header_h / 2.0 - header_sz * 0.33
+        txt(INNER_L + num_w / 2.0, header_base, "Sl. No.", bold_font, header_sz, align="center", color=teal)
+        txt(INNER_L + num_w + pad_x, header_base, "Particulars", bold_font, header_sz, color=teal)
+        txt(INNER_L + num_w + label_w + pad_x, header_base, "Details", bold_font, header_sz, color=teal)
+        y -= header_h
+        row_bounds = [table_top, y]
+
+        for idx, (label, value) in enumerate(rows, start=1):
+            label_lines = _smb_wrap(label, bold_font, 8.0 * s, label_w - pad_x * 2.0)
+            value_lines = _smb_wrap(value, body_font, body_sz, value_w - pad_x * 2.0)
+            nlines = max(len(label_lines), len(value_lines), 1)
+            rh = nlines * lead + pad_y * 2.0
+            if canvas is not None and idx % 2 == 0:
+                canvas.setFillColor(alt)
+                canvas.rect(INNER_L, y - rh, CONTENT_W, rh, stroke=0, fill=1)
+            txt(INNER_L + num_w / 2.0, y - rh / 2.0 - body_sz * 0.32, str(idx), bold_font, body_sz,
+                align="center", color=teal)
+            text_top = y - pad_y
+            draw_lines(INNER_L + num_w + pad_x, text_top, label_lines, bold_font, 8.0 * s, lead, color=muted)
+            draw_lines(INNER_L + num_w + label_w + pad_x, text_top, value_lines, body_font, body_sz, lead, color=ink)
+            y -= rh
+            row_bounds.append(y)
+
+        for bound in row_bounds[1:]:
+            rule(INNER_L, bound, INNER_R, color=grid, width=0.5)
+        for vx in (INNER_L + num_w, INNER_L + num_w + label_w):
+            if canvas is not None:
+                canvas.setStrokeColor(grid)
+                canvas.setLineWidth(0.5)
+                canvas.line(vx, table_top, vx, y)
+        if canvas is not None:
+            canvas.setStrokeColor(teal)
+            canvas.setLineWidth(0.9)
+            canvas.rect(INNER_L, y, CONTENT_W, table_top - y, stroke=1, fill=0)
+        y -= 9.0 * s + gap_extra
+
+        def section_band(label):
+            nonlocal y
+            band_h = 16.0 * s
+            if canvas is not None:
+                canvas.setFillColor(teal_soft)
+                canvas.setStrokeColor(teal)
+                canvas.setLineWidth(0.6)
+                canvas.rect(INNER_L, y - band_h, CONTENT_W, band_h, stroke=1, fill=1)
+            txt(INNER_L + 7.0 * s, y - band_h + 5.4 * s, label, bold_font, 8.2 * s, color=teal)
+            y -= band_h + 5.0 * s
+
+        def signature_block(label, width=None):
+            nonlocal y
+            block_w = width or (195.0 * s)
+            lines = _smb_wrap(label, body_font, 7.6 * s, block_w - 4.0) if (label or "").strip() else []
+            if canvas is not None:
+                line_y = y - 23.0 * s
+                canvas.setStrokeColor(teal)
+                canvas.setLineWidth(1.0)
+                canvas.line(INNER_R - block_w, line_y, INNER_R, line_y)
+            if lines:
+                draw_lines(INNER_R - block_w / 2.0, y - 26.0 * s, lines, body_font, 7.6 * s, 9.0 * s,
+                           align="center", color=muted)
+            y -= 23.0 * s + 4.0 * s + max(len(lines), 0) * 9.0 * s + 2.0 * s
+
+        def paragraph(text, size=8.6, leading=10.5, after=3.2):
+            nonlocal y
+            lines = _smb_wrap(text or "", body_font, size * s, CONTENT_W - 4.0)
+            y = draw_lines(INNER_L + 2.0, y, lines, body_font, size * s, leading * s, color=ink)
+            y -= after * s
+
+        # ---- declaration ----
+        section_band("DECLARATION")
+        paragraph(doc.get("declaration_1") or "")
+        paragraph(declaration_2, after=5.0)
+        signature_block(doc.get("contractor_sig_label") or "")
+        y -= 8.0 * s + gap_extra
+
+        # ---- verification ----
+        section_band("VERIFICATION OF SAFETY INSTRUCTIONS")
+        paragraph(doc.get("verify_1") or "")
+        paragraph(doc.get("verify_2") or "", after=4.0)
+        signature_block(doc.get("verify_sig_label") or "", width=190.0 * s)
+        y -= 8.0 * s + gap_extra
+
+        # ---- memo & copy forwarded ----
+        section_band("OFFICE MEMO & COPY FORWARDED")
+        memo_text = (doc.get("memo_no") or "").strip()
+        if memo_text:
+            memo_lines = _smb_wrap(f"Memo No.: {memo_text}", bold_font, 8.6 * s, CONTENT_W - 4.0)
+            y = draw_lines(INNER_L + 2.0, y, memo_lines, bold_font, 8.6 * s, 10.4 * s, color=ink)
+            y -= 3.0 * s
+        copy_heading = (doc.get("copy_forwarded_heading") or "").strip()
+        if copy_heading:
+            heading_lines = _smb_wrap(copy_heading, bold_font, 8.3 * s, CONTENT_W - 4.0)
+            y = draw_lines(INNER_L + 2.0, y, heading_lines, bold_font, 8.3 * s, 10.0 * s, color=muted)
+            y -= 1.6 * s
+        for idx, recip in enumerate(recipients, start=1):
+            recip_lines = _smb_wrap(f"{idx}. {recip}", body_font, 8.3 * s, CONTENT_W - 12.0)
+            y = draw_lines(INNER_L + 8.0, y, recip_lines, body_font, 8.3 * s, 10.0 * s, color=ink)
+            y -= 1.6 * s
+        y -= 4.0 * s
+        signature_block(doc.get("dm_sig_label") or "")
+        return y
+
+    chosen = 0.5
+    gap_extra = 0.0
+    step = 0.025
+    scale = 1.0
+    while scale >= 0.5:
+        bottom = render(scale, None)
+        if bottom >= FRAME_B + 4.0:
+            chosen = scale
+            slack = bottom - (FRAME_B + 10.0)
+            if slack > 0:
+                gap_extra = slack / 5.0
+            break
+        scale -= step
+
+    c.setFillColor(colors.white)
+    c.rect(0, 0, page_w, page_h, stroke=0, fill=1)
+    c.setStrokeColor(teal)
+    c.setLineWidth(1.2)
+    c.rect(FRAME_L, FRAME_B, FRAME_R - FRAME_L, FRAME_T - FRAME_B, stroke=1, fill=0)
+    c.saveState()
+    clip = c.beginPath()
+    clip.rect(FRAME_L, FRAME_B, FRAME_R - FRAME_L, FRAME_T - FRAME_B)
+    c.clipPath(clip, stroke=0, fill=0)
+    render(chosen, c, gap_extra)
+    c.restoreState()
+
+    c.showPage()
+    c.save()
+    buf.seek(0)
+    return buf

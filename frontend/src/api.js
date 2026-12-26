@@ -297,6 +297,22 @@ export function fetchBillPdf(path, options) {
   ))
 }
 
+export function downloadShutdownTemplatePdf(doc) {
+  return api.blob('/templates/shutdown/download', { method: 'POST', body: { document: doc } }).then((res) => {
+    const name = filenameFromDisposition(res.headers.get('Content-Disposition'), 'Safety_Induction_Form.pdf')
+    return res.blob().then((blob) => {
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = name
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 4000)
+    })
+  })
+}
+
 function downloadBillPdf(path, fallback) {
   return api.blob(path).then((res) => {
     const name = filenameFromDisposition(res.headers.get('Content-Disposition'), fallback)

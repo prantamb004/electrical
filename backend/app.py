@@ -43,7 +43,8 @@ import abstract_workspace
 import declaration_workspace
 import certificate_workspace
 import measurement_workspace
-from reports import build_excel_report, build_pdf_report, build_assignment_workbook, build_payroll_workbook, build_labour_wise_salary_workbook, build_work_order_workbook, build_material_movement_workbook, build_mcs_pdf, build_mb_bill_pdf, build_smb_pdf, build_abstract_pdf, build_declaration_pdf, build_certificate_pdf, build_details_of_measurement_pdf, build_tax_invoice_pdf, build_material_return_pdf, amount_in_words_inr
+import shutdown_workspace
+from reports import build_excel_report, build_pdf_report, build_assignment_workbook, build_payroll_workbook, build_labour_wise_salary_workbook, build_work_order_workbook, build_material_movement_workbook, build_mcs_pdf, build_mb_bill_pdf, build_smb_pdf, build_abstract_pdf, build_declaration_pdf, build_certificate_pdf, build_details_of_measurement_pdf, build_tax_invoice_pdf, build_material_return_pdf, build_shutdown_form_pdf, amount_in_words_inr
 
 BASE_DIR = Path(__file__).resolve().parent
 UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR") or (BASE_DIR / "uploads")).resolve()
@@ -11405,6 +11406,41 @@ def report_export():
         buf = build_pdf_report(title, headers, rows, meta)
         mime = "application/pdf"
     return send_file(buf, as_attachment=True, download_name=filename, mimetype=mime)
+
+
+@app.get("/api/templates/shutdown")
+@auth_required
+def get_shutdown_template():
+    return jsonify({
+        "template": shutdown_workspace.TEMPLATE_KEY,
+        "document": shutdown_workspace.normalize_document({}),
+        "defaults": shutdown_workspace.normalize_document({}),
+        "download": "/api/templates/shutdown/download",
+        "preview": "/api/templates/shutdown/preview",
+    })
+
+
+@app.post("/api/templates/shutdown/preview")
+@auth_required
+def preview_shutdown_template():
+    body = request.get_json(silent=True) or {}
+    document = shutdown_workspace.normalize_document(body.get("document", body))
+    buf = build_shutdown_form_pdf({"document": document})
+    return send_file(buf, as_attachment=False, mimetype="application/pdf")
+
+
+@app.post("/api/templates/shutdown/download")
+@auth_required
+def download_shutdown_template():
+    body = request.get_json(silent=True) or {}
+    document = shutdown_workspace.normalize_document(body.get("document", body))
+    buf = build_shutdown_form_pdf({"document": document})
+    return send_file(
+        buf,
+        as_attachment=True,
+        download_name=shutdown_workspace.DOWNLOAD_FILENAME,
+        mimetype="application/pdf",
+    )
 
 
 # ---------------------------------------------------------------------------
