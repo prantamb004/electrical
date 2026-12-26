@@ -1,8 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useSearchParams } from 'react-router-dom'
 import {
-  Wallet, IndianRupee, CalendarRange, CheckCircle2, RefreshCw,
+  Wallet, CalendarRange, RefreshCw,
   FileSpreadsheet, FileText, Pencil, Banknote, FilterX, Search, AlertTriangle, Printer,
+  ChevronDown, ChevronRight, Maximize2, Minimize2, MoreVertical, RotateCcw,
+  LayoutList, Table2, Eye,
 } from 'lucide-react'
 import { api, downloadPayrollExport, downloadPayrollStatement } from '../api'
 import { useToast } from '../components/Toast'
@@ -122,6 +125,589 @@ const livePay = (line, form = {}, useStored = false) => {
   }
 }
 
+const lineRemaining = (line) => money(Math.max(0, money(line?.net_payable) - money(line?.paid_amount)))
+
+const lineCanPay = (line) => lineRemaining(line) > 0
+
+const linePaymentStatus = (line) => {
+  const net = money(line?.net_payable)
+  const paid = money(line?.paid_amount)
+  const previous = money(line?.previous_advance ?? line?.advance_outstanding)
+  const deducted = money(line?.advance_deduction ?? line?.adjusted_this_month)
+  const remainingAdvance = money(line?.remaining_advance ?? Math.max(0, previous - deducted))
+  if (net <= 0) return line?.adjustment_status || adjustmentStatusOf(previous, deducted, remainingAdvance) || 'Paid'
+  return line?.payment_status || (paid > 0
+    ? (paid + 0.009 >= net ? 'Paid' : 'Partially Paid')
+    : 'Unpaid')
+}
+
+const sheetStatusTone = (status, remaining) => {
+  if (status === 'Paid' || status === 'Fully Adjusted') return 'success'
+  if (status === 'Partially Paid' || status === 'Partially Adjusted') return 'warn'
+  if (status === 'Unpaid') return remaining > 0 ? 'danger' : 'warn'
+  return statusTone(status)
+}
+
+const PAY_LEFT = [
+  { key: 'expand', width: 34, label: '' },
+  { key: 'id', width: 88, label: 'ID' },
+  { key: 'labourer', width: 176, label: 'Labourer' },
+  { key: 'type', width: 104, label: 'Type' },
+  { key: 'rate', width: 104, label: 'Rate' },
+]
+const PAY_MIDDLE = [
+  { key: 'work', width: 92, label: 'Present / Qty', group: 'work', align: 'num' },
+  { key: 'ot_hours', width: 68, label: 'OT Hrs', group: 'work', align: 'num' },
+  { key: 'base', width: 96, label: 'Base', group: 'earn', align: 'num' },
+  { key: 'ot_pay', width: 90, label: 'OT Pay', group: 'earn', align: 'num' },
+  { key: 'additions', width: 96, label: 'Additions', group: 'earn', align: 'num' },
+  { key: 'gross', width: 102, label: 'Gross', group: 'earn', align: 'num' },
+  { key: 'adv_given', width: 94, label: 'Adv Given', group: 'recover', align: 'num' },
+  { key: 'adv_deducted', width: 102, label: 'Adv Deducted', group: 'recover', align: 'num' },
+  { key: 'other_ded', width: 92, label: 'Other Ded.', group: 'recover', align: 'num' },
+  { key: 'closing_adv', width: 102, label: 'Closing Adv Due', group: 'recover', align: 'num' },
+]
+const PAY_RIGHT = [
+  { key: 'net', width: 108, label: 'Net Payable' },
+  { key: 'paid', width: 96, label: 'Already Paid' },
+  { key: 'balance', width: 110, label: 'Balance Payable' },
+  { key: 'status', width: 104, label: 'Status' },
+  { key: 'actions', width: 118, label: 'Actions' },
+]
+const PAY_LEFT_OFFSETS = (() => {
+  const map = {}
+  let left = 0
+  PAY_LEFT.forEach((col) => { map[col.key] = left; left += col.width })
+  return map
+})()
+const PAY_RIGHT_OFFSETS = (() => {
+  const map = {}
+  let right = 0
+  ;[...PAY_RIGHT].reverse().forEach((col) => { map[col.key] = right; right += col.width })
+  return map
+})()
+const PAY_LEFT_WIDTH = PAY_LEFT.reduce((sum, col) => sum + col.width, 0)
+const PAY_RIGHT_WIDTH = PAY_RIGHT.reduce((sum, col) => sum + col.width, 0)
+const PAY_TABLE_WIDTH = PAY_LEFT_WIDTH + PAY_MIDDLE.reduce((sum, col) => sum + col.width, 0) + PAY_RIGHT_WIDTH
+const PAY_SHEET_COLS = PAY_LEFT.length + PAY_MIDDLE.length + PAY_RIGHT.length
+const PAY_SHEET_FILTERS = [
+  { key: 'balanceDue', label: 'Balance Due Only' },
+  { key: 'salary:monthly', label: 'Monthly Salary' },
+  { key: 'salary:daily', label: 'Daily Wage' },
+  { key: 'salary:other', label: 'Qty × Rate' },
+  { key: 'openAdvance', label: 'Has Open Advance' },
+  { key: 'status:Unpaid', label: 'Unpaid' },
+  { key: 'status:Partially Paid', label: 'Partially Paid' },
+  { key: 'status:Paid', label: 'Paid' },
+]
+const PAY_VIEW_KEY = 'sep_payroll_view'
+
+function PayrollRowMenu({ line, onView, onAdjust, onOvertime, onPay }) {
+  const [open, setOpen] = useState(false)
+  const [pos, setPos] = useState({ top: 0, left: 0 })
+  const btnRef = useRef(null)
+  const menuRef = useRef(null)
+  const canEditLine = !!line?.id
+  const hasOt = line?.salary_type !== 'other' && (line?.overtime_details || []).length > 0
+  const itemCount = 3 + (hasOt ? 1 : 0)
+  const menuH = itemCount * 36 + 18
+
+  const place = () => {
+    const btn = btnRef.current
+    if (!btn) return
+    const rect = btn.getBoundingClientRect()
+    const menuW = 196
+    const left = Math.max(8, Math.min(rect.right - menuW, window.innerWidth - menuW - 8))
+    const below = rect.bottom + 6
+    const top = below + menuH > window.innerHeight - 8 ? Math.max(8, rect.top - menuH - 6) : below
+    setPos({ top, left })
+  }
+
+  useEffect(() => {
+    if (!open) return undefined
+    place()
+    const onDown = (e) => {
+      if (btnRef.current?.contains(e.target)) return
+      if (menuRef.current?.contains(e.target)) return
+      setOpen(false)
+    }
+    const onKey = (e) => { if (e.key === 'Escape') { setOpen(false); btnRef.current?.focus() } }
+    const onMove = () => setOpen(false)
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    window.addEventListener('resize', onMove)
+    window.addEventListener('scroll', onMove, true)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+      window.removeEventListener('resize', onMove)
+      window.removeEventListener('scroll', onMove, true)
+    }
+  }, [open])
+
+  const choose = (fn) => (e) => {
+    e.stopPropagation()
+    setOpen(false)
+    fn()
+  }
+
+  return (
+    <>
+      <button ref={btnRef} type="button"
+        className={`row-menu-btn ${open ? 'open' : ''}`}
+        aria-label="Payroll row actions" aria-haspopup="menu" aria-expanded={open} title="Actions"
+        onClick={(e) => { e.stopPropagation(); setOpen((v) => !v) }}>
+        <MoreVertical size={16} />
+      </button>
+      {open && createPortal(
+        <div ref={menuRef} className="row-menu" role="menu"
+          style={{ top: pos.top, left: pos.left }} onClick={(e) => e.stopPropagation()}>
+          <button type="button" role="menuitem" className="row-menu-item" onClick={choose(onView)}>
+            <Eye size={15} /> View / Salary Slip
+          </button>
+          <button type="button" role="menuitem" className="row-menu-item"
+            disabled={!canEditLine} onClick={choose(onAdjust)}>
+            <Pencil size={15} /> Adjust / Deductions
+          </button>
+          {hasOt && (
+            <button type="button" role="menuitem" className="row-menu-item" onClick={choose(onOvertime)}>
+              <CalendarRange size={15} /> Overtime details
+            </button>
+          )}
+          <div className="row-menu-sep" />
+          <button type="button" role="menuitem" className="row-menu-item"
+            disabled={!canEditLine} title={canEditLine ? '' : 'Switch to a single month to record payments'}
+            onClick={choose(onPay)}>
+            <Banknote size={15} /> {lineCanPay(line) ? 'Pay Salary' : 'View / Pay'}
+          </button>
+        </div>,
+        document.body,
+      )}
+    </>
+  )
+}
+
+function PayrollExcelRow({
+  line, index, expanded, tab, onToggle, onTab, onView, onAdjust, onOvertime, onPay,
+}) {
+  const key = line.id || line.labourer_id
+  const remaining = lineRemaining(line)
+  const payStatus = linePaymentStatus(line)
+  const isOther = line.salary_type === 'other'
+  const closingAdvance = money(line.closing_advance ?? line.remaining_advance)
+  const attendanceDays = line.attendance_days || []
+  const assignmentRows = line.selected_assignments || line.eligible_assignments || line.work_items || []
+  const periodAdvances = line.period_advances || []
+  const recoveries = (line.period_recoveries || line.recoveries || []).filter((r) => !r.reversed_at)
+  const payments = line.payments || []
+  const workLabel = isOther
+    ? ((line.quantity_totals || []).map((q) => `${q.quantity} ${q.unit || ''}`.trim()).join(', ') || '—')
+    : (line.present_days ?? line.payable_days ?? 0)
+  const noQty = isOther && money(line.base_earnings) <= 0 && !assignmentRows.length && !(line.quantity_totals || []).length
+  const rateText = line.salary_type === 'monthly'
+    ? `${inr(line.monthly_salary)}/mo`
+    : line.salary_type === 'other' ? 'Qty × rate' : `${inr(line.daily_wage)}/day`
+
+  const leftCell = (colKey, content, extraClass = '') => (
+    <td key={colKey}
+      className={`pay-x-sticky pay-x-left ${colKey === 'rate' ? 'pay-x-sticky-edge-left' : ''} ${extraClass}`}
+      style={{ left: PAY_LEFT_OFFSETS[colKey] }}>
+      {content}
+    </td>
+  )
+  const rightCell = (colKey, content, extraClass = '') => (
+    <td key={colKey}
+      className={`pay-x-sticky pay-x-right ${colKey === 'net' ? 'pay-x-sticky-edge-right' : ''} ${extraClass}`}
+      style={{ right: PAY_RIGHT_OFFSETS[colKey] }}>
+      {content}
+    </td>
+  )
+
+  return (
+    <>
+      <tr className={`pay-x-row ${index % 2 === 1 ? 'is-alt' : ''} ${expanded ? 'is-expanded' : ''}`}>
+        {leftCell('expand', (
+          <button type="button" className="pay-x-expand-btn"
+            aria-label={expanded ? 'Collapse row details' : 'Expand row details'}
+            aria-expanded={expanded} title="Attendance, advance ledger and payment history"
+            onClick={() => onToggle(key)}>
+            {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+          </button>
+        ))}
+        {leftCell('id', <span className="mono pay-x-id">{line.labour_code}</span>)}
+        {leftCell('labourer', (
+          <div className="pay-x-name">
+            <strong title={line.labourer_name}>{line.labourer_name}</strong>
+            <small>{line.category}</small>
+          </div>
+        ))}
+        {leftCell('type', (
+          <Badge tone={line.salary_type === 'monthly' ? 'info' : isOther ? 'violet' : 'neutral'}>
+            {isOther ? 'Qty × rate' : salaryTypeLabel(line.salary_type)}
+          </Badge>
+        ))}
+        {leftCell('rate', <span className="pay-x-rate" title={rateText}>{rateText}</span>)}
+
+        <td className="pay-x-num">{workLabel}</td>
+        <td className="pay-x-num">{isOther ? '—' : (line.overtime_hours || 0)}</td>
+        <td className="pay-x-num">
+          {inr(line.base_earnings)}
+          {noQty && <span className="pay-x-nobase-inline" title="Base is ₹0 because no assignment quantity was logged for this range">No Qty</span>}
+        </td>
+        <td className="pay-x-num">{isOther ? '—' : inr(line.overtime_amount)}</td>
+        <td className="pay-x-num">{inr(line.other_additions || line.adjustment_amount)}</td>
+        <td className="pay-x-num pay-x-strong">{inr(line.gross_amount)}</td>
+        <td className="pay-x-num">{inr(line.period_advance_total)}</td>
+        <td className="pay-x-num">{inr(line.advance_deduction)}</td>
+        <td className="pay-x-num">{inr(line.other_deductions)}</td>
+        <td className="pay-x-num">{inr(closingAdvance)}</td>
+
+        {rightCell('net', <strong>{inr(line.net_payable)}</strong>, 'pay-x-num')}
+        {rightCell('paid', inr(line.paid_amount), 'pay-x-num')}
+        {rightCell('balance',
+          <strong className={remaining > 0 ? 'pay-x-due' : 'pay-x-zero'}>{inr(remaining)}</strong>,
+          'pay-x-num')}
+        {rightCell('status', (
+          <Badge tone={sheetStatusTone(payStatus, remaining)}>{payStatus}</Badge>
+        ))}
+        {rightCell('actions', (
+          <div className="pay-x-actions">
+            {remaining > 0 && line.id && (
+              <button type="button" className="btn btn-primary btn-sm pay-x-quick-pay"
+                onClick={() => onPay()}>Pay</button>
+            )}
+            <PayrollRowMenu line={line} onView={onView} onAdjust={onAdjust}
+              onOvertime={onOvertime} onPay={onPay} />
+          </div>
+        ))}
+      </tr>
+      {expanded && (
+        <tr className="pay-x-expand-row">
+          <td colSpan={PAY_SHEET_COLS}>
+            <div className="pay-x-expand-panel">
+              <div className="pay-x-expand-head">
+                <div className="pay-x-expand-title">
+                  <strong>{line.labourer_name}</strong>
+                  <span className="mono">{line.labour_code}</span>
+                  {isOther ? (
+                    <span className="small muted">
+                      {(line.quantity_totals || []).map((q) => `${q.quantity} ${q.unit || ''}`.trim()).join(', ') || 'No assignment quantity logged'}
+                    </span>
+                  ) : (
+                    <span className="small muted">
+                      Present {line.present_days ?? 0} · Absent {line.absent_days ?? 0} · Not marked {line.unmarked_days ?? 0} · OT {line.overtime_hours || 0} hrs
+                    </span>
+                  )}
+                </div>
+                <div className="pay-x-mini-tabs" role="tablist" aria-label="Row details">
+                  <button type="button" role="tab" aria-selected={tab === 'attendance'}
+                    className={tab === 'attendance' ? 'active' : ''}
+                    onClick={() => onTab(key, 'attendance')}>
+                    {isOther ? 'Qty Log' : 'Attendance Log'}
+                  </button>
+                  <button type="button" role="tab" aria-selected={tab === 'advance'}
+                    className={tab === 'advance' ? 'active' : ''}
+                    onClick={() => onTab(key, 'advance')}>
+                    Advance Ledger
+                  </button>
+                  <button type="button" role="tab" aria-selected={tab === 'payments'}
+                    className={tab === 'payments' ? 'active' : ''}
+                    onClick={() => onTab(key, 'payments')}>
+                    Payment History
+                  </button>
+                </div>
+              </div>
+
+              {tab === 'attendance' && (
+                isOther ? (
+                  assignmentRows.length > 0 ? (
+                    <div className="table-wrap pay-x-mini-table">
+                      <table className="data compact">
+                        <thead>
+                          <tr>
+                            <th>Date</th>
+                            <th>Assignment</th>
+                            <th className="num">Qty</th>
+                            <th>Unit</th>
+                            <th className="num">Rate</th>
+                            <th className="num">Amount</th>
+                            <th className="num">Paid</th>
+                            <th className="num">Remaining</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {assignmentRows.map((row) => (
+                            <tr key={`${row.assignment_id || row.id}-${row.work_date || ''}`}>
+                              <td>{fmtDate(row.work_date)}</td>
+                              <td>
+                                <div className="cell-main">
+                                  <strong>{row.assignment_code || row.order_number || 'Assignment'}</strong>
+                                  <small>{row.project_description || row.order_number || ''}</small>
+                                </div>
+                              </td>
+                              <td className="num">{row.quantity || 0}</td>
+                              <td>{row.unit || '—'}</td>
+                              <td className="num">{inr2(row.rate_per_unit)}</td>
+                              <td className="num">{inr2(row.amount || row.line_amount)}</td>
+                              <td className="num">{inr2(row.paid_amount)}</td>
+                              <td className="num"><strong>{inr2(row.remaining)}</strong></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <p className="small muted pay-x-empty">No assignment quantity logged for this range.</p>
+                  )
+                ) : attendanceDays.length > 0 ? (
+                  <div className="table-wrap pay-x-mini-table">
+                    <table className="data compact">
+                      <thead>
+                        <tr>
+                          <th>Date</th>
+                          <th>Status</th>
+                          <th className="num">Hours</th>
+                          <th className="num">OT hrs</th>
+                          <th className="num">OT pay</th>
+                          <th>Approval</th>
+                          <th>Notes</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {attendanceDays.map((d) => (
+                          <tr key={d.work_date || d.date}>
+                            <td>{fmtDate(d.work_date || d.date)}</td>
+                            <td><Badge tone={statusTone(d.status)}>{d.status}</Badge></td>
+                            <td className="num">{d.hours_worked || 0}</td>
+                            <td className="num">{d.overtime_hours || 0}</td>
+                            <td className="num">{inr(d.overtime_amount)}</td>
+                            <td>
+                              {d.status === 'Present'
+                                ? (d.overtime_approved ? 'Approved' : (d.hours_incomplete ? 'Hours missing' : 'Not approved'))
+                                : '—'}
+                            </td>
+                            <td>{d.notes || '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="small muted pay-x-empty">No attendance marked for this range.</p>
+                )
+              )}
+
+              {tab === 'advance' && (
+                <div className="pay-x-advance-wrap">
+                  <div className="pay-x-flow">
+                    <div><span>Opening advance</span><strong>{inr2(line.opening_advance ?? line.previous_advance)}</strong></div>
+                    <div><span>Advance given</span><strong>{inr2(line.period_advance_total)}</strong></div>
+                    <div><span>Advance deducted</span><strong>{inr2(line.advance_deduction)}</strong></div>
+                    <div><span>Closing advance due</span><strong>{inr2(closingAdvance)}</strong></div>
+                  </div>
+                  {(periodAdvances.length > 0 || recoveries.length > 0) ? (
+                    <div className="table-wrap pay-x-mini-table">
+                      <table className="data compact">
+                        <thead>
+                          <tr>
+                            <th>Date</th>
+                            <th>Entry</th>
+                            <th>Reference</th>
+                            <th>Mode / Note</th>
+                            <th className="num">Amount</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {periodAdvances.map((a, i) => (
+                            <tr key={`adv-${a.id || a.advance_code || i}`}>
+                              <td>{fmtDate(a.advance_date)}</td>
+                              <td><Badge tone="info">Advance given</Badge></td>
+                              <td className="mono">{a.advance_code || '—'}</td>
+                              <td>{[a.payment_method, a.reference_number, a.notes].filter(Boolean).join(' · ') || '—'}</td>
+                              <td className="num">{inr2(a.amount)}</td>
+                            </tr>
+                          ))}
+                          {recoveries.map((r, i) => (
+                            <tr key={`rec-${r.id || i}`}>
+                              <td>{fmtDate(r.settlement_month ? `${r.settlement_month}-01` : (r.created_at || '').slice(0, 10))}</td>
+                              <td><Badge tone="success">Advance recovered</Badge></td>
+                              <td className="mono">{r.advance_code || '—'}</td>
+                              <td>{r.settlement_month ? `Settlement ${r.settlement_month}` : '—'}</td>
+                              <td className="num">{inr2(r.amount)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <p className="small muted pay-x-empty">No advances or recoveries recorded in this period.</p>
+                  )}
+                </div>
+              )}
+
+              {tab === 'payments' && (
+                payments.length > 0 ? (
+                  <div className="table-wrap pay-x-mini-table">
+                    <table className="data compact">
+                      <thead>
+                        <tr>
+                          <th>Date</th>
+                          <th>Method</th>
+                          <th>Reference</th>
+                          <th>Note</th>
+                          <th className="num">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {payments.map((p, i) => (
+                          <tr key={p.id || i}>
+                            <td>{fmtDate(p.payment_date)}</td>
+                            <td>{p.method || '—'}</td>
+                            <td className="mono">{p.reference_number || '—'}</td>
+                            <td>{p.notes || '—'}</td>
+                            <td className="num">{inr2(p.amount)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="small muted pay-x-empty">No salary payments recorded for this period.</p>
+                )
+              )}
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
+  )
+}
+
+function PayrollExcelSheet({
+  lines, totals, expanded, tabs, onToggleRow, onTab, onView, onAdjust, onOvertime, onPay,
+}) {
+  const sum = (fn) => lines.reduce((s, l) => s + (Number(fn(l)) || 0), 0)
+  const footer = {
+    work: sum((l) => (l.salary_type === 'other' ? 0 : (l.present_days ?? l.payable_days ?? 0))),
+    ot_hours: sum((l) => (l.salary_type === 'other' ? 0 : (l.overtime_hours || 0))),
+    base: sum((l) => l.base_earnings),
+    ot_pay: sum((l) => (l.salary_type === 'other' ? 0 : (l.overtime_amount || 0))),
+    additions: sum((l) => l.other_additions || l.adjustment_amount),
+    gross: sum((l) => l.gross_amount),
+    adv_given: sum((l) => l.period_advance_total),
+    adv_deducted: sum((l) => l.advance_deduction),
+    other_ded: sum((l) => l.other_deductions),
+    closing_adv: sum((l) => l.closing_advance ?? l.remaining_advance),
+    net: sum((l) => l.net_payable),
+    paid: sum((l) => l.paid_amount),
+    balance: sum((l) => lineRemaining(l)),
+  }
+  const leftTh = (col) => (
+    <th key={col.key}
+      className={`pay-x-sticky pay-x-left ${col.key === 'rate' ? 'pay-x-sticky-edge-left' : ''}`}
+      style={{ left: PAY_LEFT_OFFSETS[col.key] }}>
+      {col.label}
+    </th>
+  )
+  const rightTh = (col) => (
+    <th key={col.key}
+      className={`pay-x-sticky pay-x-right ${col.key === 'net' ? 'pay-x-sticky-edge-right' : ''}`}
+      style={{ right: PAY_RIGHT_OFFSETS[col.key] }}>
+      {col.label}
+    </th>
+  )
+  const leftFoot = (colKey, content) => (
+    <td key={colKey}
+      className={`pay-x-sticky pay-x-left ${colKey === 'rate' ? 'pay-x-sticky-edge-left' : ''}`}
+      style={{ left: PAY_LEFT_OFFSETS[colKey] }}>
+      {content}
+    </td>
+  )
+  const rightFoot = (colKey, content) => (
+    <td key={colKey}
+      className={`pay-x-sticky pay-x-right ${colKey === 'net' ? 'pay-x-sticky-edge-right' : ''}`}
+      style={{ right: PAY_RIGHT_OFFSETS[colKey] }}>
+      {content}
+    </td>
+  )
+
+  return (
+    <div className="pay-sheet-scroll">
+      <table className="pay-sheet" style={{ width: PAY_TABLE_WIDTH }}>
+        <colgroup>
+          {PAY_LEFT.map((col) => <col key={col.key} style={{ width: col.width }} />)}
+          {PAY_MIDDLE.map((col) => <col key={col.key} style={{ width: col.width }} />)}
+          {PAY_RIGHT.map((col) => <col key={col.key} style={{ width: col.width }} />)}
+        </colgroup>
+        <thead>
+          <tr className="pay-grp-row">
+            <th colSpan={PAY_LEFT.length} className="pay-grp-th pay-grp-identity pay-x-sticky pay-x-left"
+              style={{ left: 0, width: PAY_LEFT_WIDTH, minWidth: PAY_LEFT_WIDTH, maxWidth: PAY_LEFT_WIDTH }}>
+              Identity
+            </th>
+            <th colSpan={2} className="pay-grp-th pay-grp-work">Work / Attendance</th>
+            <th colSpan={4} className="pay-grp-th pay-grp-earn">Earnings</th>
+            <th colSpan={4} className="pay-grp-th pay-grp-recover">Recoveries</th>
+            <th colSpan={PAY_RIGHT.length} className="pay-grp-th pay-grp-settle pay-x-sticky pay-x-right"
+              style={{ right: 0, width: PAY_RIGHT_WIDTH, minWidth: PAY_RIGHT_WIDTH, maxWidth: PAY_RIGHT_WIDTH }}>
+              Settlement
+            </th>
+          </tr>
+          <tr className="pay-col-row">
+            {PAY_LEFT.map(leftTh)}
+            {PAY_MIDDLE.map((col) => (
+              <th key={col.key} className={`pay-x-col-${col.group} ${col.align === 'num' ? 'pay-x-num' : ''}`}>
+                {col.label}
+              </th>
+            ))}
+            {PAY_RIGHT.map(rightTh)}
+          </tr>
+        </thead>
+        <tbody>
+          {lines.map((line, index) => {
+            const key = line.id || line.labourer_id
+            return (
+              <PayrollExcelRow key={key} line={line} index={index}
+                expanded={!!expanded[key]} tab={tabs[key] || 'attendance'}
+                onToggle={onToggleRow} onTab={onTab}
+                onView={() => onView(line)} onAdjust={() => onAdjust(line)}
+                onOvertime={() => onOvertime(line)} onPay={() => onPay(line)} />
+            )
+          })}
+        </tbody>
+        <tfoot>
+          <tr className="pay-x-total-row">
+            {leftFoot('expand', '')}
+            {leftFoot('id', '')}
+            {leftFoot('labourer', `TOTAL · ${totals.labourer_count} labourer${totals.labourer_count === 1 ? '' : 's'}`)}
+            {leftFoot('type', '')}
+            {leftFoot('rate', '')}
+            <td className="pay-x-num">{footer.work}</td>
+            <td className="pay-x-num">{footer.ot_hours}</td>
+            <td className="pay-x-num">{inr(footer.base)}</td>
+            <td className="pay-x-num">{inr(footer.ot_pay)}</td>
+            <td className="pay-x-num">{inr(footer.additions)}</td>
+            <td className="pay-x-num">{inr(footer.gross)}</td>
+            <td className="pay-x-num">{inr(footer.adv_given)}</td>
+            <td className="pay-x-num">{inr(footer.adv_deducted)}</td>
+            <td className="pay-x-num">{inr(footer.other_ded)}</td>
+            <td className="pay-x-num">{inr(footer.closing_adv)}</td>
+            {rightFoot('net', inr(footer.net))}
+            {rightFoot('paid', inr(footer.paid))}
+            {rightFoot('balance', inr(footer.balance))}
+            {rightFoot('status', '—')}
+            {rightFoot('actions', '')}
+          </tr>
+        </tfoot>
+      </table>
+      {lines.length === 0 && (
+        <Empty icon={Wallet} title="No payroll records for these filters"
+          message="No labourers match the selected period and filters. Change the period or clear the filter chips." />
+      )}
+    </div>
+  )
+}
+
 export default function Payroll() {
   const [params, setParams] = useSearchParams()
   const toast = useToast()
@@ -150,7 +736,43 @@ export default function Payroll() {
     to_date: params.get('to_date') || initialBounds.to_date,
   })
   const [filters, setFilters] = useState(draft)
+  const [view, setViewState] = useState(() => {
+    try { return localStorage.getItem(PAY_VIEW_KEY) === 'smart' ? 'smart' : 'excel' } catch { return 'excel' }
+  })
+  const [fullScreen, setFullScreen] = useState(false)
+  const [expandedRows, setExpandedRows] = useState({})
+  const [rowTabs, setRowTabs] = useState({})
+  const [sheetSearch, setSheetSearch] = useState('')
+  const [sheetChips, setSheetChips] = useState({ balanceDue: false, openAdvance: false, salary: '', status: '' })
+  const [showMoreKpis, setShowMoreKpis] = useState(false)
   const payKey = useRef('')
+
+  const setView = (next) => {
+    setViewState(next)
+    try { localStorage.setItem(PAY_VIEW_KEY, next) } catch { /* ignore storage errors */ }
+    if (next !== 'excel') setFullScreen(false)
+  }
+
+  const toggleSheetChip = (chip) => {
+    if (chip.startsWith('salary:')) {
+      const value = chip.slice('salary:'.length)
+      setSheetChips((prev) => ({ ...prev, salary: prev.salary === value ? '' : value }))
+    } else if (chip.startsWith('status:')) {
+      const value = chip.slice('status:'.length)
+      setSheetChips((prev) => ({ ...prev, status: prev.status === value ? '' : value }))
+    } else {
+      setSheetChips((prev) => ({ ...prev, [chip]: !prev[chip] }))
+    }
+  }
+
+  const sheetChipActive = (chip) => {
+    if (chip.startsWith('salary:')) return sheetChips.salary === chip.slice('salary:'.length)
+    if (chip.startsWith('status:')) return sheetChips.status === chip.slice('status:'.length)
+    return !!sheetChips[chip]
+  }
+
+  const toggleRow = (key) => setExpandedRows((prev) => ({ ...prev, [key]: !prev[key] }))
+  const setRowTab = (key, tab) => setRowTabs((prev) => ({ ...prev, [key]: tab }))
 
   const filterParams = (extra = {}) => {
     const next = { month, ...extra }
@@ -243,9 +865,33 @@ export default function Payroll() {
     return true
   }), [sourceLines, filters])
 
+  const displayLines = useMemo(() => lines.filter((line) => {
+    const status = linePaymentStatus(line)
+    const remaining = lineRemaining(line)
+    const closingAdvance = money(line.closing_advance ?? line.remaining_advance)
+    if (sheetChips.balanceDue && !(remaining > 0)) return false
+    if (sheetChips.salary && (line.salary_type || 'daily') !== sheetChips.salary) return false
+    if (sheetChips.openAdvance && !(closingAdvance > 0)) return false
+    if (sheetChips.status && status !== sheetChips.status) return false
+    if (sheetSearch.trim()) {
+      const t = sheetSearch.trim().toLowerCase()
+      if (!`${line.labourer_name || ''} ${line.labour_code || ''} ${line.category || ''}`.toLowerCase().includes(t)) return false
+    }
+    return true
+  }), [lines, sheetChips, sheetSearch])
+
+  const sheetActiveFilterCount = [
+    sheetChips.balanceDue, sheetChips.openAdvance, sheetChips.salary, sheetChips.status, sheetSearch.trim(),
+  ].filter(Boolean).length
+
+  const clearSheetFilters = () => {
+    setSheetChips({ balanceDue: false, openAdvance: false, salary: '', status: '' })
+    setSheetSearch('')
+  }
+
   const totals = useMemo(() => {
     const sum = (key) => lines.reduce((s, l) => s + (Number(l[key]) || 0), 0)
-    const remaining = lines.reduce((s, l) => s + Math.max(0, (l.net_payable || 0) - (l.paid_amount || 0)), 0)
+    const remaining = lines.reduce((s, l) => s + lineRemaining(l), 0)
     return {
       labourer_count: lines.length,
       gross_amount: sum('gross_amount'),
@@ -260,6 +906,49 @@ export default function Payroll() {
       unmarked_days: sum('unmarked_days'),
     }
   }, [lines])
+
+  const sheetTotals = useMemo(() => {
+    const sum = (key) => displayLines.reduce((s, l) => s + (Number(l[key]) || 0), 0)
+    return {
+      labourer_count: displayLines.length,
+      gross_amount: sum('gross_amount'),
+      overtime_amount: sum('overtime_amount'),
+      period_advance_total: sum('period_advance_total'),
+      advance_deduction: sum('advance_deduction'),
+      other_deductions: sum('other_deductions'),
+      other_additions: sum('other_additions') || sum('adjustment_amount'),
+      net_payable: sum('net_payable'),
+      paid_amount: sum('paid_amount'),
+      remaining: displayLines.reduce((s, l) => s + lineRemaining(l), 0),
+      unmarked_days: sum('unmarked_days'),
+    }
+  }, [displayLines])
+
+  useEffect(() => {
+    if (!fullScreen) return undefined
+    const onKey = (e) => { if (e.key === 'Escape') setFullScreen(false) }
+    document.body.classList.add('pay-sheet-locked')
+    window.addEventListener('keydown', onKey)
+    return () => {
+      document.body.classList.remove('pay-sheet-locked')
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [fullScreen])
+
+  const openAdjust = (line) => {
+    setEditLine(line)
+    setForm({
+      overtime_hours: line.overtime_hours || (line.overtime_days ? line.overtime_days * 8 : 0),
+      other_additions: line.other_additions || line.adjustment_amount || 0,
+      other_addition_notes: line.other_addition_notes || line.adjustment_reason || '',
+      adjustment_amount: line.adjustment_amount || 0,
+      adjustment_reason: line.adjustment_reason || '',
+      other_deductions: line.other_deductions || 0,
+      other_deduction_notes: line.other_deduction_notes || '',
+      advance_deduction: money(line.advance_deduction),
+      notes: line.notes || '',
+    })
+  }
 
   const status = settlement?.status || preview?.status || 'open'
   const canEdit = !!settlement
@@ -346,20 +1035,6 @@ export default function Payroll() {
       toast.success(`${format === 'excel' ? 'Excel' : 'PDF'} downloaded`)
     } catch (e) { toast.error(e.message) } finally { setBusy('') }
   }
-
-  const paymentStatusOf = (line) => {
-    const net = money(line.net_payable)
-    const paid = money(line.paid_amount)
-    const previous = money(line.previous_advance ?? line.advance_outstanding)
-    const deducted = money(line.advance_deduction ?? line.adjusted_this_month)
-    const remainingAdvance = money(line.remaining_advance ?? Math.max(0, previous - deducted))
-    if (net <= 0) return line.adjustment_status || adjustmentStatusOf(previous, deducted, remainingAdvance) || 'Paid'
-    return line.payment_status || (paid > 0
-      ? (paid + 0.009 >= net ? 'Paid' : 'Partially Paid')
-      : 'Unpaid')
-  }
-
-  const lineCanPay = (line) => money(Math.max(0, (line.net_payable || 0) - (line.paid_amount || 0))) > 0
 
   const printSalarySlip = () => {
     document.body.classList.add('printing-slip')
@@ -466,52 +1141,49 @@ export default function Payroll() {
         <p className="field-hint" style={{ padding: '0 16px 10px' }}>Salary period is inclusive of From and To dates. Pay and finalize still use the selected payroll month.</p>
       </Card>
 
-      <div className="stats-grid">
-        <div className="stat-card stat-primary">
-          <div className="stat-top"><span className="stat-label">Total Gross Earnings</span><span className="stat-icon"><IndianRupee size={17} /></span></div>
-          <div className="stat-value">{inr(totals.gross_amount)}</div>
-          <div className="stat-foot"><span className="stat-sub">{totals.labourer_count} labourer{totals.labourer_count === 1 ? '' : 's'}</span></div>
+      <div className="pay-kpi-bar" aria-label="Payroll summary">
+        <button type="button" className="btn btn-ghost btn-sm pay-kpi-more" aria-expanded={showMoreKpis}
+          onClick={() => setShowMoreKpis((v) => !v)}>
+          {showMoreKpis ? <ChevronDown size={14} /> : <ChevronRight size={14} />} More KPIs
+        </button>
+        <div className="pay-kpi-main">
+          <div className="pay-kpi-item">
+            <span className="pay-kpi-label">Gross Earnings</span>
+            <strong className="pay-kpi-value">{inr(totals.gross_amount)}</strong>
+            <small className="pay-kpi-sub">incl. OT &amp; additions · {totals.labourer_count} labourer{totals.labourer_count === 1 ? '' : 's'}</small>
+          </div>
+          <div className="pay-kpi-item">
+            <span className="pay-kpi-label">Adv. Recovered</span>
+            <strong className="pay-kpi-value">{inr(totals.advance_deduction)}</strong>
+            <small className="pay-kpi-sub">Adv Given: {inr(totals.period_advance_total)}</small>
+          </div>
+          <div className="pay-kpi-item">
+            <span className="pay-kpi-label">Net Payable</span>
+            <strong className="pay-kpi-value">{inr(totals.net_payable)}</strong>
+            <small className="pay-kpi-sub">After recoveries &amp; deductions</small>
+          </div>
+          <div className="pay-kpi-item">
+            <span className="pay-kpi-label">Already Paid</span>
+            <strong className="pay-kpi-value">{inr(totals.paid_amount)}</strong>
+            <small className="pay-kpi-sub">Recorded salary payments</small>
+          </div>
+          <div className="pay-kpi-item pay-kpi-highlight">
+            <span className="pay-kpi-label">Balance Payable</span>
+            <strong className="pay-kpi-value">{inr(totals.remaining)}</strong>
+            <small className="pay-kpi-sub">Still unpaid</small>
+          </div>
         </div>
-        <div className="stat-card stat-info">
-          <div className="stat-top"><span className="stat-label">Total Overtime Pay</span><span className="stat-icon"><CalendarRange size={17} /></span></div>
-          <div className="stat-value">{inr(totals.overtime_amount)}</div>
-          <div className="stat-foot"><span className="stat-sub">Approved overtime only</span></div>
-        </div>
-        <div className="stat-card stat-accent">
-          <div className="stat-top"><span className="stat-label">Total Advances Given</span><span className="stat-icon"><Wallet size={17} /></span></div>
-          <div className="stat-value">{inr(totals.period_advance_total)}</div>
-          <div className="stat-foot"><span className="stat-sub">This month, not a salary expense</span></div>
-        </div>
-        <div className="stat-card stat-warn">
-          <div className="stat-top"><span className="stat-label">Total Advance Deducted</span><span className="stat-icon"><Wallet size={17} /></span></div>
-          <div className="stat-value">{inr(totals.advance_deduction)}</div>
-          <div className="stat-foot"><span className="stat-sub">Recovered from salary</span></div>
-        </div>
-        <div className="stat-card stat-success">
-          <div className="stat-top"><span className="stat-label">Total Other Additions</span></div>
-          <div className="stat-value">{inr(totals.other_additions)}</div>
-          <div className="stat-foot"><span className="stat-sub">Authorized extras to gross</span></div>
-        </div>
-        <div className="stat-card stat-danger">
-          <div className="stat-top"><span className="stat-label">Total Other Deductions</span></div>
-          <div className="stat-value">{inr(totals.other_deductions)}</div>
-          <div className="stat-foot"><span className="stat-sub">Authorized deductions from net</span></div>
-        </div>
-        <div className="stat-card stat-success">
-          <div className="stat-top"><span className="stat-label">Total Net Payable</span><span className="stat-icon"><CheckCircle2 size={17} /></span></div>
-          <div className="stat-value">{inr(totals.net_payable)}</div>
-          <div className="stat-foot"><span className="stat-sub">After recoveries and deductions</span></div>
-        </div>
-        <div className="stat-card stat-info">
-          <div className="stat-top"><span className="stat-label">Total Amount Paid</span><span className="stat-icon"><Banknote size={17} /></span></div>
-          <div className="stat-value">{inr(totals.paid_amount)}</div>
-          <div className="stat-foot"><span className="stat-sub">Recorded salary payments</span></div>
-        </div>
-        <div className="stat-card stat-warn">
-          <div className="stat-top"><span className="stat-label">Outstanding Payable</span></div>
-          <div className="stat-value">{inr(totals.remaining)}</div>
-          <div className="stat-foot"><span className="stat-sub">Balance still unpaid</span></div>
-        </div>
+        {showMoreKpis && (
+          <div className="pay-kpi-breakdown" aria-label="Payroll breakdown">
+            <div className="pay-kpi-pill"><span>OT Pay</span><strong>{inr(totals.overtime_amount)}</strong></div>
+            <div className="pay-kpi-pill"><span>Other Additions</span><strong>{inr(totals.other_additions)}</strong></div>
+            <div className="pay-kpi-pill"><span>Other Deductions</span><strong>{inr(totals.other_deductions)}</strong></div>
+            <div className={`pay-kpi-pill ${totals.unmarked_days > 0 ? 'is-warn' : ''}`}>
+              <span><AlertTriangle size={12} /> Not Marked Days</span>
+              <strong>{totals.unmarked_days}</strong>
+            </div>
+          </div>
+        )}
       </div>
 
       {(warnings.length > 0 || totals.unmarked_days > 0) && (
@@ -520,16 +1192,57 @@ export default function Payroll() {
         </div>
       )}
 
-      <Card>
-        <div className="card-head">
-          <h3>Labour-Wise Salary · {periodText}</h3>
+      <Card className={`pay-sheet-card ${fullScreen ? 'is-fullscreen' : ''}`}>
+        <div className="card-head pay-sheet-head">
+          <div className="pay-sheet-title">
+            <h3>Labour-Wise Salary · {periodText}</h3>
+            <div className="pay-sheet-meta">
+              <Badge tone={statusTone(status)}>{status}</Badge>
+              {view === 'excel' && <span className="small muted">Sheet: {displayLines.length} of {lines.length} rows</span>}
+            </div>
+          </div>
           <div className="page-actions">
-            <Badge tone={statusTone(status)}>{status}</Badge>
+            <div className="reg-seg" role="group" aria-label="Payroll view mode">
+              <button type="button" className={view === 'smart' ? 'active' : ''} onClick={() => setView('smart')}>
+                <LayoutList size={14} /> Smart View
+              </button>
+              <button type="button" className={view === 'excel' ? 'active' : ''} onClick={() => setView('excel')}>
+                <Table2 size={14} /> Excel Sheet Preview
+              </button>
+            </div>
+            {view === 'excel' && (
+              <button type="button" className="btn btn-ghost btn-sm" aria-pressed={fullScreen}
+                onClick={() => setFullScreen((v) => !v)}>
+                {fullScreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />} {fullScreen ? 'Exit Full-Screen' : 'Full-Screen Sheet'}
+              </button>
+            )}
             <button className="btn btn-ghost btn-sm" onClick={() => load(month, filters)} disabled={loading}>
               {loading ? <Spinner size={14} /> : <RefreshCw size={14} />} Recalculate
             </button>
           </div>
         </div>
+
+        {view === 'excel' && (
+          <div className="pay-sheet-controls">
+            <SearchBox value={sheetSearch} onChange={setSheetSearch} placeholder="Search name / ID..." />
+            <div className="pay-sheet-chips" aria-label="Quick filters">
+              {PAY_SHEET_FILTERS.map((chip) => (
+                <button type="button" key={chip.key}
+                  className={`pay-sheet-chip ${sheetChipActive(chip.key) ? 'active' : ''}`}
+                  aria-pressed={sheetChipActive(chip.key)}
+                  onClick={() => toggleSheetChip(chip.key)}>
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+            {sheetActiveFilterCount > 0 && (
+              <button type="button" className="btn-link pay-sheet-clear" onClick={clearSheetFilters}>
+                <RotateCcw size={12} /> Clear {sheetActiveFilterCount}
+              </button>
+            )}
+          </div>
+        )}
+
         {loading ? <Loading label="Loading payroll..." /> : loadError ? (
           <Empty icon={AlertTriangle} title="Could not load payroll" message={loadError}
             action={(
@@ -537,8 +1250,15 @@ export default function Payroll() {
                 <RefreshCw size={15} /> Retry
               </button>
             )} />
+        ) : view === 'excel' ? (
+          <PayrollExcelSheet lines={displayLines} totals={sheetTotals}
+            expanded={expandedRows} tabs={rowTabs}
+            onToggleRow={toggleRow} onTab={setRowTab}
+            onView={(line) => setDetail(line)}
+            onAdjust={(line) => line.id && openAdjust(line)}
+            onOvertime={(line) => setOtLine(line)}
+            onPay={(line) => openPaySalary(line)} />
         ) : (
-          <>
           <div className="table-wrap">
             <table className="data">
               <thead>
@@ -563,8 +1283,8 @@ export default function Payroll() {
               </thead>
               <tbody>
                 {lines.map((line) => {
-                  const remaining = Math.max(0, (line.net_payable || 0) - (line.paid_amount || 0))
-                  const payStatus = paymentStatusOf(line)
+                  const remaining = lineRemaining(line)
+                  const payStatus = linePaymentStatus(line)
                   return (
                     <tr key={line.labourer_id || line.id}>
                       <td>
@@ -606,20 +1326,7 @@ export default function Payroll() {
                             <button className="icon-btn" title="Overtime details" onClick={() => setOtLine(line)}><CalendarRange size={15} /></button>
                           )}
                           {line.id && (
-                            <button className="icon-btn" title="Adjust" onClick={() => {
-                              setEditLine(line)
-                              setForm({
-                                overtime_hours: line.overtime_hours || (line.overtime_days ? line.overtime_days * 8 : 0),
-                                other_additions: line.other_additions || line.adjustment_amount || 0,
-                                other_addition_notes: line.other_addition_notes || line.adjustment_reason || '',
-                                adjustment_amount: line.adjustment_amount || 0,
-                                adjustment_reason: line.adjustment_reason || '',
-                                other_deductions: line.other_deductions || 0,
-                                other_deduction_notes: line.other_deduction_notes || '',
-                                advance_deduction: money(line.advance_deduction),
-                                notes: line.notes || '',
-                              })
-                            }}><Pencil size={15} /></button>
+                            <button className="icon-btn" title="Adjust" onClick={() => openAdjust(line)}><Pencil size={15} /></button>
                           )}
                           <button className="btn btn-primary btn-sm" title={lineCanPay(line) ? 'Pay Salary' : 'Open breakdown. Pay is disabled because net payable is Rs 0.'}
                             disabled={!line.id}
@@ -638,7 +1345,6 @@ export default function Payroll() {
                 message="No labourers match the selected period and filters. Change the date range or other filters and apply again." />
             )}
           </div>
-          </>
         )}
       </Card>
 
