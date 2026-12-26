@@ -27,7 +27,7 @@ from models import (
     Supply, Substation, AssignmentPayment, LabourAttendance, SalaryAssignmentItem,
     WorkOrderSequence, MaterialConsumption, org_site_label, assignment_labourers,
     TaxInvoice, TaxInvoiceItem, TaxInvoiceSequence, CompanyClient, OrderMaterialAsset,
-    derive_client_short_name, category_label,
+    derive_client_short_name, category_label, ShutdownForm,
 )
 import sheet_import
 import extract as extract_mod
@@ -414,6 +414,8 @@ def ensure_schema():
         if "company_client_id" not in cols:
             db.session.execute(text("ALTER TABLE work_orders ADD COLUMN company_client_id INTEGER"))
             db.session.commit()
+    if "shutdown_forms" not in insp.get_table_names():
+        ShutdownForm.__table__.create(bind=db.engine, checkfirst=True)
     migrate_company_clients()
 
 
@@ -11485,6 +11487,127 @@ def download_shutdown_template():
         buf,
         as_attachment=True,
         download_name=shutdown_workspace.DOWNLOAD_FILENAME,
+        mimetype="application/pdf",
+    )
+
+
+def _serialize_shutdown_form(row, include_document=False):
+    return row.to_dict(include_document=include_document)
+
+
+@app.get("/api/templates/shutdown/forms")
+@auth_required
+def list_shutdown_forms():
+    term = (request.args.get("q") or "").strip()
+    q = ShutdownForm.query
+    if term:
+        like = f"%{term}%"
+        q = q.filter(db.or_(
+            ShutdownForm.memo_no.ilike(like),
+            ShutdownForm.subject.ilike(like),
+            ShutdownForm.feeder.ilike(like),
+            ShutdownForm.work_order_number.ilike(like),
+        ))
+    rows = q.order_by(ShutdownForm.updated_at.desc(), ShutdownForm.id.desc()).all()
+    return jsonify([_serialize_shutdown_form(r) for r in rows])
+
+
+@app.get("/api/templates/shutdown/forms/<int:fid>")
+@auth_required
+def get_shutdown_form(fid):
+    row = db.get_or_404(ShutdownForm, fid)
+    return jsonify(_serialize_shutdown_form(row, include_document=True))
+
+
+def _apply_shutdown_form_payload(row, data, document_raw=None):
+    raw_doc = document_raw if isinstance(document_raw, dict) else (data.get("document") if isinstance(data.get("document"), dict) else None)
+    document = shutdown_workspace.normalize_document(raw_doc or {})
+    work_order_id = data.get("work_order_id", row.work_order_id)
+    work_order_number = (data.get("work_order_number") or row.work_order_number or "").strip()
+    if work_order_id:
+        try:
+            work_order_id = int(work_order_id)
+        except (TypeError, ValueError):
+            work_order_id = None
+        if work_order_id:
+            order = db.session.get(WorkOrder, work_order_id)
+            if order:
+                work_order_number = order.order_number or work_order_number
+    elif work_order_id == "":
+        work_order_id = None
+    row.memo_no = (document.get("memo_no") or "").strip()[:160]
+    row.subject = (document.get("subject") or "").strip()
+    row.feeder = (document.get("feeder") or "").strip()[:300]
+    row.workmen_count = str(document.get("workmen_count") or "").strip()[:40]
+    row.work_order_id = work_order_id
+    row.work_order_number = work_order_number[:80] if work_order_number else ""
+    row.document_json = json.dumps(document, ensure_ascii=False)
+    if isinstance(data.get("memo_no"), str) and data.get("memo_no").strip():
+        row.memo_no = data["memo_no"].strip()[:160]
+        document["memo_no"] = row.memo_no
+        row.document_json = json.dumps(document, ensure_ascii=False)
+
+
+@app.post("/api/templates/shutdown/forms")
+@auth_required
+def create_shutdown_form():
+    data = request.get_json(silent=True) or {}
+    row = ShutdownForm(created_by=g.user.username, updated_by=g.user.username)
+    _apply_shutdown_form_payload(row, data)
+    db.session.add(row)
+    db.session.commit()
+    audit("shutdown_form", row.id, "create", row.memo_no)
+    db.session.commit()
+    return jsonify(_serialize_shutdown_form(row, include_document=True)), 201
+
+
+@app.put("/api/templates/shutdown/forms/<int:fid>")
+@auth_required
+def update_shutdown_form(fid):
+    row = db.get_or_404(ShutdownForm, fid)
+    data = request.get_json(silent=True) or {}
+    _apply_shutdown_form_payload(row, data)
+    row.updated_by = g.user.username
+    db.session.commit()
+    audit("shutdown_form", row.id, "update", row.memo_no)
+    db.session.commit()
+    return jsonify(_serialize_shutdown_form(row, include_document=True))
+
+
+@app.delete("/api/templates/shutdown/forms/<int:fid>")
+@auth_required
+def delete_shutdown_form(fid):
+    row = db.get_or_404(ShutdownForm, fid)
+    memo = row.memo_no
+    db.session.delete(row)
+    db.session.commit()
+    audit("shutdown_form", fid, "delete", memo)
+    db.session.commit()
+    return jsonify({"ok": True})
+
+
+@app.post("/api/templates/shutdown/forms/<int:fid>/preview")
+@auth_required
+def preview_shutdown_form(fid):
+    row = db.get_or_404(ShutdownForm, fid)
+    body = request.get_json(silent=True) or {}
+    doc = shutdown_workspace.normalize_document(body.get("document") or row.document())
+    buf = build_shutdown_form_pdf({"document": doc})
+    return send_file(buf, as_attachment=False, mimetype="application/pdf")
+
+
+@app.post("/api/templates/shutdown/forms/<int:fid>/download")
+@auth_required
+def download_shutdown_form(fid):
+    row = db.get_or_404(ShutdownForm, fid)
+    body = request.get_json(silent=True) or {}
+    doc = shutdown_workspace.normalize_document(body.get("document") or row.document())
+    buf = build_shutdown_form_pdf({"document": doc})
+    safe = _safe_filename_part(row.memo_no or f"shutdown-form-{row.id}", "Safety_Induction_Form")
+    return send_file(
+        buf,
+        as_attachment=True,
+        download_name=f"Safety_Induction_Form_{safe}.pdf",
         mimetype="application/pdf",
     )
 

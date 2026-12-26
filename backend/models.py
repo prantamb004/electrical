@@ -1858,3 +1858,44 @@ class TaxInvoiceItem(db.Model):
             "line_total": self.line_total or 0,
             "order_material_id": self.order_material_id,
         }
+
+
+class ShutdownForm(db.Model):
+    __tablename__ = "shutdown_forms"
+    id = db.Column(db.Integer, primary_key=True)
+    memo_no = db.Column(db.String(160), default="")
+    subject = db.Column(db.Text, default="")
+    feeder = db.Column(db.String(300), default="")
+    workmen_count = db.Column(db.String(40), default="")
+    work_order_id = db.Column(db.Integer, nullable=True)
+    work_order_number = db.Column(db.String(80), default="")
+    document_json = db.Column(db.Text, default="{}")
+    created_by = db.Column(db.String(80), default="")
+    updated_by = db.Column(db.String(80), default="")
+    created_at = db.Column(DateTime, default=datetime.utcnow)
+    updated_at = db.Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    def document(self):
+        try:
+            data = json.loads(self.document_json or "{}")
+        except (TypeError, ValueError):
+            data = {}
+        return data if isinstance(data, dict) else {}
+
+    def to_dict(self, include_document=False):
+        data = {
+            "id": self.id,
+            "memo_no": self.memo_no or "",
+            "subject": self.subject or "",
+            "feeder": self.feeder or "",
+            "workmen_count": self.workmen_count or "",
+            "work_order_id": self.work_order_id,
+            "work_order_number": self.work_order_number or "",
+            "created_by": self.created_by or "",
+            "updated_by": self.updated_by or "",
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+        if include_document:
+            data["document"] = self.document()
+        return data
