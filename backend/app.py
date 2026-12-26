@@ -3525,10 +3525,54 @@ def payroll_export():
         "to": end.isoformat(),
         "generated": datetime.now().strftime("%d-%m-%Y %H:%M"),
     }
+    fmt = (request.args.get("format") or "excel").lower()
+    if fmt == "pdf":
+        headers, rows = payroll_register_table(payload.get("lines") or [])
+        meta["date_basis"] = f"{start.strftime('%d-%m-%Y')} to {end.strftime('%d-%m-%Y')}"
+        buf = build_pdf_report("Consolidated Payroll Register", headers, rows, meta)
+        filename = f"Consolidated_Payroll_Register_{start.isoformat()}_to_{end.isoformat()}.pdf"
+        return send_file(buf, as_attachment=True, download_name=filename, mimetype="application/pdf")
     buf = build_labour_wise_salary_workbook(payload, meta)
     filename = f"Labour_Wise_Salary_Report_{start.isoformat()}_to_{end.isoformat()}.xlsx"
     return send_file(buf, as_attachment=True, download_name=filename,
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+def payroll_register_table(lines):
+    headers = [
+        "Labour ID", "Labourer", "Category", "Salary Type", "Present / Qty", "OT Hrs",
+        "Base (INR)", "OT Pay (INR)", "Additions (INR)", "Gross (INR)",
+        "Opening Adv (INR)", "Adv Given (INR)", "Adv Deducted (INR)", "Closing Adv (INR)",
+        "Other Ded. (INR)", "Net Payable (INR)", "Already Paid (INR)", "Balance Payable (INR)",
+        "Status",
+    ]
+    rows = []
+    for row in lines:
+        other = (row.get("salary_type") or "daily") == "other"
+        paid = row.get("paid_amount") or 0
+        net = row.get("net_payable") or 0
+        rows.append([
+            row.get("labour_code") or "",
+            row.get("labourer_name") or "",
+            row.get("category") or "",
+            payroll_mod.salary_type_label(row.get("salary_type")),
+            payroll_mod.quantity_totals_label(row.get("quantity_totals") or row.get("selected_assignments") or []) if other else (row.get("present_days") or 0),
+            "" if other else (row.get("overtime_hours") or 0),
+            round(row.get("base_earnings") or 0, 2),
+            "" if other else round(row.get("overtime_amount") or 0, 2),
+            round(row.get("other_additions") or row.get("adjustment_amount") or 0, 2),
+            round(row.get("gross_amount") or 0, 2),
+            round(row.get("previous_advance") or row.get("advance_outstanding") or row.get("opening_advance") or 0, 2),
+            round(row.get("period_advance_total") or 0, 2),
+            round(row.get("advance_deduction") or row.get("adjusted_this_month") or 0, 2),
+            round(row.get("closing_advance") if row.get("closing_advance") is not None else (row.get("remaining_advance") or 0), 2),
+            round(row.get("other_deductions") or 0, 2),
+            round(net, 2),
+            round(paid, 2),
+            round(row.get("remaining") if row.get("remaining") is not None else max(0.0, net - paid), 2),
+            row.get("payment_status") or payroll_mod.display_payment_status(paid, net),
+        ])
+    return headers, rows
 
 
 @app.get("/api/payroll/settlements/<int:sid>/statement")

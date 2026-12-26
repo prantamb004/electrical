@@ -5,7 +5,7 @@ import {
   Wallet, CalendarRange, RefreshCw,
   FileSpreadsheet, FileText, Pencil, Banknote, FilterX, Search, AlertTriangle, Printer,
   ChevronDown, ChevronRight, Maximize2, Minimize2, MoreVertical, RotateCcw,
-  LayoutList, Table2, Eye,
+  LayoutList, Table2, Eye, Lock,
 } from 'lucide-react'
 import { api, downloadPayrollExport, downloadPayrollStatement } from '../api'
 import { useToast } from '../components/Toast'
@@ -41,6 +41,60 @@ const monthBounds = (value) => {
     to_date: `${year}-${mo}-${String(last).padStart(2, '0')}`,
   }
 }
+
+const pad2 = (n) => String(n).padStart(2, '0')
+const parseISODate = (value) => {
+  const [y, m, d] = String(value || '').split('-').map(Number)
+  if (!y || !m || !d) return null
+  const dt = new Date(y, m - 1, d)
+  return Number.isNaN(dt.getTime()) ? null : dt
+}
+const rangeForMonth = (year, month) => {
+  const last = new Date(year, month, 0).getDate()
+  return { from_date: `${year}-${pad2(month)}-01`, to_date: `${year}-${pad2(month)}-${pad2(last)}` }
+}
+const singleMonthKey = (fromDate, toDate) => {
+  const start = parseISODate(fromDate)
+  const end = parseISODate(toDate)
+  if (!start || !end) return ''
+  if (start.getFullYear() !== end.getFullYear() || start.getMonth() !== end.getMonth()) return ''
+  const last = new Date(end.getFullYear(), end.getMonth() + 1, 0).getDate()
+  if (start.getDate() !== 1 || end.getDate() !== last) return ''
+  return `${end.getFullYear()}-${pad2(end.getMonth() + 1)}`
+}
+const fyStartYear = (now = new Date()) => (now.getMonth() + 1 >= 4 ? now.getFullYear() : now.getFullYear() - 1)
+const periodPresetRange = (key, now = new Date()) => {
+  const y = now.getFullYear()
+  const m = now.getMonth() + 1
+  if (key === 'this-month') return rangeForMonth(y, m)
+  if (key === 'last-month') {
+    const prev = new Date(y, m - 2, 1)
+    return rangeForMonth(prev.getFullYear(), prev.getMonth() + 1)
+  }
+  if (key === 'this-quarter') {
+    const startMonth = Math.floor((m - 1) / 3) * 3 + 1
+    return {
+      from_date: rangeForMonth(y, startMonth).from_date,
+      to_date: rangeForMonth(y, startMonth + 2).to_date,
+    }
+  }
+  if (key === 'this-fy') {
+    const start = fyStartYear(now)
+    return { from_date: `${start}-04-01`, to_date: `${start + 1}-03-31` }
+  }
+  if (key === 'last-fy') {
+    const start = fyStartYear(now) - 1
+    return { from_date: `${start}-04-01`, to_date: `${start + 1}-03-31` }
+  }
+  return null
+}
+const PERIOD_PRESETS = [
+  { key: 'this-month', label: 'This Month' },
+  { key: 'last-month', label: 'Last Month' },
+  { key: 'this-quarter', label: 'This Quarter' },
+  { key: 'this-fy', label: 'This FY (Apr–Mar)' },
+  { key: 'last-fy', label: 'Last FY' },
+]
 
 const suggestedAdvanceDeduction = (line, form = {}) => {
   const additions = money(form.other_additions ?? line?.other_additions ?? line?.adjustment_amount)
@@ -202,12 +256,13 @@ const PAY_SHEET_FILTERS = [
 ]
 const PAY_VIEW_KEY = 'sep_payroll_view'
 
-function PayrollRowMenu({ line, onView, onAdjust, onOvertime, onPay }) {
+function PayrollRowMenu({ line, canRun, onView, onAdjust, onOvertime, onPay }) {
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState({ top: 0, left: 0 })
   const btnRef = useRef(null)
   const menuRef = useRef(null)
-  const canEditLine = !!line?.id
+  const canEditLine = !!line?.id && !!canRun
+  const editTitle = !canRun ? 'Switch to a single month to record payments or finalize' : (line?.id ? '' : 'Prepare payroll for this month first')
   const hasOt = line?.salary_type !== 'other' && (line?.overtime_details || []).length > 0
   const itemCount = 3 + (hasOt ? 1 : 0)
   const menuH = itemCount * 36 + 18
@@ -266,7 +321,7 @@ function PayrollRowMenu({ line, onView, onAdjust, onOvertime, onPay }) {
             <Eye size={15} /> View / Salary Slip
           </button>
           <button type="button" role="menuitem" className="row-menu-item"
-            disabled={!canEditLine} onClick={choose(onAdjust)}>
+            disabled={!canEditLine} title={editTitle} onClick={choose(onAdjust)}>
             <Pencil size={15} /> Adjust / Deductions
           </button>
           {hasOt && (
@@ -276,7 +331,7 @@ function PayrollRowMenu({ line, onView, onAdjust, onOvertime, onPay }) {
           )}
           <div className="row-menu-sep" />
           <button type="button" role="menuitem" className="row-menu-item"
-            disabled={!canEditLine} title={canEditLine ? '' : 'Switch to a single month to record payments'}
+            disabled={!canEditLine} title={editTitle}
             onClick={choose(onPay)}>
             <Banknote size={15} /> {lineCanPay(line) ? 'Pay Salary' : 'View / Pay'}
           </button>
@@ -288,7 +343,7 @@ function PayrollRowMenu({ line, onView, onAdjust, onOvertime, onPay }) {
 }
 
 function PayrollExcelRow({
-  line, index, expanded, tab, onToggle, onTab, onView, onAdjust, onOvertime, onPay,
+  line, index, expanded, tab, canRun, onToggle, onTab, onView, onAdjust, onOvertime, onPay,
 }) {
   const key = line.id || line.labourer_id
   const remaining = lineRemaining(line)
@@ -372,11 +427,11 @@ function PayrollExcelRow({
         ))}
         {rightCell('actions', (
           <div className="pay-x-actions">
-            {remaining > 0 && line.id && (
+            {remaining > 0 && line.id && canRun && (
               <button type="button" className="btn btn-primary btn-sm pay-x-quick-pay"
                 onClick={() => onPay()}>Pay</button>
             )}
-            <PayrollRowMenu line={line} onView={onView} onAdjust={onAdjust}
+            <PayrollRowMenu line={line} canRun={canRun} onView={onView} onAdjust={onAdjust}
               onOvertime={onOvertime} onPay={onPay} />
           </div>
         ))}
@@ -584,7 +639,7 @@ function PayrollExcelRow({
 }
 
 function PayrollExcelSheet({
-  lines, totals, expanded, tabs, onToggleRow, onTab, onView, onAdjust, onOvertime, onPay,
+  lines, totals, expanded, tabs, canRun, onToggleRow, onTab, onView, onAdjust, onOvertime, onPay,
 }) {
   const sum = (fn) => lines.reduce((s, l) => s + (Number(fn(l)) || 0), 0)
   const footer = {
@@ -667,7 +722,7 @@ function PayrollExcelSheet({
           {lines.map((line, index) => {
             const key = line.id || line.labourer_id
             return (
-              <PayrollExcelRow key={key} line={line} index={index}
+              <PayrollExcelRow key={key} line={line} index={index} canRun={canRun}
                 expanded={!!expanded[key]} tab={tabs[key] || 'attendance'}
                 onToggle={onToggleRow} onTab={onTab}
                 onView={() => onView(line)} onAdjust={() => onAdjust(line)}
@@ -713,6 +768,10 @@ export default function Payroll() {
   const toast = useToast()
   const initialMonth = params.get('month') || currentMonth()
   const initialBounds = monthBounds(initialMonth)
+  const initialRange = {
+    from_date: params.get('from_date') || initialBounds.from_date,
+    to_date: params.get('to_date') || initialBounds.to_date,
+  }
   const [month, setMonth] = useState(initialMonth)
   const [preview, setPreview] = useState(null)
   const [settlement, setSettlement] = useState(null)
@@ -732,8 +791,7 @@ export default function Payroll() {
     salary_type: params.get('salary_type') || '',
     payment_status: params.get('payment_status') || '',
     search: params.get('search') || '',
-    from_date: params.get('from_date') || initialBounds.from_date,
-    to_date: params.get('to_date') || initialBounds.to_date,
+    ...initialRange,
   })
   const [filters, setFilters] = useState(draft)
   const [view, setViewState] = useState(() => {
@@ -745,6 +803,11 @@ export default function Payroll() {
   const [sheetSearch, setSheetSearch] = useState('')
   const [sheetChips, setSheetChips] = useState({ balanceDue: false, openAdvance: false, salary: '', status: '' })
   const [showMoreKpis, setShowMoreKpis] = useState(false)
+  const [customOpen, setCustomOpen] = useState(false)
+  const [monthOpen, setMonthOpen] = useState(false)
+  const [finalizeConfirm, setFinalizeConfirm] = useState(false)
+  const [reopenConfirm, setReopenConfirm] = useState(false)
+  const [reloadTick, setReloadTick] = useState(0)
   const payKey = useRef('')
 
   const setView = (next) => {
@@ -775,32 +838,37 @@ export default function Payroll() {
   const setRowTab = (key, tab) => setRowTabs((prev) => ({ ...prev, [key]: tab }))
 
   const filterParams = (extra = {}) => {
-    const next = { month, ...extra }
-    if (extra.from_date) next.from_date = extra.from_date
-    if (extra.to_date) next.to_date = extra.to_date
-    if (extra.labourer_id) next.labourer_id = extra.labourer_id
-    if (extra.salary_type) next.salary_type = extra.salary_type
-    if (extra.payment_status) next.payment_status = extra.payment_status
-    if (extra.search) next.search = extra.search
+    const next = {}
+    const nextMonth = extra.month !== undefined ? extra.month : month
+    if (nextMonth) next.month = nextMonth
+    ;['from_date', 'to_date', 'labourer_id', 'salary_type', 'payment_status', 'search'].forEach((key) => {
+      if (extra[key]) next[key] = extra[key]
+    })
     return next
   }
 
   const loadSeq = useRef(0)
-
-  const load = async (m = month, range = filters) => {
-    const bounds = monthBounds(m)
-    const fromDate = range.from_date || bounds.from_date
-    const toDate = range.to_date || bounds.to_date
+  const load = async (range = filters) => {
+    const fromDate = range.from_date || monthBounds(month).from_date
+    const toDate = range.to_date || monthBounds(month).to_date
+    const periodMonth = singleMonthKey(fromDate, toDate)
     const seq = loadSeq.current + 1
     loadSeq.current = seq
     setLoading(true)
     setLoadError('')
     try {
-      const row = await api.post('/payroll/settlements', { month: m })
-      const qs = new URLSearchParams({ from_date: fromDate, to_date: toDate, month: m })
+      if (periodMonth) {
+        const row = await api.post('/payroll/settlements', { month: periodMonth })
+        if (loadSeq.current !== seq) return
+        setSettlement(row)
+        setMonth(periodMonth)
+      } else {
+        setSettlement(null)
+      }
+      const qs = new URLSearchParams({ from_date: fromDate, to_date: toDate })
+      if (periodMonth) qs.set('month', periodMonth)
       const data = await api.get(`/payroll/preview?${qs}`)
       if (loadSeq.current !== seq) return
-      setSettlement(row)
       setPreview(data)
     } catch (e) {
       if (loadSeq.current !== seq) return
@@ -813,15 +881,62 @@ export default function Payroll() {
     }
   }
 
-  useEffect(() => { load(month, filters) }, [month, filters.from_date, filters.to_date]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(filters) }, [filters.from_date, filters.to_date, reloadTick]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const changeMonth = (value) => {
+  const applyRange = (fromDate, toDate, extra = {}) => {
+    if (fromDate && toDate && toDate < fromDate) {
+      toast.error('To date cannot be earlier than from date')
+      return
+    }
+    const next = {
+      ...filters,
+      ...extra,
+      from_date: fromDate,
+      to_date: toDate,
+    }
+    setDraft((prev) => ({ ...prev, ...next }))
+    setFilters(next)
+    const periodMonth = singleMonthKey(fromDate, toDate)
+    if (periodMonth) setMonth(periodMonth)
+    setParams(filterParams({ ...next, month: periodMonth }))
+  }
+
+  const activePreset = PERIOD_PRESETS.find((p) => {
+    const range = periodPresetRange(p.key)
+    return range && range.from_date === filters.from_date && range.to_date === filters.to_date
+  })?.key || (singleMonthKey(filters.from_date, filters.to_date) ? 'month' : 'custom')
+  const singleMonth = singleMonthKey(filters.from_date, filters.to_date)
+  const isSingleMonth = !!singleMonth
+  const consolidatedMode = !isSingleMonth
+  const customRangeActive = activePreset === 'custom'
+
+  const selectMonth = (value) => {
+    if (!value) {
+      toast.error('Select a payroll month')
+      return
+    }
     const bounds = monthBounds(value)
-    const nextFilters = { ...filters, ...bounds }
     setMonth(value)
-    setDraft((prev) => ({ ...prev, ...bounds }))
-    setFilters(nextFilters)
-    setParams(filterParams({ ...nextFilters, month: value }))
+    applyRange(bounds.from_date, bounds.to_date)
+  }
+
+  const selectPreset = (key) => {
+    const range = periodPresetRange(key)
+    if (!range) return
+    applyRange(range.from_date, range.to_date)
+  }
+
+  const applyCustomRange = () => {
+    if (!draft.from_date || !draft.to_date) {
+      toast.error('Select both From and To dates')
+      return false
+    }
+    if (draft.to_date < draft.from_date) {
+      toast.error('To date cannot be earlier than from date')
+      return false
+    }
+    applyRange(draft.from_date, draft.to_date)
+    return true
   }
 
   const applyFilters = () => {
@@ -834,17 +949,23 @@ export default function Payroll() {
       from_date: draft.from_date || monthBounds(month).from_date,
       to_date: draft.to_date || monthBounds(month).to_date,
     }
-    setDraft(next)
-    setFilters(next)
-    setParams(filterParams({ ...next, month }))
+    applyRange(next.from_date, next.to_date, {
+      labourer_id: next.labourer_id,
+      salary_type: next.salary_type,
+      payment_status: next.payment_status,
+      search: next.search,
+    })
+    setReloadTick((t) => t + 1)
   }
 
   const resetFilters = () => {
-    const bounds = monthBounds(month)
+    const baseMonth = singleMonth || month
+    const bounds = monthBounds(baseMonth)
     const blank = { labourer_id: '', salary_type: '', payment_status: '', search: '', ...bounds }
     setDraft(blank)
     setFilters(blank)
-    setParams({ month, from_date: bounds.from_date, to_date: bounds.to_date })
+    setParams({ month: baseMonth, from_date: bounds.from_date, to_date: bounds.to_date })
+    setReloadTick((t) => t + 1)
   }
 
   const sourceLines = preview ? (preview.lines || []) : (settlement?.lines || [])
@@ -936,6 +1057,10 @@ export default function Payroll() {
   }, [fullScreen])
 
   const openAdjust = (line) => {
+    if (!runMode) {
+      toast.error(runModeBlock || 'Adjustments are available in Payroll Run Mode only')
+      return
+    }
     setEditLine(line)
     setForm({
       overtime_hours: line.overtime_hours || (line.overtime_days ? line.overtime_days * 8 : 0),
@@ -951,7 +1076,17 @@ export default function Payroll() {
   }
 
   const status = settlement?.status || preview?.status || 'open'
-  const canEdit = !!settlement
+  const isFinalized = status === 'finalized'
+  const canEdit = !!settlement && !isFinalized
+  const runMode = isSingleMonth && !isFinalized
+  const runModeBlock = consolidatedMode
+    ? 'Switch to a single month to record payments or finalize'
+    : isFinalized ? 'This month is finalized and locked. Reopen the month to edit.' : ''
+  const runModeHint = consolidatedMode
+    ? 'Consolidated Report Mode — read-only roll-up across the selected range. Excel and PDF export are enabled; Pay, Adjust and Finalize are disabled. Switch to a single month to record payments or finalize.'
+    : isFinalized
+      ? `Finalized and locked for ${monthLabel(singleMonth || month)}. Reopen the month to edit payments or adjustments.`
+      : `Payroll Run Mode — payments, adjustments and finalize are enabled for ${monthLabel(singleMonth || month)}.`
   const labourers = preview?.labourers || []
   const warnings = preview?.warnings || []
   const payLive = useMemo(() => livePay(payLine, form), [payLine, form])
@@ -962,6 +1097,10 @@ export default function Payroll() {
   }, [payLine, payLive.remaining, amountTouched])
 
   const saveLine = async () => {
+    if (!runMode) {
+      toast.error(runModeBlock || 'Adjustments are available in Payroll Run Mode only')
+      return
+    }
     setBusy('line')
     try {
       await api.put(`/payroll/settlements/${settlement.id}/lines/${editLine.id}`, {
@@ -976,7 +1115,7 @@ export default function Payroll() {
       })
       toast.success('Payroll line updated')
       setEditLine(null)
-      load(month, filters)
+      load(filters)
     } catch (e) { toast.error(e.message) } finally { setBusy('') }
   }
 
@@ -1011,7 +1150,32 @@ export default function Payroll() {
       toast.success(amount + 0.009 >= payLive.remaining ? 'Full salary payment recorded' : 'Partial salary payment recorded')
       setPayLine(null)
       setConfirm('')
-      load(month, filters)
+      load(filters)
+    } catch (e) { toast.error(e.message) } finally { setBusy('') }
+  }
+
+  const finalizeMonth = async () => {
+    if (!settlement?.id || !runMode) return
+    setBusy('finalize')
+    try {
+      await api.post(`/payroll/settlements/${settlement.id}/finalize`, {
+        confirm_unmarked: true,
+        confirm_overtime: true,
+      })
+      toast.success(`Payroll finalized and locked for ${monthLabel(singleMonth || month)}`)
+      setFinalizeConfirm(false)
+      setReloadTick((t) => t + 1)
+    } catch (e) { toast.error(e.message) } finally { setBusy('') }
+  }
+
+  const reopenMonth = async () => {
+    if (!settlement?.id) return
+    setBusy('reopen')
+    try {
+      await api.post(`/payroll/settlements/${settlement.id}/reopen`, {})
+      toast.success(`Payroll reopened for ${monthLabel(singleMonth || month)}`)
+      setReopenConfirm(false)
+      setReloadTick((t) => t + 1)
     } catch (e) { toast.error(e.message) } finally { setBusy('') }
   }
 
@@ -1022,15 +1186,25 @@ export default function Payroll() {
         await downloadPayrollExport({
           from_date: filters.from_date,
           to_date: filters.to_date,
-          month,
+          month: singleMonth || '',
           labourer_id: filters.labourer_id,
           salary_type: filters.salary_type,
           payment_status: filters.payment_status,
           search: filters.search,
         })
-      } else {
-        if (!settlement?.id) { toast.error('Prepare payroll first'); return }
+      } else if (isSingleMonth && settlement?.id) {
         await downloadPayrollStatement(settlement.id, format)
+      } else {
+        await downloadPayrollExport({
+          from_date: filters.from_date,
+          to_date: filters.to_date,
+          month: singleMonth || '',
+          labourer_id: filters.labourer_id,
+          salary_type: filters.salary_type,
+          payment_status: filters.payment_status,
+          search: filters.search,
+          format: 'pdf',
+        })
       }
       toast.success(`${format === 'excel' ? 'Excel' : 'PDF'} downloaded`)
     } catch (e) { toast.error(e.message) } finally { setBusy('') }
@@ -1048,6 +1222,11 @@ export default function Payroll() {
   }
 
   const openPaySalary = (line) => {
+    setDetail(null)
+    if (!runMode) {
+      toast.error(runModeBlock || 'Payments are available in Payroll Run Mode only')
+      return
+    }
     const remaining = money(Math.max(0, (line.net_payable || 0) - (line.paid_amount || 0)))
     const nextForm = {
       other_additions: line.other_additions || line.adjustment_amount || 0,
@@ -1066,7 +1245,7 @@ export default function Payroll() {
   }
 
   const adjustAdvance = async () => {
-    if (!canEdit || !payLine?.id) return
+    if (!canEdit || !payLine?.id || !runMode) return
     const suggested = suggestedAdvanceDeduction(payLine, form)
     setForm((prev) => ({ ...prev, advance_deduction: suggested }))
     setBusy('line')
@@ -1082,7 +1261,7 @@ export default function Payroll() {
       toast.success(suggested > 0
         ? `Advance adjusted by ${inr2(suggested)}. Remaining ${inr2(Math.max(0, money(payLine.previous_advance ?? payLine.advance_outstanding) - suggested))} carried forward.`
         : 'No advance available to adjust this month.')
-      load(month, filters)
+      load(filters)
     } catch (e) { toast.error(e.message) } finally { setBusy('') }
   }
 
@@ -1094,32 +1273,57 @@ export default function Payroll() {
           <p>Labour-wise earnings from attendance or assignment quantity × rate, plus advances, deductions, net payable and payments.</p>
         </div>
         <div className="page-actions">
-          <button className="btn btn-ghost" onClick={() => load(month, filters)}><RefreshCw size={15} /> Refresh</button>
+          <button className="btn btn-ghost" onClick={() => load(filters)}><RefreshCw size={15} /> Refresh</button>
           <button className="btn btn-ghost" disabled={busy === 'excel'} onClick={() => download('excel')}>
             <FileSpreadsheet size={15} /> Export to Excel
           </button>
-          <button className="btn btn-ghost" disabled={!settlement || busy === 'pdf'} onClick={() => download('pdf')}>
+          <button className="btn btn-ghost" disabled={busy === 'pdf'} onClick={() => download('pdf')}>
             <FileText size={15} /> PDF
           </button>
         </div>
       </div>
 
-      <Card>
-        <div className="toolbar">
-          <label className="filter-date">
-            <span>Payroll month</span>
-            <input type="month" className="input" value={month} onChange={(e) => changeMonth(e.target.value)} />
-          </label>
-          <label className="filter-date">
-            <span>From date</span>
-            <input type="date" className="input" value={draft.from_date}
-              onChange={(e) => setDraft({ ...draft, from_date: e.target.value })} />
-          </label>
-          <label className="filter-date">
-            <span>To date</span>
-            <input type="date" className="input" value={draft.to_date}
-              onChange={(e) => setDraft({ ...draft, to_date: e.target.value })} />
-          </label>
+      <Card className="pay-period-card">
+        <div className="pay-period-head">
+          <div className="pay-period-title">
+            <h3>Payroll Period</h3>
+            <p>Choose one month for pay runs, or a quarter / financial year / custom range for a read-only consolidated report.</p>
+          </div>
+          <span className={`pay-mode-badge ${consolidatedMode ? 'is-consolidated' : isFinalized ? 'is-locked' : 'is-run'}`}>
+            {consolidatedMode ? <FileSpreadsheet size={14} /> : isFinalized ? <Lock size={14} /> : <CalendarRange size={14} />}
+            {consolidatedMode ? 'Consolidated Report Mode' : isFinalized ? 'Finalized / Locked' : 'Payroll Run Mode'}
+          </span>
+        </div>
+        <div className="pay-period-presets" role="group" aria-label="Period presets">
+          {PERIOD_PRESETS.map((preset) => (
+            <button key={preset.key} type="button"
+              className={`pay-preset ${activePreset === preset.key ? 'active' : ''}`}
+              aria-pressed={activePreset === preset.key}
+              onClick={() => selectPreset(preset.key)}>
+              {preset.label}
+            </button>
+          ))}
+          <button type="button" className={`pay-preset pay-preset-custom ${customRangeActive ? 'active' : ''}`}
+            aria-pressed={customRangeActive}
+            onClick={() => setCustomOpen(true)}>
+            <Pencil size={12} /> Custom Range
+          </button>
+          <button type="button" className={`pay-preset ${activePreset === 'month' ? 'active' : ''}`}
+            aria-pressed={activePreset === 'month'}
+            title="Select any single payroll month"
+            onClick={() => setMonthOpen(true)}>
+            <CalendarRange size={12} /> Pick Month
+          </button>
+        </div>
+        <div className="pay-period-summary">
+          <div className="pay-period-range">
+            <span>Selected period</span>
+            <strong>{periodText}</strong>
+            {singleMonth && <Badge tone="info">{monthLabel(singleMonth)}</Badge>}
+          </div>
+          <p className="pay-period-hint">{runModeHint}</p>
+        </div>
+        <div className="pay-period-filters">
           <select className="select" value={draft.labourer_id} onChange={(e) => setDraft({ ...draft, labourer_id: e.target.value })}>
             <option value="">All labourers</option>
             {labourers.map((l) => <option key={l.id} value={l.id}>{l.full_name} · {l.labour_code}</option>)}
@@ -1138,8 +1342,36 @@ export default function Payroll() {
           <button className="btn btn-primary btn-sm" onClick={applyFilters}><Search size={13} /> Apply filters</button>
           <button className="btn btn-ghost btn-sm" onClick={resetFilters}><FilterX size={13} /> Reset filters</button>
         </div>
-        <p className="field-hint" style={{ padding: '0 16px 10px' }}>Salary period is inclusive of From and To dates. Pay and finalize still use the selected payroll month.</p>
       </Card>
+
+      <Modal open={customOpen} onClose={() => setCustomOpen(false)} title="Custom date range"
+        subtitle="Inclusive of From and To dates. Any range spanning more than one month opens in Consolidated Report Mode."
+        footer={<>
+          <button className="btn btn-ghost" onClick={() => setCustomOpen(false)}>Cancel</button>
+          <button className="btn btn-primary" onClick={() => { if (applyCustomRange()) setCustomOpen(false) }}>Apply range</button>
+        </>}>
+        <div className="form-grid">
+          <Field label="From date" required>
+            <input type="date" className="input" value={draft.from_date}
+              onChange={(e) => setDraft({ ...draft, from_date: e.target.value })} />
+          </Field>
+          <Field label="To date" required>
+            <input type="date" className="input" value={draft.to_date}
+              onChange={(e) => setDraft({ ...draft, to_date: e.target.value })} />
+          </Field>
+        </div>
+      </Modal>
+
+      <Modal open={monthOpen} onClose={() => setMonthOpen(false)} title="Select payroll month"
+        subtitle="A single full month runs in Payroll Run Mode so you can pay, adjust and finalize."
+        footer={<>
+          <button className="btn btn-ghost" onClick={() => setMonthOpen(false)}>Cancel</button>
+          <button className="btn btn-primary" onClick={() => { selectMonth(month); setMonthOpen(false) }}>Apply month</button>
+        </>}>
+        <Field label="Payroll month" required hint="Fixed monthly salaries are paid once for this full month, never pro-rated.">
+          <input type="month" className="input" value={month} onChange={(e) => setMonth(e.target.value)} />
+        </Field>
+      </Modal>
 
       <div className="pay-kpi-bar" aria-label="Payroll summary">
         <button type="button" className="btn btn-ghost btn-sm pay-kpi-more" aria-expanded={showMoreKpis}
@@ -1216,9 +1448,23 @@ export default function Payroll() {
                 {fullScreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />} {fullScreen ? 'Exit Full-Screen' : 'Full-Screen Sheet'}
               </button>
             )}
-            <button className="btn btn-ghost btn-sm" onClick={() => load(month, filters)} disabled={loading}>
+            <button className="btn btn-ghost btn-sm" onClick={() => load(filters)} disabled={loading}>
               {loading ? <Spinner size={14} /> : <RefreshCw size={14} />} Recalculate
             </button>
+            {isSingleMonth && isFinalized ? (
+              <span title="Reopen this finalized month to edit payments or adjustments">
+                <button className="btn btn-ghost btn-sm" disabled={busy === 'reopen'} onClick={() => setReopenConfirm(true)}>
+                  <Lock size={14} /> Reopen Month
+                </button>
+              </span>
+            ) : (
+              <span title={runMode ? 'Lock finalized payroll totals for this month' : runModeBlock}>
+                <button className="btn btn-primary btn-sm" disabled={!runMode || busy === 'finalize'}
+                  onClick={() => setFinalizeConfirm(true)}>
+                  <Lock size={14} /> Finalize / Lock Month
+                </button>
+              </span>
+            )}
           </div>
         </div>
 
@@ -1246,12 +1492,12 @@ export default function Payroll() {
         {loading ? <Loading label="Loading payroll..." /> : loadError ? (
           <Empty icon={AlertTriangle} title="Could not load payroll" message={loadError}
             action={(
-              <button className="btn btn-primary" onClick={() => load(month, filters)}>
+              <button className="btn btn-primary" onClick={() => load(filters)}>
                 <RefreshCw size={15} /> Retry
               </button>
             )} />
         ) : view === 'excel' ? (
-          <PayrollExcelSheet lines={displayLines} totals={sheetTotals}
+          <PayrollExcelSheet lines={displayLines} totals={sheetTotals} canRun={runMode}
             expanded={expandedRows} tabs={rowTabs}
             onToggleRow={toggleRow} onTab={setRowTab}
             onView={(line) => setDetail(line)}
@@ -1325,11 +1571,12 @@ export default function Payroll() {
                           {line.salary_type !== 'other' && (line.overtime_details || []).length > 0 && (
                             <button className="icon-btn" title="Overtime details" onClick={() => setOtLine(line)}><CalendarRange size={15} /></button>
                           )}
-                          {line.id && (
+                          {line.id && runMode && (
                             <button className="icon-btn" title="Adjust" onClick={() => openAdjust(line)}><Pencil size={15} /></button>
                           )}
-                          <button className="btn btn-primary btn-sm" title={lineCanPay(line) ? 'Pay Salary' : 'Open breakdown. Pay is disabled because net payable is Rs 0.'}
-                            disabled={!line.id}
+                          <button className="btn btn-primary btn-sm"
+                            title={!runMode ? (runModeBlock || 'Switch to a single month to record payments') : (lineCanPay(line) ? 'Pay Salary' : 'Open breakdown. Pay is disabled because net payable is Rs 0.')}
+                            disabled={!line.id || !runMode}
                             onClick={() => openPaySalary(line)}>
                             <Banknote size={14} /> {lineCanPay(line) ? 'Pay Salary' : 'View / Adjust'}
                           </button>
@@ -1357,8 +1604,8 @@ export default function Payroll() {
           <button className="btn btn-primary" onClick={printSalarySlip}>
             <Printer size={15} /> Print Salary Slip
           </button>
-          {detail?.id && (
-            <button className="btn btn-ghost" onClick={() => { setDetail(null); openPaySalary(detail) }}>
+          {detail?.id && runMode && (
+            <button className="btn btn-ghost" onClick={() => { openPaySalary(detail) }}>
               <Banknote size={15} /> {lineCanPay(detail) ? 'Pay Salary' : 'View / Adjust'}
             </button>
           )}
@@ -1404,15 +1651,15 @@ export default function Payroll() {
         size="lg"
         footer={<>
           <button className="btn btn-ghost" onClick={() => { if (confirm) { setConfirm(''); return } setPayLine(null) }}>Cancel</button>
-          <button className="btn btn-ghost" disabled={busy === 'line' || payLive.previous <= 0} onClick={adjustAdvance}>
+          <button className="btn btn-ghost" disabled={busy === 'line' || payLive.previous <= 0 || !runMode} onClick={adjustAdvance}>
             {busy === 'line' ? <Spinner size={15} /> : 'Adjust Advance'}
           </button>
           {confirm === 'pay' ? (
-            <button className="btn btn-primary" onClick={pay} disabled={busy === 'pay' || !payLive.canPay}>
+            <button className="btn btn-primary" onClick={pay} disabled={busy === 'pay' || !payLive.canPay || !runMode}>
               {busy === 'pay' ? <Spinner size={15} /> : `Confirm ${inr2(payForm.amount)}`}
             </button>
           ) : (
-            <button className="btn btn-primary" disabled={!payLive.canPay || !!busy} onClick={async () => {
+            <button className="btn btn-primary" disabled={!payLive.canPay || !!busy || !runMode} onClick={async () => {
               const amount = money(payForm.amount)
               if (!(amount > 0)) { toast.error('Payment amount must be greater than zero'); return }
               if (amount - payLive.remaining > 0.009) {
@@ -1591,6 +1838,34 @@ export default function Payroll() {
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal open={finalizeConfirm} onClose={() => setFinalizeConfirm(false)} size="sm"
+        title={`Finalize ${monthLabel(singleMonth || month)}?`}
+        footer={<>
+          <button className="btn btn-ghost" onClick={() => setFinalizeConfirm(false)}>Cancel</button>
+          <button className="btn btn-primary" disabled={busy === 'finalize'} onClick={finalizeMonth}>
+            {busy === 'finalize' ? <Spinner size={15} /> : 'Finalize / Lock Month'}
+          </button>
+        </>}>
+        <p className="confirm-text">
+          Finalizing locks attendance and payroll for {monthLabel(singleMonth || month)}.
+          Unmarked days are not paid. You can reopen the month later if corrections are needed.
+        </p>
+      </Modal>
+
+      <Modal open={reopenConfirm} onClose={() => setReopenConfirm(false)} size="sm"
+        title={`Reopen ${monthLabel(singleMonth || month)}?`}
+        footer={<>
+          <button className="btn btn-ghost" onClick={() => setReopenConfirm(false)}>Cancel</button>
+          <button className="btn btn-primary" disabled={busy === 'reopen'} onClick={reopenMonth}>
+            {busy === 'reopen' ? <Spinner size={15} /> : 'Reopen Month'}
+          </button>
+        </>}>
+        <p className="confirm-text">
+          Reopening returns the month to draft and reverses salary advance recoveries recorded at finalization.
+          Recorded salary payments stay intact.
+        </p>
       </Modal>
 
       <Modal open={!!otLine} onClose={() => setOtLine(null)} title={otLine ? `Overtime · ${otLine.labourer_name}` : ''} size="lg"

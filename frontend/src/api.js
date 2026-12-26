@@ -177,13 +177,16 @@ export function downloadPayrollExport(filters) {
   const params = new URLSearchParams()
   Object.entries(filters || {}).forEach(([k, v]) => { if (v) params.set(k, v) })
   const qs = params.toString()
+  const format = filters?.format === 'pdf' ? 'pdf' : 'excel'
   return api.blob(`/payroll/export${qs ? `?${qs}` : ''}`).then((res) => res.blob()).then((blob) => {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
     const from = filters?.from_date || filters?.month || 'period'
     const to = filters?.to_date || filters?.month || 'period'
-    a.download = `Labour_Wise_Salary_Report_${from}_to_${to}.xlsx`
+    a.download = format === 'pdf'
+      ? `Consolidated_Payroll_Register_${from}_to_${to}.pdf`
+      : `Labour_Wise_Salary_Report_${from}_to_${to}.xlsx`
     document.body.appendChild(a)
     a.click()
     a.remove()
