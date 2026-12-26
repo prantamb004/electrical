@@ -101,7 +101,14 @@ export function downloadReport(type, format, filters) {
     const a = document.createElement('a')
     a.href = url
     const stamp = new Date().toISOString().slice(0, 10)
-    a.download = `${type}-${stamp}.${format === 'excel' ? 'xlsx' : 'pdf'}`
+    const ext = format === 'excel' ? 'xlsx' : 'pdf'
+    if (type === 'consolidated-payroll') {
+      const from = filters?.from_date || 'period'
+      const to = filters?.to_date || 'period'
+      a.download = `Consolidated_Payroll_Register_${from}_to_${to}.${ext}`
+    } else {
+      a.download = `${type}-${stamp}.${ext}`
+    }
     document.body.appendChild(a)
     a.click()
     a.remove()
@@ -186,7 +193,7 @@ export function downloadPayrollExport(filters) {
     const to = filters?.to_date || filters?.month || 'period'
     a.download = format === 'pdf'
       ? `Consolidated_Payroll_Register_${from}_to_${to}.pdf`
-      : `Labour_Wise_Salary_Report_${from}_to_${to}.xlsx`
+      : `Consolidated_Payroll_Register_${from}_to_${to}.xlsx`
     document.body.appendChild(a)
     a.click()
     a.remove()

@@ -924,6 +924,393 @@ def build_payroll_workbook(payload, meta):
     return buf
 
 
+PAYROLL_TEAL = "0F3D34"
+PAYROLL_SOFT = "E6F0EE"
+PAYROLL_ALT = "F6FAF9"
+PAYROLL_GRID = "C9D6D2"
+PAYROLL_MUTED = "4A5D59"
+PAYROLL_INK = "12211F"
+PAYROLL_INR = '₹#,##0.00'
+PAYROLL_DATE = "dd-mm-yyyy"
+
+
+def _payroll_fill(color):
+    return PatternFill("solid", fgColor=color)
+
+
+def _payroll_border():
+    side = Side(style="thin", color=PAYROLL_GRID)
+    return Border(left=side, right=side, top=side, bottom=side)
+
+
+def _payroll_setup(ws, title, company, period, status_text, generated, header_row):
+    ws.sheet_view.showGridLines = False
+    ws.freeze_panes = ws.cell(row=header_row + 1, column=1)
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.fitToPage = True
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.leftMargin = 0.35
+    ws.page_setup.rightMargin = 0.35
+    ws.page_setup.topMargin = 0.55
+    ws.page_setup.bottomMargin = 0.5
+    ws.oddHeader.left.text = company or ""
+    ws.oddHeader.center.text = title or ""
+    ws.oddHeader.right.text = period or ""
+    ws.oddFooter.left.text = f"Generated {generated}"
+    ws.oddFooter.center.text = f"Status: {status_text}"
+    ws.oddFooter.right.text = "Page &P of &N"
+    ws.print_options.horizontalCentered = True
+    ws.print_title_rows = f"{header_row - 1}:{header_row}"
+
+
+def _payroll_header(ws, col_count, title, meta, status_text, subtitle=""):
+    """Write an official teal header block ending with a blank spacer row."""
+    last_col = get_column_letter(max(col_count, 1))
+    ws.merge_cells(f"A1:{last_col}1")
+    company = meta.get("company_name") or "M/S I. S. ENTERPRISE"
+    ws["A1"] = company.upper()
+    ws["A1"].font = Font(bold=True, size=14, color=PAYROLL_TEAL)
+    ws["A1"].alignment = Alignment(horizontal="left", vertical="center")
+    ws.row_dimensions[1].height = 24
+    ws.merge_cells(f"A2:{last_col}2")
+    ws["A2"] = title
+    ws["A2"].font = Font(bold=True, size=11, color=PAYROLL_INK)
+    ws["A2"].alignment = Alignment(horizontal="left", vertical="center")
+    ws.row_dimensions[2].height = 18
+    period = f"Period: {meta.get('period_text') or 'All'}"
+    generated = meta.get("generated") or datetime.now().strftime("%d-%m-%Y %H:%M")
+    bits = [period, f"Status: {status_text}", f"Generated: {generated}"]
+    if subtitle:
+        bits.append(subtitle)
+    ws.merge_cells(f"A3:{last_col}3")
+    ws["A3"] = "   |   ".join(b for b in bits if b)
+    ws["A3"].font = Font(size=9, color=PAYROLL_MUTED)
+    ws["A3"].alignment = Alignment(horizontal="left", vertical="center")
+    ws.row_dimensions[3].height = 16
+    for col in range(1, max(col_count, 1) + 1):
+        cell = ws.cell(row=4, column=col)
+        cell.fill = _payroll_fill(PAYROLL_TEAL)
+    ws.row_dimensions[4].height = 3
+
+
+def _payroll_table(ws, headers, rows, start_row, money_cols, total_row=None, total_label_col=0):
+    """Render a styled table; cells may contain formulas when prefixed with '='."""
+    border = _payroll_border()
+    money_cols = set(money_cols or [])
+    header_font = Font(bold=True, size=9.5, color="FFFFFF")
+    for col, header in enumerate(headers, start=1):
+        cell = ws.cell(row=start_row, column=col, value=header)
+        cell.fill = _payroll_fill(PAYROLL_TEAL)
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = border
+    ws.row_dimensions[start_row].height = 30
+    for r_idx, row in enumerate(rows, start=start_row + 1):
+        alt = (r_idx - start_row) % 2 == 0
+        for c_idx, value in enumerate(row, start=1):
+            cell = ws.cell(row=r_idx, column=c_idx, value=value)
+            cell.border = border
+            if alt:
+                cell.fill = _payroll_fill(PAYROLL_ALT)
+            if isinstance(value, str) and value.startswith("="):
+                cell.number_format = PAYROLL_INR if c_idx in money_cols else "General"
+                cell.alignment = Alignment(horizontal="right" if c_idx in money_cols else "left", vertical="center")
+                cell.font = Font(size=9, color=PAYROLL_INK)
+            elif c_idx in money_cols:
+                cell.number_format = PAYROLL_INR
+                cell.alignment = Alignment(horizontal="right", vertical="center")
+                cell.font = Font(size=9, color=PAYROLL_INK)
+            elif isinstance(value, (int, float)):
+                cell.number_format = "#,##0.00"
+                cell.alignment = Alignment(horizontal="right", vertical="center")
+                cell.font = Font(size=9, color=PAYROLL_INK)
+            else:
+                cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+                cell.font = Font(size=9, color=PAYROLL_INK)
+    ws.row_dimensions[start_row + 1].height = 18 if rows else 16
+    last = start_row + len(rows)
+    if total_row:
+        last += 1
+        for c_idx, value in enumerate(total_row, start=1):
+            cell = ws.cell(row=last, column=c_idx, value=value)
+            cell.border = border
+            cell.font = Font(bold=True, size=9.5, color=PAYROLL_TEAL)
+            cell.fill = _payroll_fill(PAYROLL_SOFT)
+            if isinstance(value, str) and value.startswith("="):
+                cell.number_format = PAYROLL_INR if c_idx in money_cols else "General"
+                cell.alignment = Alignment(horizontal="right", vertical="center")
+            elif c_idx in money_cols:
+                cell.number_format = PAYROLL_INR
+                cell.alignment = Alignment(horizontal="right", vertical="center")
+            else:
+                cell.alignment = Alignment(horizontal="left", vertical="center")
+        ws.row_dimensions[last].height = 20
+    return last
+
+
+def _payroll_autofit(ws, headers, data_rows, start_row, max_width=30):
+    for idx, header in enumerate(headers, start=1):
+        width = len(str(header))
+        for r_idx in range(start_row + 1, start_row + 1 + len(data_rows)):
+            value = ws.cell(row=r_idx, column=idx).value
+            if isinstance(value, str) and value.startswith("="):
+                value = 999999.99
+            if value is not None:
+                width = max(width, min(len(str(value)), max_width))
+        ws.column_dimensions[get_column_letter(idx)].width = max(10, min(width + 2.5, max_width))
+
+
+def _payroll_month_key(value):
+    text = str(value or "")
+    if len(text) >= 7 and text[4] == "-":
+        return text[:7]
+    return text
+
+
+def build_consolidated_payroll_workbook(payload, meta):
+    """Accountant-ready 4-sheet workbook: Summary, Monthly Breakdown, Ledger, Attendance/Qty."""
+    wb = Workbook()
+    lines = payload.get("lines") or []
+    totals = payload.get("totals") or {}
+    months = payload.get("months") or []
+    ledger = payload.get("ledger") or []
+    attendance_log = payload.get("attendance_log") or []
+    qty_log = payload.get("qty_log") or []
+    generated = meta.get("generated") or datetime.now().strftime("%d-%m-%Y %H:%M")
+    status_raw = (payload.get("status") or "new").lower()
+    if len(months) > 1:
+        status_text = "Consolidated Report"
+    elif status_raw == "finalized":
+        status_text = "Finalized"
+    elif status_raw == "reviewed":
+        status_text = "Reviewed"
+    elif status_raw in ("draft", "new", "open"):
+        status_text = "Draft"
+    else:
+        status_text = status_raw.title()
+    period_text = meta.get("period_text") or f"{_fmt_date(meta.get('from'))} to {_fmt_date(meta.get('to'))}"
+    meta = {**meta, "period_text": period_text, "generated": generated}
+
+    # ---------------- Sheet 1: Summary ----------------
+    ws = wb.active
+    ws.title = "Summary"
+    headers = [
+        "ID", "Labourer", "Category", "Salary Type", "Rate",
+        "Present / Qty", "OT Hrs", "Base", "OT Pay", "Additions", "Gross",
+        "Opening Adv", "Adv Given", "Adv Deducted", "Closing Adv",
+        "Other Ded.", "Net Payable", "Already Paid", "Balance Payable", "Status",
+    ]
+    col = {name: i + 1 for i, name in enumerate(headers)}
+    L = {name: get_column_letter(i) for name, i in col.items()}
+    data_rows = []
+    for row in lines:
+        other = (row.get("salary_type") or "daily") == "other"
+        rate_text = (
+            f"{row.get('monthly_salary') or 0:,.0f}/mo" if (row.get("salary_type") == "monthly")
+            else ("Qty × rate" if other else f"{row.get('daily_wage') or 0:,.0f}/day")
+        )
+        opening = row.get("opening_advance")
+        if opening in (None, ""):
+            opening = row.get("previous_advance") or row.get("advance_outstanding") or 0
+        net = round(row.get("net_payable") or 0, 2)
+        paid = round(row.get("paid_amount") or 0, 2)
+        status_text_row = row.get("payment_status") or (
+            "Paid" if net <= 0 else ("Partially Paid" if paid > 0 else "Unpaid")
+        )
+        data_rows.append({
+            "ID": row.get("labour_code") or "",
+            "Labourer": row.get("labourer_name") or "",
+            "Category": row.get("category") or "",
+            "Salary Type": payroll_mod_label(row.get("salary_type")),
+            "Rate": rate_text,
+            "Present / Qty": payroll_qty_or_present(row),
+            "OT Hrs": None if other else round(row.get("overtime_hours") or 0, 2),
+            "Base": round(row.get("base_earnings") or 0, 2),
+            "OT Pay": None if other else round(row.get("overtime_amount") or 0, 2),
+            "Additions": round(row.get("other_additions") or row.get("adjustment_amount") or 0, 2),
+            "Gross": None,
+            "Opening Adv": round(opening or 0, 2),
+            "Adv Given": round(row.get("period_advance_total") or 0, 2),
+            "Adv Deducted": round(row.get("advance_deduction") or row.get("adjusted_this_month") or 0, 2),
+            "Closing Adv": None,
+            "Other Ded.": round(row.get("other_deductions") or 0, 2),
+            "Net Payable": None,
+            "Already Paid": paid,
+            "Balance Payable": None,
+            "Status": status_text_row,
+        })
+    _payroll_header(ws, len(headers), "Consolidated Payroll Register — Summary", meta, status_text,
+                    subtitle=f"{len(lines)} labourer(s)")
+    start_row = 6
+    for r_idx, row in enumerate(data_rows):
+        excel_row = start_row + 1 + r_idx
+        row["Gross"] = f"=H{excel_row}+I{excel_row}+J{excel_row}"
+        row["Closing Adv"] = f"=L{excel_row}+M{excel_row}-N{excel_row}"
+        row["Net Payable"] = f"=MAX(0,K{excel_row}-N{excel_row}-P{excel_row})"
+        row["Balance Payable"] = f"=MAX(0,Q{excel_row}-R{excel_row})"
+    ordered = [[r.get(h) for h in headers] for r in data_rows]
+    first_data = start_row + 1
+    last_data = start_row + len(ordered)
+    total_row = [""] * len(headers)
+    total_row[0] = f"TOTAL ({len(ordered)})"
+    if ordered:
+        for name in headers:
+            if name in ("ID", "Labourer", "Category", "Salary Type", "Rate", "Status"):
+                continue
+            if name == "Present / Qty" and any(isinstance(row[col[name] - 1], str) for row in ordered):
+                continue
+            total_row[col[name] - 1] = f"=SUM({L[name]}{first_data}:{L[name]}{last_data})"
+    money_cols = {col[h] for h in headers if h in (
+        "Base", "OT Pay", "Additions", "Gross", "Opening Adv", "Adv Given",
+        "Adv Deducted", "Closing Adv", "Other Ded.", "Net Payable", "Already Paid", "Balance Payable",
+    )}
+    last_row = _payroll_table(ws, headers, ordered, start_row, money_cols,
+                              total_row if ordered else None)
+    _payroll_autofit(ws, headers, ordered, start_row)
+    ws.column_dimensions["B"].width = 24
+    ws.column_dimensions["E"].width = 14
+    _payroll_setup(ws, "Consolidated Payroll Register", meta.get("company_name"), period_text,
+                   status_text, generated, start_row)
+
+    # ---------------- Sheet 2: Monthly Breakdown ----------------
+    multi = len(months) > 1
+    breakdown = payload.get("monthly_breakdown") or []
+    if multi:
+        mb = wb.create_sheet("Monthly Breakdown")
+        month_keys = [m.get("key") for m in months]
+        month_labels = {m.get("key"): m.get("label") for m in months}
+        headers2 = ["ID", "Labourer"]
+        for key in month_keys:
+            headers2.append(f"{month_labels.get(key, key)} · Net Payable")
+            headers2.append(f"{month_labels.get(key, key)} · Already Paid")
+        headers2.extend(["Total Net Payable", "Total Already Paid"])
+        ordered2 = []
+        for row in breakdown:
+            label = row.get("labourer_name") or ""
+            values = {}
+            for m in row.get("months") or []:
+                values[m.get("key")] = m
+            cells = [row.get("labour_code") or "", label]
+            for key in month_keys:
+                entry = values.get(key) or {}
+                cells.append(round(entry.get("net_payable") or 0, 2))
+                cells.append(round(entry.get("paid_amount") or 0, 2))
+            ordered2.append(cells)
+        first2 = 7
+        for i, cells in enumerate(ordered2):
+            r = first2 + i
+            net_cells = [f"{get_column_letter(3 + j * 2)}{r}" for j in range(len(month_keys))]
+            paid_cells = [f"{get_column_letter(4 + j * 2)}{r}" for j in range(len(month_keys))]
+            cells.append(f"=SUM({','.join(net_cells)})" if net_cells else 0)
+            cells.append(f"=SUM({','.join(paid_cells)})" if paid_cells else 0)
+            ordered2[i] = cells
+        total2 = [""] * len(headers2)
+        total2[0] = f"TOTAL ({len(ordered2)})"
+        if ordered2:
+            first_r = 7
+            last_r = 6 + len(ordered2)
+            for c in range(3, len(headers2) + 1):
+                letter = get_column_letter(c)
+                total2[c - 1] = f"=SUM({letter}{first_r}:{letter}{last_r})"
+        money2 = set(range(3, len(headers2) + 1))
+        _payroll_header(mb, len(headers2), "Monthly Breakdown — Net Payable & Already Paid", meta, status_text,
+                        subtitle="Fixed monthly salary applied once per active month")
+        _payroll_table(mb, headers2, ordered2, 6, money2, total2 if ordered2 else None)
+        _payroll_autofit(mb, headers2, ordered2, 6)
+        mb.column_dimensions["B"].width = 24
+        _payroll_setup(mb, "Monthly Breakdown", meta.get("company_name"), period_text,
+                       status_text, generated, 6)
+
+    # ---------------- Sheet 3: Payment & Advance Ledger ----------------
+    ledger_ws = wb.create_sheet("Payment & Advance Ledger")
+    headers3 = ["Date", "Labour ID", "Labourer", "Entry Type", "Amount", "Mode", "Reference / Note"]
+    ordered3 = []
+    for entry in ledger:
+        ordered3.append([
+            _fmt_date(entry.get("date")),
+            entry.get("labour_code") or "",
+            entry.get("labourer_name") or "",
+            entry.get("entry_type") or "",
+            round(entry.get("amount") or 0, 2),
+            entry.get("mode") or "",
+            entry.get("reference") or "",
+        ])
+    total3 = [""] * len(headers3)
+    total3[0] = f"TOTAL ({len(ordered3)})"
+    if ordered3:
+        total3[4] = f"=SUM(E7:E{6 + len(ordered3)})"
+    _payroll_header(ledger_ws, len(headers3), "Payment & Advance Ledger", meta, status_text,
+                    subtitle="Chronological advances given, recoveries and salary payments")
+    _payroll_table(ledger_ws, headers3, ordered3, 6, {5}, total3 if ordered3 else None)
+    _payroll_autofit(ledger_ws, headers3, ordered3, 6)
+    ledger_ws.column_dimensions["C"].width = 22
+    ledger_ws.column_dimensions["G"].width = 30
+    _payroll_setup(ledger_ws, "Payment & Advance Ledger", meta.get("company_name"), period_text,
+                   status_text, generated, 6)
+
+    # ---------------- Sheet 4: Attendance & Qty Log ----------------
+    att_ws = wb.create_sheet("Attendance & Qty Log")
+    headers4 = [
+        "Date", "Labour ID", "Labourer", "Log Type", "Status / Assignment",
+        "Hours Worked", "OT Hours", "OT Approved", "Qty", "Unit", "Rate", "Amount", "Reference",
+    ]
+    ordered4 = []
+    for day in attendance_log:
+        ordered4.append([
+            _fmt_date(day.get("work_date")),
+            day.get("labour_code") or "",
+            day.get("labourer_name") or "",
+            "Attendance",
+            day.get("status") or "",
+            round(day.get("hours_worked") or 0, 2),
+            round(day.get("overtime_hours") or 0, 2),
+            "Yes" if day.get("overtime_approved") else "No",
+            "", "", "", "",
+            day.get("notes") or "",
+        ])
+    for item in qty_log:
+        ordered4.append([
+            _fmt_date(item.get("work_date")),
+            item.get("labour_code") or "",
+            item.get("labourer_name") or "",
+            "Qty × Rate",
+            " · ".join(x for x in [item.get("assignment_code"), item.get("project_description") or item.get("order_number")] if x),
+            "", "", "",
+            round(item.get("quantity") or 0, 3),
+            item.get("unit") or "",
+            round(item.get("rate_per_unit") or 0, 2),
+            round(item.get("amount") or 0, 2),
+            item.get("remarks") or "",
+        ])
+    total4 = [""] * len(headers4)
+    total4[0] = f"TOTAL ({len(ordered4)})"
+    if ordered4:
+        last4 = 6 + len(ordered4)
+        for letter in ("F", "G", "I", "L"):
+            total4[ord(letter) - ord("A")] = f"=SUM({letter}7:{letter}{last4})"
+    _payroll_header(att_ws, len(headers4), "Attendance & Qty Log", meta, status_text,
+                    subtitle="Daily attendance, overtime and assignment quantity × rate backing every rupee")
+    _payroll_table(att_ws, headers4, ordered4, 6, {11, 12}, total4 if ordered4 else None)
+    _payroll_autofit(att_ws, headers4, ordered4, 6)
+    att_ws.column_dimensions["C"].width = 22
+    att_ws.column_dimensions["E"].width = 26
+    _payroll_setup(att_ws, "Attendance & Qty Log", meta.get("company_name"), period_text,
+                   status_text, generated, 6)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf
+
+
+def payroll_mod_label(value):
+    text = (value or "daily").strip().lower()
+    return {"monthly": "Monthly Salary", "other": "Other"}.get(text, "Daily Wage")
+
+
 def build_labour_wise_salary_workbook(payload, meta):
     wb = Workbook()
     ws = wb.active

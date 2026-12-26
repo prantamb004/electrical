@@ -19,6 +19,7 @@ const REPORT_CARDS = [
   { key: 'costs', label: 'Estimated vs Actual Costs', desc: 'Variance analysis per assignment', icon: FileBarChart },
   { key: 'completed', label: 'Completed Work & Documents', desc: 'Handover-ready completed assignments', icon: FileSpreadsheet },
   { key: 'advances', label: 'Labour Advance Payments', desc: 'Advances given, recovered and outstanding balances', icon: FileBarChart },
+  { key: 'consolidated-payroll', label: 'Consolidated Payroll Register', desc: '4-sheet payroll workbook: summary, monthly split, ledger, attendance', icon: FileSpreadsheet },
 ]
 
 export default function Reports() {

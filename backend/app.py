@@ -17,6 +17,11 @@ from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 import pymupdf
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.platypus import HRFlowable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+import print_theme as pt
 
 from models import (
     db, User, Division, Labourer, WorkOrder, Assignment, Material,
@@ -44,7 +49,7 @@ import declaration_workspace
 import certificate_workspace
 import measurement_workspace
 import shutdown_workspace
-from reports import build_excel_report, build_pdf_report, build_assignment_workbook, build_payroll_workbook, build_labour_wise_salary_workbook, build_work_order_workbook, build_material_movement_workbook, build_mcs_pdf, build_mb_bill_pdf, build_smb_pdf, build_abstract_pdf, build_declaration_pdf, build_certificate_pdf, build_details_of_measurement_pdf, build_tax_invoice_pdf, build_material_return_pdf, build_shutdown_form_pdf, amount_in_words_inr
+from reports import build_excel_report, build_pdf_report, build_assignment_workbook, build_payroll_workbook, build_labour_wise_salary_workbook, build_consolidated_payroll_workbook, build_work_order_workbook, build_material_movement_workbook, build_mcs_pdf, build_mb_bill_pdf, build_smb_pdf, build_abstract_pdf, build_declaration_pdf, build_certificate_pdf, build_details_of_measurement_pdf, build_tax_invoice_pdf, build_material_return_pdf, build_shutdown_form_pdf, amount_in_words_inr, official_styles, official_table_style, official_canvasmaker, _mcs_xml
 
 BASE_DIR = Path(__file__).resolve().parent
 UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR") or (BASE_DIR / "uploads")).resolve()
@@ -2753,6 +2758,8 @@ def build_payroll_period_lines(start, end, filters=None):
     statuses = [row.status for row in settlements.values() if row]
     status = statuses[0] if len(set(statuses)) == 1 and statuses else ("mixed" if statuses else "new")
     settlement_id = None
+    month_keys = [f"{year:04d}-{mo:02d}" for year, mo, _key, _s, _e, _full in payroll_mod.iter_month_spans(start, end)]
+    month_items = [{"key": key, "label": month_label_text(key)} for key in month_keys]
     if start.year == end.year and start.month == end.month:
         settlement = settlements.get(f"{start.year:04d}-{start.month:02d}")
         settlement_id = settlement.id if settlement else None
@@ -2768,7 +2775,302 @@ def build_payroll_period_lines(start, end, filters=None):
         "totals": totals,
         "warnings": warnings,
         "labourers": labourer_opts,
+        "months": month_items,
     }
+
+
+def month_label_text(month_key):
+    try:
+        year, month = [int(part) for part in str(month_key)[:7].split("-")]
+        return date(year, month, 1).strftime("%b %Y")
+    except Exception:
+        return str(month_key)
+
+
+def build_consolidated_payroll_payload(start, end, filters=None):
+    """Build the full consolidated register payload for exports and the /reports card."""
+    base = build_payroll_period_lines(start, end, filters)
+    lines = base.get("lines") or []
+    months = base.get("months") or []
+    month_keys = [m["key"] for m in months]
+    month_ctx_map = {}
+    if len(month_keys) > 1:
+        context, _settlements = payroll_month_context(start, end)
+        selected = []
+        for line in lines:
+            labourer = db.session.get(Labourer, line.get("labourer_id"))
+            if not labourer:
+                continue
+            labourer_ctx = {}
+            for year, month, key, _os, _oe, full in payroll_mod.iter_month_spans(start, end):
+                ctx = context.get(key) or {}
+                stored = (ctx.get("stored_map") or {}).get(labourer.id)
+                labourer_ctx[key] = {
+                    "settlement_id": ctx.get("settlement_id"),
+                    "overrides": (stored or {}).get("overrides") or {},
+                    "stored": stored,
+                }
+            month_rows = []
+            for year, month, key, _os, _oe, full in payroll_mod.iter_month_spans(start, end):
+                if not full:
+                    month_rows.append({"key": key, "net_payable": 0.0, "paid_amount": 0.0})
+                    continue
+                month_start, month_end = payroll_mod.month_bounds(year, month)
+                chunk = payroll_mod.preview_labourer_range(labourer, month_start, month_end, labourer_ctx)
+                if not chunk:
+                    month_rows.append({"key": key, "net_payable": 0.0, "paid_amount": 0.0})
+                    continue
+                month_rows.append({
+                    "key": key,
+                    "net_payable": payroll_mod.money(chunk.get("net_payable")),
+                    "paid_amount": payroll_mod.money(chunk.get("paid_amount")),
+                })
+            selected.append({
+                "labour_code": line.get("labour_code") or "",
+                "labourer_name": line.get("labourer_name") or "",
+                "labourer_id": line.get("labourer_id"),
+                "months": month_rows,
+            })
+        month_ctx_map["monthly_breakdown"] = selected
+    else:
+        month_ctx_map["monthly_breakdown"] = []
+
+    ledger = []
+    attendance_log = []
+    qty_log = []
+    for line in lines:
+        code = line.get("labour_code") or ""
+        name = line.get("labourer_name") or ""
+        for adv in line.get("period_advances") or []:
+            ledger.append({
+                "date": adv.get("advance_date"),
+                "labour_code": code,
+                "labourer_name": name,
+                "entry_type": "Advance Given",
+                "amount": payroll_mod.money(adv.get("amount")),
+                "mode": adv.get("payment_method") or "Cash",
+                "reference": " · ".join(x for x in [adv.get("advance_code"), adv.get("reference_number"), adv.get("notes")] if x),
+                "sort": adv.get("advance_date") or "",
+            })
+        for rec in (line.get("period_recoveries") or line.get("recoveries") or []):
+            if rec.get("reversed_at"):
+                continue
+            ledger.append({
+                "date": rec.get("created_at"),
+                "labour_code": code,
+                "labourer_name": name,
+                "entry_type": "Advance Recovered",
+                "amount": payroll_mod.money(rec.get("amount")),
+                "mode": "Payroll",
+                "reference": " · ".join(x for x in [rec.get("advance_code"), rec.get("settlement_month")] if x),
+                "sort": rec.get("created_at") or "",
+            })
+        for pay in line.get("payments") or []:
+            ledger.append({
+                "date": pay.get("payment_date"),
+                "labour_code": code,
+                "labourer_name": name,
+                "entry_type": "Salary Payment",
+                "amount": payroll_mod.money(pay.get("amount")),
+                "mode": pay.get("method") or "Cash",
+                "reference": " · ".join(x for x in [pay.get("reference_number"), pay.get("notes"), pay.get("created_by")] if x),
+                "sort": pay.get("payment_date") or "",
+            })
+        ot_by_date = {d.get("work_date"): d for d in (line.get("overtime_details") or [])}
+        for day in line.get("attendance_days") or []:
+            work_date = day.get("work_date")
+            ot = ot_by_date.get(work_date) or {}
+            attendance_log.append({
+                "work_date": work_date,
+                "labour_code": code,
+                "labourer_name": name,
+                "status": day.get("status") or "",
+                "hours_worked": day.get("hours_worked") or 0,
+                "overtime_hours": day.get("overtime_hours") or ot.get("overtime_hours") or 0,
+                "overtime_approved": bool(day.get("overtime_approved") or ot.get("overtime_approved")),
+                "notes": day.get("notes") or "",
+            })
+        for item in line.get("selected_assignments") or line.get("work_items") or []:
+            work_date = item.get("work_date")
+            if work_date and (work_date < start.isoformat() or work_date > end.isoformat()):
+                if not item.get("in_period"):
+                    continue
+            qty_log.append({
+                "work_date": work_date,
+                "labour_code": code,
+                "labourer_name": name,
+                "assignment_code": item.get("assignment_code") or "",
+                "order_number": item.get("order_number") or "",
+                "project_description": item.get("project_description") or "",
+                "quantity": item.get("quantity") or 0,
+                "unit": item.get("unit") or "",
+                "rate_per_unit": item.get("rate_per_unit") or 0,
+                "amount": item.get("amount") or 0,
+                "remarks": item.get("remarks") or "",
+            })
+    ledger.sort(key=lambda e: (e.get("sort") or "", e.get("entry_type") or ""))
+    attendance_log.sort(key=lambda e: (e.get("work_date") or "", e.get("labourer_name") or ""))
+    qty_log.sort(key=lambda e: (e.get("work_date") or "", e.get("labourer_name") or ""))
+    base.update({
+        "ledger": ledger,
+        "attendance_log": attendance_log,
+        "qty_log": qty_log,
+        **month_ctx_map,
+    })
+    return base
+
+
+def build_consolidated_payroll_pdf(payload, meta):
+    """A4 landscape consolidated register with teal header, totals, signatures and page numbers."""
+    lines = payload.get("lines") or []
+    headers, rows = payroll_register_table(lines)
+    buf = io.BytesIO()
+    pagesize = landscape(A4)
+    generated = meta.get("generated") or datetime.now().strftime("%d-%m-%Y %H:%M")
+    doc = SimpleDocTemplate(
+        buf, pagesize=pagesize,
+        leftMargin=20, rightMargin=20, topMargin=20, bottomMargin=34,
+        title="Consolidated Payroll Register",
+    )
+    styles = official_styles()
+    body_font, bold_font = pt.active_fonts()
+    cell_style = ParagraphStyle(
+        "PayCell", parent=styles["cell"], fontName=body_font, fontSize=6.6, leading=8.2,
+    )
+    cell_r = ParagraphStyle("PayCellR", parent=cell_style, alignment=2)
+    head_style = ParagraphStyle(
+        "PayHead", parent=styles["head"], fontName=bold_font, fontSize=6.4, leading=7.8,
+    )
+    title_style = ParagraphStyle("PayTitle", parent=styles["title"], fontName=bold_font, fontSize=14, leading=17)
+    party_style = ParagraphStyle("PayParty", parent=styles["party"], fontName=bold_font, fontSize=10.5, leading=13)
+    sub_style = ParagraphStyle("PaySub", parent=styles["subtitle"], fontName=body_font, fontSize=8, leading=10)
+    meta_style = ParagraphStyle("PayMeta", parent=styles["meta"], fontName=body_font, fontSize=7.8, leading=10)
+    sig_style = ParagraphStyle("PaySig", parent=styles["sig"], fontName=bold_font, fontSize=8.4, leading=11)
+    money_idx = {i for i, h in enumerate(headers) if "(INR)" in h}
+    number_idx = {i for i, h in enumerate(headers) if h in ("Present / Qty", "OT Hrs")}
+
+    def fmt_row(row):
+        cells = []
+        for i, value in enumerate(row):
+            if value in (None, ""):
+                text = ""
+            elif i in money_idx and isinstance(value, (int, float)):
+                text = f"{value:,.2f}"
+            elif i in number_idx and isinstance(value, (int, float)):
+                text = f"{value:g}"
+            else:
+                text = str(value)
+            cells.append(Paragraph(_mcs_xml(text), cell_r if i in money_idx or i in number_idx else cell_style))
+        return cells
+
+    elements = [Paragraph(_mcs_xml("CONSOLIDATED PAYROLL REGISTER"), title_style)]
+    company = meta.get("company_name") or ""
+    if company:
+        elements.append(Paragraph(_mcs_xml(company), party_style))
+    contact = "   |   ".join(x for x in [meta.get("company_phone"), meta.get("company_email")] if x)
+    if contact:
+        elements.append(Paragraph(_mcs_xml(contact), sub_style))
+    period = f"Period: {meta.get('from') or ''} to {meta.get('to') or ''}"
+    months = payload.get("months") or []
+    status_text = meta.get("status_text")
+    if not status_text:
+        status = payload.get("status") or "new"
+        status_text = "Consolidated Report" if len(months) > 1 else {
+            "finalized": "Finalized", "reviewed": "Reviewed", "draft": "Draft", "new": "Draft",
+        }.get(str(status).lower(), str(status).title())
+    elements.append(Paragraph(
+        _mcs_xml(f"{period}   |   Status: {status_text}   |   Generated: {generated}   |   Records: {len(rows)}"),
+        meta_style,
+    ))
+    elements.append(HRFlowable(width="100%", thickness=0.7, color=pt.TEAL, spaceBefore=2, spaceAfter=7))
+
+    data = [[Paragraph(_mcs_xml(h), head_style) for h in headers]]
+    for row in rows:
+        data.append(fmt_row(row))
+    total_cells = [""] * len(headers)
+
+    def total_for(idx):
+        return sum((row[idx] or 0) for row in rows if isinstance(row[idx], (int, float)))
+
+    total_cells[0] = f"TOTAL ({len(rows)})"
+    for idx in money_idx:
+        total_cells[idx] = f"{total_for(idx):,.2f}"
+    total_row = []
+    for i, value in enumerate(total_cells):
+        total_row.append(Paragraph(_mcs_xml(value), ParagraphStyle(
+            "PayTotal", parent=cell_r if i in money_idx else cell_style, fontName=bold_font, fontSize=6.2,
+        )))
+    data.append(total_row)
+
+    available = pagesize[0] - 40
+    weights = [
+        0.86, 1.05, 0.74, 0.70, 0.66, 0.42, 0.80, 0.68, 0.72, 0.80, 0.76,
+        0.74, 0.86, 0.80, 0.74, 0.86, 0.80, 0.86, 0.62,
+    ]
+    total_weight = sum(weights) or 1
+    col_widths = [available * w / total_weight for w in weights]
+    table = Table(data, colWidths=col_widths, repeatRows=1, splitByRow=1)
+    style = official_table_style(header_rows=1, font_size=6.6, row_count=len(data))
+    style.add("BACKGROUND", (0, 0), (-1, 0), pt.TEAL)
+    style.add("TEXTCOLOR", (0, 0), (-1, 0), colors.white)
+    style.add("ALIGN", (0, 1), (-1, -1), "LEFT")
+    style.add("VALIGN", (0, 0), (-1, -1), "MIDDLE")
+    for idx in money_idx:
+        style.add("ALIGN", (idx, 1), (idx, -1), "RIGHT")
+    style.add("BACKGROUND", (0, -1), (-1, -1), pt.TEAL_SOFT)
+    style.add("LINEABOVE", (0, -1), (-1, -1), 0.8, pt.TEAL)
+    style.add("FONTNAME", (0, -1), (-1, -1), bold_font)
+    style.add("LEFTPADDING", (0, 0), (-1, -1), 2.5)
+    style.add("RIGHTPADDING", (0, 0), (-1, -1), 2.5)
+    style.add("TOPPADDING", (0, 1), (-1, -1), 2.4)
+    style.add("BOTTOMPADDING", (0, 1), (-1, -1), 2.4)
+    table.setStyle(style)
+    elements.append(table)
+
+    if not rows:
+        elements.append(Spacer(1, 10))
+        elements.append(Paragraph("No payroll records for the selected period.", styles["empty"]))
+
+    elements.append(Spacer(1, 18))
+    sign_pairs = [
+        ("Prepared By / Accountant", "Signature: ______________    Date: __________"),
+        ("Proprietor / Authorised Signatory", "Signature: ______________    Date: __________"),
+    ]
+    sig_data = [[
+        Paragraph(_mcs_xml(label), sig_style),
+        Paragraph(_mcs_xml(hint), sig_style),
+    ] for label, hint in sign_pairs]
+    sig_table = Table(sig_data, colWidths=[available * 0.48, available * 0.48])
+    sig_table.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 16),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+        ("LINEABOVE", (0, 0), (0, 0), 0.6, pt.TEAL),
+        ("LINEABOVE", (1, 0), (1, 0), 0.6, pt.TEAL),
+        ("LINEABOVE", (0, 1), (0, 1), 0.6, pt.TEAL),
+        ("LINEABOVE", (1, 1), (1, 1), 0.6, pt.TEAL),
+    ]))
+    elements.append(sig_table)
+
+    footer_meta = {
+        "generated": generated,
+        "document": "Consolidated Payroll Register",
+        "order": "",
+        "left": 20,
+        "right_m": 20,
+        "rule": True,
+        "rule_color": pt.GRID,
+        "color": pt.MUTED,
+        "font": body_font,
+        "font_size": 7.5,
+        "left_text": f"Generated: {generated}",
+        "center_text": f"Consolidated Payroll Register   |   Period: {meta.get('from') or ''} to {meta.get('to') or ''}   |   Status: {status_text}",
+        "right_template": "Page {page} of {total}",
+    }
+    doc.build(elements, canvasmaker=official_canvasmaker(footer_meta, pagesize))
+    buf.seek(0)
+    return buf
 
 
 def refresh_draft_settlement_for_date(work_date):
@@ -3513,7 +3815,7 @@ def payroll_export():
         start, end = resolve_payroll_period(request.args)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
-    payload = build_payroll_period_lines(start, end, {
+    payload = build_consolidated_payroll_payload(start, end, {
         "labourer_id": request.args.get("labourer_id"),
         "salary_type": request.args.get("salary_type"),
         "payment_status": request.args.get("payment_status"),
@@ -3521,19 +3823,18 @@ def payroll_export():
     })
     meta = {
         **company_meta(),
-        "from": start.isoformat(),
-        "to": end.isoformat(),
+        "from": start.strftime("%d-%m-%Y"),
+        "to": end.strftime("%d-%m-%Y"),
+        "period_text": f"{start.strftime('%d-%m-%Y')} to {end.strftime('%d-%m-%Y')}",
         "generated": datetime.now().strftime("%d-%m-%Y %H:%M"),
     }
     fmt = (request.args.get("format") or "excel").lower()
     if fmt == "pdf":
-        headers, rows = payroll_register_table(payload.get("lines") or [])
-        meta["date_basis"] = f"{start.strftime('%d-%m-%Y')} to {end.strftime('%d-%m-%Y')}"
-        buf = build_pdf_report("Consolidated Payroll Register", headers, rows, meta)
+        buf = build_consolidated_payroll_pdf(payload, meta)
         filename = f"Consolidated_Payroll_Register_{start.isoformat()}_to_{end.isoformat()}.pdf"
         return send_file(buf, as_attachment=True, download_name=filename, mimetype="application/pdf")
-    buf = build_labour_wise_salary_workbook(payload, meta)
-    filename = f"Labour_Wise_Salary_Report_{start.isoformat()}_to_{end.isoformat()}.xlsx"
+    buf = build_consolidated_payroll_workbook(payload, meta)
+    filename = f"Consolidated_Payroll_Register_{start.isoformat()}_to_{end.isoformat()}.xlsx"
     return send_file(buf, as_attachment=True, download_name=filename,
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
@@ -11091,6 +11392,7 @@ REPORTS = {
     "costs": "Estimated versus Actual Costs",
     "completed": "Completed Work and Documentation",
     "advances": "Labour Advance Payments",
+    "consolidated-payroll": "Consolidated Payroll Register",
 }
 
 
@@ -11437,6 +11739,37 @@ def report_rows(kind):
             "Payment Method", "Reference", "Status", "Remarks", "Settlement periods", "Recorded by",
         ]
         title = "Labour Advance Payments"
+
+    elif kind == "consolidated-payroll":
+        try:
+            start, end = resolve_payroll_period(a)
+        except ValueError as exc:
+            abort(400, description=str(exc))
+        payload = build_consolidated_payroll_payload(start, end, {
+            "labourer_id": str(labourer_id) if labourer_id else a.get("labourer_id") or "",
+            "salary_type": a.get("salary_type") or "",
+            "payment_status": a.get("payment_status") or "",
+            "search": a.get("search") or "",
+        })
+        headers, rows = payroll_register_table(payload.get("lines") or [])
+        title = "Consolidated Payroll Register"
+        company = company_meta()
+        month_items = payload.get("months") or []
+        status_raw = str(payload.get("status") or "new").lower()
+        status_text = "Consolidated Report" if len(month_items) > 1 else {
+            "finalized": "Finalized", "reviewed": "Reviewed",
+        }.get(status_raw, "Draft")
+        meta = {
+            "from": start.strftime("%d-%m-%Y"),
+            "to": end.strftime("%d-%m-%Y"),
+            "period_text": f"{start.strftime('%d-%m-%Y')} to {end.strftime('%d-%m-%Y')}",
+            "status_text": status_text,
+            "months": month_items,
+            "totals": payload.get("totals") or {},
+            "generated": datetime.now().strftime("%d-%m-%Y %H:%M"),
+            **company,
+        }
+        return title, headers, rows, meta
     else:
         abort(404)
 
@@ -11462,6 +11795,13 @@ def report_preview():
     numeric_cols = [i for i, h in enumerate(headers) if any(k in h for k in numeric_keywords)]
     currency_cols = [i for i, h in enumerate(headers)
                      if any(k in h for k in currency_keywords) and "Qty" not in h]
+    if kind == "consolidated-payroll":
+        numeric_cols = [i for i, h in enumerate(headers) if h in {
+            "Present / Qty", "OT Hrs", "Base (INR)", "OT Pay (INR)", "Additions (INR)", "Gross (INR)",
+            "Opening Adv (INR)", "Adv Given (INR)", "Adv Deducted (INR)", "Closing Adv (INR)",
+            "Other Ded. (INR)", "Net Payable (INR)", "Already Paid (INR)", "Balance Payable (INR)",
+        }]
+        currency_cols = [i for i in numeric_cols if headers[i] != "Present / Qty"]
     totals = None
     if numeric_cols and rows:
         totals = []
@@ -11491,6 +11831,26 @@ def report_export():
     title, headers, rows, meta = report_rows(kind)
     stamp = datetime.now().strftime("%Y%m%d-%H%M")
     filename = f"{kind}-{stamp}.{'xlsx' if fmt == 'excel' else 'pdf'}"
+    if kind == "consolidated-payroll":
+        try:
+            start, end = resolve_payroll_period(request.args)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        payload = build_consolidated_payroll_payload(start, end, {
+            "labourer_id": request.args.get("labourer_id") or "",
+            "salary_type": request.args.get("salary_type") or "",
+            "payment_status": request.args.get("payment_status") or "",
+            "search": request.args.get("search") or "",
+        })
+        if fmt == "excel":
+            buf = build_consolidated_payroll_workbook(payload, meta)
+            mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            filename = f"Consolidated_Payroll_Register_{start.isoformat()}_to_{end.isoformat()}.xlsx"
+        else:
+            buf = build_consolidated_payroll_pdf(payload, meta)
+            mime = "application/pdf"
+            filename = f"Consolidated_Payroll_Register_{start.isoformat()}_to_{end.isoformat()}.pdf"
+        return send_file(buf, as_attachment=True, download_name=filename, mimetype=mime)
     if fmt == "excel":
         buf = build_excel_report(title, headers, rows, meta)
         mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
