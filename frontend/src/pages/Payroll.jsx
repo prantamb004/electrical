@@ -183,6 +183,36 @@ const lineRemaining = (line) => money(Math.max(0, money(line?.net_payable) - mon
 
 const lineCanPay = (line) => lineRemaining(line) > 0
 
+const lineKey = (line) => String(line?.id || line?.labourer_id || '')
+
+const paymentDigest = async (text) => {
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle) {
+      const bytes = new TextEncoder().encode(text)
+      const hash = await crypto.subtle.digest('SHA-256', bytes)
+      return Array.from(new Uint8Array(hash)).slice(0, 16).map((b) => b.toString(16).padStart(2, '0')).join('')
+    }
+  } catch { /* fall through to deterministic fallback */ }
+  let a = 2166136261
+  for (let i = 0; i < text.length; i += 1) {
+    a ^= text.charCodeAt(i)
+    a = Math.imul(a, 16777619)
+  }
+  return `k${(a >>> 0).toString(16)}`
+}
+
+const bulkIdempotencyKeys = async (settlementId, items, shared, nonce) => {
+  const keys = {}
+  for (const item of items) {
+    const seed = [
+      'bulk', nonce || '', settlementId, item.line_id, item.labourer_id, item.amount,
+      shared.payment_date, shared.method, shared.reference_number, shared.notes,
+    ].join('|')
+    keys[item.line_id] = await paymentDigest(seed)
+  }
+  return keys
+}
+
 const linePaymentStatus = (line) => {
   const net = money(line?.net_payable)
   const paid = money(line?.paid_amount)
@@ -202,15 +232,15 @@ const sheetStatusTone = (status, remaining) => {
   return statusTone(status)
 }
 
-const PAY_LEFT = [
-  { key: 'expand', width: 34, label: '' },
-  { key: 'id', width: 88, label: 'ID' },
-  { key: 'labourer', width: 176, label: 'Labourer' },
+const PAY_LOCKED_LEFT = [
+  { key: 'select', width: 36, label: '' },
+  { key: 'expand', width: 32, label: '' },
+  { key: 'labourer', width: 155, label: 'Labourer' },
+]
+const PAY_SCROLL = [
   { key: 'type', width: 104, label: 'Type' },
   { key: 'rate', width: 104, label: 'Rate' },
-]
-const PAY_MIDDLE = [
-  { key: 'work', width: 92, label: 'Present / Qty', group: 'work', align: 'num' },
+  { key: 'work', width: 104, label: 'Present / Qty', group: 'work', align: 'num' },
   { key: 'ot_hours', width: 68, label: 'OT Hrs', group: 'work', align: 'num' },
   { key: 'base', width: 96, label: 'Base', group: 'earn', align: 'num' },
   { key: 'ot_pay', width: 90, label: 'OT Pay', group: 'earn', align: 'num' },
@@ -219,31 +249,44 @@ const PAY_MIDDLE = [
   { key: 'adv_given', width: 94, label: 'Adv Given', group: 'recover', align: 'num' },
   { key: 'adv_deducted', width: 102, label: 'Adv Deducted', group: 'recover', align: 'num' },
   { key: 'other_ded', width: 92, label: 'Other Ded.', group: 'recover', align: 'num' },
-  { key: 'closing_adv', width: 102, label: 'Closing Adv Due', group: 'recover', align: 'num' },
-]
-const PAY_RIGHT = [
-  { key: 'net', width: 108, label: 'Net Payable' },
-  { key: 'paid', width: 96, label: 'Already Paid' },
-  { key: 'balance', width: 110, label: 'Balance Payable' },
+  { key: 'closing_adv', width: 116, label: 'Closing Adv Due', group: 'recover', align: 'num' },
+  { key: 'net', width: 108, label: 'Net Payable', align: 'num' },
+  { key: 'paid', width: 105, label: 'Already Paid', align: 'num' },
   { key: 'status', width: 104, label: 'Status' },
-  { key: 'actions', width: 118, label: 'Actions' },
 ]
+const PAY_LOCKED_RIGHT = [
+  { key: 'balance', width: 115, label: 'Balance Payable', align: 'num' },
+  { key: 'actions', width: 96, label: 'Actions' },
+]
+const PAY_COLS = [...PAY_LOCKED_LEFT, ...PAY_SCROLL, ...PAY_LOCKED_RIGHT]
 const PAY_LEFT_OFFSETS = (() => {
   const map = {}
   let left = 0
-  PAY_LEFT.forEach((col) => { map[col.key] = left; left += col.width })
+  PAY_LOCKED_LEFT.forEach((col) => { map[col.key] = left; left += col.width })
   return map
 })()
 const PAY_RIGHT_OFFSETS = (() => {
   const map = {}
   let right = 0
-  ;[...PAY_RIGHT].reverse().forEach((col) => { map[col.key] = right; right += col.width })
+  ;[...PAY_LOCKED_RIGHT].reverse().forEach((col) => { map[col.key] = right; right += col.width })
   return map
 })()
-const PAY_LEFT_WIDTH = PAY_LEFT.reduce((sum, col) => sum + col.width, 0)
-const PAY_RIGHT_WIDTH = PAY_RIGHT.reduce((sum, col) => sum + col.width, 0)
-const PAY_TABLE_WIDTH = PAY_LEFT_WIDTH + PAY_MIDDLE.reduce((sum, col) => sum + col.width, 0) + PAY_RIGHT_WIDTH
-const PAY_SHEET_COLS = PAY_LEFT.length + PAY_MIDDLE.length + PAY_RIGHT.length
+const PAY_LEFT_WIDTH = PAY_LOCKED_LEFT.reduce((sum, col) => sum + col.width, 0)
+const PAY_RIGHT_WIDTH = PAY_LOCKED_RIGHT.reduce((sum, col) => sum + col.width, 0)
+const PAY_TABLE_WIDTH = PAY_COLS.reduce((sum, col) => sum + col.width, 0)
+const PAY_SHEET_COLS = PAY_COLS.length
+const PAY_CSS_VARS = (() => {
+  const vars = { '--pay-w-left': `${PAY_LEFT_WIDTH}px`, '--pay-w-right': `${PAY_RIGHT_WIDTH}px` }
+  PAY_LOCKED_LEFT.forEach((col) => {
+    vars[`--pay-l-${col.key}`] = `${PAY_LEFT_OFFSETS[col.key]}px`
+    vars[`--pay-w-${col.key}`] = `${col.width}px`
+  })
+  PAY_LOCKED_RIGHT.forEach((col) => {
+    vars[`--pay-r-${col.key}`] = `${PAY_RIGHT_OFFSETS[col.key]}px`
+    vars[`--pay-w-${col.key}`] = `${col.width}px`
+  })
+  return vars
+})()
 const PAY_SHEET_FILTERS = [
   { key: 'balanceDue', label: 'Balance Due Only' },
   { key: 'salary:monthly', label: 'Monthly Salary' },
@@ -256,7 +299,7 @@ const PAY_SHEET_FILTERS = [
 ]
 const PAY_VIEW_KEY = 'sep_payroll_view'
 
-function PayrollRowMenu({ line, canRun, onView, onAdjust, onOvertime, onPay }) {
+function PayrollRowMenu({ line, canRun, onView, onAdjust, onOvertime, onPay, onPayslip }) {
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState({ top: 0, left: 0 })
   const btnRef = useRef(null)
@@ -264,14 +307,14 @@ function PayrollRowMenu({ line, canRun, onView, onAdjust, onOvertime, onPay }) {
   const canEditLine = !!line?.id && !!canRun
   const editTitle = !canRun ? 'Switch to a single month to record payments or finalize' : (line?.id ? '' : 'Prepare payroll for this month first')
   const hasOt = line?.salary_type !== 'other' && (line?.overtime_details || []).length > 0
-  const itemCount = 3 + (hasOt ? 1 : 0)
-  const menuH = itemCount * 36 + 18
+  const itemCount = 4 + (hasOt ? 1 : 0)
+  const menuH = itemCount * 36 + 26
 
   const place = () => {
     const btn = btnRef.current
     if (!btn) return
     const rect = btn.getBoundingClientRect()
-    const menuW = 196
+    const menuW = 216
     const left = Math.max(8, Math.min(rect.right - menuW, window.innerWidth - menuW - 8))
     const below = rect.bottom + 6
     const top = below + menuH > window.innerHeight - 8 ? Math.max(8, rect.top - menuH - 6) : below
@@ -320,6 +363,9 @@ function PayrollRowMenu({ line, canRun, onView, onAdjust, onOvertime, onPay }) {
           <button type="button" role="menuitem" className="row-menu-item" onClick={choose(onView)}>
             <Eye size={15} /> View / Salary Slip
           </button>
+          <button type="button" role="menuitem" className="row-menu-item" onClick={choose(onPayslip)}>
+            <Printer size={15} /> Payslip (PDF / Print)
+          </button>
           <button type="button" role="menuitem" className="row-menu-item"
             disabled={!canEditLine} title={editTitle} onClick={choose(onAdjust)}>
             <Pencil size={15} /> Adjust / Deductions
@@ -343,10 +389,11 @@ function PayrollRowMenu({ line, canRun, onView, onAdjust, onOvertime, onPay }) {
 }
 
 function PayrollExcelRow({
-  line, index, expanded, tab, canRun, onToggle, onTab, onView, onAdjust, onOvertime, onPay,
+  line, index, expanded, tab, canRun, selected, onSelect, onToggle, onTab, onView, onAdjust, onOvertime, onPay, onPayslip,
 }) {
   const key = line.id || line.labourer_id
   const remaining = lineRemaining(line)
+  const selectable = Boolean(canRun && line.id && remaining > 0)
   const payStatus = linePaymentStatus(line)
   const isOther = line.salary_type === 'other'
   const closingAdvance = money(line.closing_advance ?? line.remaining_advance)
@@ -365,22 +412,29 @@ function PayrollExcelRow({
 
   const leftCell = (colKey, content, extraClass = '') => (
     <td key={colKey}
-      className={`pay-x-sticky pay-x-left ${colKey === 'rate' ? 'pay-x-sticky-edge-left' : ''} ${extraClass}`}
-      style={{ left: PAY_LEFT_OFFSETS[colKey] }}>
+      className={`pay-x-sticky pay-x-left pay-x-l-${colKey} ${colKey === 'labourer' ? 'pay-x-sticky-edge-left' : ''} ${extraClass}`}>
       {content}
     </td>
   )
   const rightCell = (colKey, content, extraClass = '') => (
     <td key={colKey}
-      className={`pay-x-sticky pay-x-right ${colKey === 'net' ? 'pay-x-sticky-edge-right' : ''} ${extraClass}`}
-      style={{ right: PAY_RIGHT_OFFSETS[colKey] }}>
+      className={`pay-x-sticky pay-x-right pay-x-r-${colKey} ${colKey === 'balance' ? 'pay-x-sticky-edge-right' : ''} ${extraClass}`}>
       {content}
     </td>
   )
 
   return (
     <>
-      <tr className={`pay-x-row ${index % 2 === 1 ? 'is-alt' : ''} ${expanded ? 'is-expanded' : ''}`}>
+      <tr className={`pay-x-row ${index % 2 === 1 ? 'is-alt' : ''} ${expanded ? 'is-expanded' : ''} ${selected ? 'is-selected' : ''}`}>
+        {leftCell('select', (
+          <input type="checkbox" className="pay-x-check" checked={!!selected} disabled={!selectable}
+            aria-label={`Select ${line.labourer_name} for bulk payment`}
+            title={selectable
+              ? 'Select for bulk payment'
+              : (!canRun ? 'Switch to a single month to record payments' : 'No balance payable to select')}
+            onClick={(e) => e.stopPropagation()}
+            onChange={() => onSelect(key, !selected)} />
+        ))}
         {leftCell('expand', (
           <button type="button" className="pay-x-expand-btn"
             aria-label={expanded ? 'Collapse row details' : 'Expand row details'}
@@ -389,19 +443,22 @@ function PayrollExcelRow({
             {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
           </button>
         ))}
-        {leftCell('id', <span className="mono pay-x-id">{line.labour_code}</span>)}
         {leftCell('labourer', (
           <div className="pay-x-name">
             <strong title={line.labourer_name}>{line.labourer_name}</strong>
-            <small>{line.category}</small>
+            <small>
+              <span className="mono pay-x-id">{line.labour_code}</span>
+              <span className="pay-x-name-sep"> · </span>
+              <span>{line.category}</span>
+            </small>
           </div>
         ))}
-        {leftCell('type', (
+        <td>
           <Badge tone={line.salary_type === 'monthly' ? 'info' : isOther ? 'violet' : 'neutral'}>
             {isOther ? 'Qty × rate' : salaryTypeLabel(line.salary_type)}
           </Badge>
-        ))}
-        {leftCell('rate', <span className="pay-x-rate" title={rateText}>{rateText}</span>)}
+        </td>
+        <td><span className="pay-x-rate" title={rateText}>{rateText}</span></td>
 
         <td className="pay-x-num">{workLabel}</td>
         <td className="pay-x-num">{isOther ? '—' : (line.overtime_hours || 0)}</td>
@@ -417,14 +474,14 @@ function PayrollExcelRow({
         <td className="pay-x-num">{inr(line.other_deductions)}</td>
         <td className="pay-x-num">{inr(closingAdvance)}</td>
 
-        {rightCell('net', <strong>{inr(line.net_payable)}</strong>, 'pay-x-num')}
-        {rightCell('paid', inr(line.paid_amount), 'pay-x-num')}
+        <td className="pay-x-num">{inr(line.net_payable)}</td>
+        <td className="pay-x-num">{inr(line.paid_amount)}</td>
+        <td className="pay-x-num">
+          <Badge tone={sheetStatusTone(payStatus, remaining)}>{payStatus}</Badge>
+        </td>
         {rightCell('balance',
           <strong className={remaining > 0 ? 'pay-x-due' : 'pay-x-zero'}>{inr(remaining)}</strong>,
           'pay-x-num')}
-        {rightCell('status', (
-          <Badge tone={sheetStatusTone(payStatus, remaining)}>{payStatus}</Badge>
-        ))}
         {rightCell('actions', (
           <div className="pay-x-actions">
             {remaining > 0 && line.id && canRun && (
@@ -432,7 +489,7 @@ function PayrollExcelRow({
                 onClick={() => onPay()}>Pay</button>
             )}
             <PayrollRowMenu line={line} canRun={canRun} onView={onView} onAdjust={onAdjust}
-              onOvertime={onOvertime} onPay={onPay} />
+              onOvertime={onOvertime} onPay={onPay} onPayslip={onPayslip} />
           </div>
         ))}
       </tr>
@@ -471,6 +528,10 @@ function PayrollExcelRow({
                     Payment History
                   </button>
                 </div>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={onPayslip}
+                  title="Open printable salary slip with payment summary">
+                  <Printer size={13} /> Payslip
+                </button>
               </div>
 
               {tab === 'attendance' && (
@@ -639,8 +700,12 @@ function PayrollExcelRow({
 }
 
 function PayrollExcelSheet({
-  lines, totals, expanded, tabs, canRun, onToggleRow, onTab, onView, onAdjust, onOvertime, onPay,
+  lines, totals, expanded, tabs, canRun, selectedKeys, onSelectRow, onSelectAll, onToggleRow, onTab,
+  onView, onAdjust, onOvertime, onPay, onPayslip,
 }) {
+  const selectableLines = lines.filter((l) => l.id && lineRemaining(l) > 0)
+  const allSelectableSelected = canRun && selectableLines.length > 0 && selectableLines.every((l) => selectedKeys.has(String(l.id)))
+  const someSelected = canRun && selectableLines.some((l) => selectedKeys.has(String(l.id)))
   const sum = (fn) => lines.reduce((s, l) => s + (Number(fn(l)) || 0), 0)
   const footer = {
     work: sum((l) => (l.salary_type === 'other' ? 0 : (l.present_days ?? l.payable_days ?? 0))),
@@ -659,63 +724,64 @@ function PayrollExcelSheet({
   }
   const leftTh = (col) => (
     <th key={col.key}
-      className={`pay-x-sticky pay-x-left ${col.key === 'rate' ? 'pay-x-sticky-edge-left' : ''}`}
-      style={{ left: PAY_LEFT_OFFSETS[col.key] }}>
+      className={`pay-x-sticky pay-x-left pay-x-l-${col.key} ${col.key === 'labourer' ? 'pay-x-sticky-edge-left' : ''}`}>
       {col.label}
     </th>
   )
   const rightTh = (col) => (
     <th key={col.key}
-      className={`pay-x-sticky pay-x-right ${col.key === 'net' ? 'pay-x-sticky-edge-right' : ''}`}
-      style={{ right: PAY_RIGHT_OFFSETS[col.key] }}>
+      className={`pay-x-sticky pay-x-right pay-x-r-${col.key} ${col.key === 'balance' ? 'pay-x-sticky-edge-right' : ''}`}>
       {col.label}
     </th>
   )
   const leftFoot = (colKey, content) => (
     <td key={colKey}
-      className={`pay-x-sticky pay-x-left ${colKey === 'rate' ? 'pay-x-sticky-edge-left' : ''}`}
-      style={{ left: PAY_LEFT_OFFSETS[colKey] }}>
+      className={`pay-x-sticky pay-x-left pay-x-l-${colKey} ${colKey === 'labourer' ? 'pay-x-sticky-edge-left' : ''}`}>
       {content}
     </td>
   )
   const rightFoot = (colKey, content) => (
     <td key={colKey}
-      className={`pay-x-sticky pay-x-right ${colKey === 'net' ? 'pay-x-sticky-edge-right' : ''}`}
-      style={{ right: PAY_RIGHT_OFFSETS[colKey] }}>
+      className={`pay-x-sticky pay-x-right pay-x-r-${colKey} ${colKey === 'balance' ? 'pay-x-sticky-edge-right' : ''}`}>
       {content}
     </td>
   )
 
   return (
     <div className="pay-sheet-scroll">
-      <table className="pay-sheet" style={{ width: PAY_TABLE_WIDTH }}>
+      <table className="pay-sheet" style={{ ...PAY_CSS_VARS, width: PAY_TABLE_WIDTH }}>
         <colgroup>
-          {PAY_LEFT.map((col) => <col key={col.key} style={{ width: col.width }} />)}
-          {PAY_MIDDLE.map((col) => <col key={col.key} style={{ width: col.width }} />)}
-          {PAY_RIGHT.map((col) => <col key={col.key} style={{ width: col.width }} />)}
+          {PAY_COLS.map((col) => <col key={col.key} style={{ width: col.width }} />)}
         </colgroup>
         <thead>
           <tr className="pay-grp-row">
-            <th colSpan={PAY_LEFT.length} className="pay-grp-th pay-grp-identity pay-x-sticky pay-x-left"
-              style={{ left: 0, width: PAY_LEFT_WIDTH, minWidth: PAY_LEFT_WIDTH, maxWidth: PAY_LEFT_WIDTH }}>
+            <th colSpan={PAY_LOCKED_LEFT.length} className="pay-grp-th pay-grp-identity pay-grp-identity-lock pay-x-sticky pay-x-left">
               Identity
             </th>
-            <th colSpan={2} className="pay-grp-th pay-grp-work">Work / Attendance</th>
+            <th colSpan={2} className="pay-grp-th pay-grp-meta">Salary</th>
+            <th colSpan={2} className="pay-grp-th pay-grp-work">Attendance</th>
             <th colSpan={4} className="pay-grp-th pay-grp-earn">Earnings</th>
             <th colSpan={4} className="pay-grp-th pay-grp-recover">Recoveries</th>
-            <th colSpan={PAY_RIGHT.length} className="pay-grp-th pay-grp-settle pay-x-sticky pay-x-right"
-              style={{ right: 0, width: PAY_RIGHT_WIDTH, minWidth: PAY_RIGHT_WIDTH, maxWidth: PAY_RIGHT_WIDTH }}>
-              Settlement
+            <th colSpan={3} className="pay-grp-th pay-grp-settle">Settlement</th>
+            <th colSpan={PAY_LOCKED_RIGHT.length} className="pay-grp-th pay-grp-balance pay-grp-balance-lock pay-x-sticky pay-x-right">
+              Balance
             </th>
           </tr>
           <tr className="pay-col-row">
-            {PAY_LEFT.map(leftTh)}
-            {PAY_MIDDLE.map((col) => (
-              <th key={col.key} className={`pay-x-col-${col.group} ${col.align === 'num' ? 'pay-x-num' : ''}`}>
+            <th className="pay-x-check-th pay-x-check-col pay-x-sticky pay-x-left pay-x-l-select">
+              <input type="checkbox" className="pay-x-check" ref={(el) => { if (el) el.indeterminate = someSelected && !allSelectableSelected }}
+                checked={allSelectableSelected} disabled={!canRun || selectableLines.length === 0}
+                aria-label="Select all payable rows for bulk payment"
+                title={!canRun ? 'Switch to a single month to record payments' : (selectableLines.length ? 'Select all rows with balance payable' : 'No rows have balance payable')}
+                onChange={() => onSelectAll(!allSelectableSelected, selectableLines.map((l) => String(l.id)))} />
+            </th>
+            {PAY_LOCKED_LEFT.slice(1).map((col) => leftTh(col))}
+            {PAY_SCROLL.map((col) => (
+              <th key={col.key} className={`pay-x-col-${col.group || 'meta'} ${col.align === 'num' ? 'pay-x-num' : ''}`}>
                 {col.label}
               </th>
             ))}
-            {PAY_RIGHT.map(rightTh)}
+            {PAY_LOCKED_RIGHT.map((col) => rightTh(col))}
           </tr>
         </thead>
         <tbody>
@@ -724,19 +790,21 @@ function PayrollExcelSheet({
             return (
               <PayrollExcelRow key={key} line={line} index={index} canRun={canRun}
                 expanded={!!expanded[key]} tab={tabs[key] || 'attendance'}
-                onToggle={onToggleRow} onTab={onTab}
+                selected={!!line.id && selectedKeys.has(String(line.id))}
+                onSelect={onSelectRow} onToggle={onToggleRow} onTab={onTab}
                 onView={() => onView(line)} onAdjust={() => onAdjust(line)}
-                onOvertime={() => onOvertime(line)} onPay={() => onPay(line)} />
+                onOvertime={() => onOvertime(line)} onPay={() => onPay(line)}
+                onPayslip={() => onPayslip(line)} />
             )
           })}
         </tbody>
         <tfoot>
           <tr className="pay-x-total-row">
+            {leftFoot('select', '')}
             {leftFoot('expand', '')}
-            {leftFoot('id', '')}
             {leftFoot('labourer', `TOTAL · ${totals.labourer_count} labourer${totals.labourer_count === 1 ? '' : 's'}`)}
-            {leftFoot('type', '')}
-            {leftFoot('rate', '')}
+            <td />
+            <td />
             <td className="pay-x-num">{footer.work}</td>
             <td className="pay-x-num">{footer.ot_hours}</td>
             <td className="pay-x-num">{inr(footer.base)}</td>
@@ -747,10 +815,10 @@ function PayrollExcelSheet({
             <td className="pay-x-num">{inr(footer.adv_deducted)}</td>
             <td className="pay-x-num">{inr(footer.other_ded)}</td>
             <td className="pay-x-num">{inr(footer.closing_adv)}</td>
-            {rightFoot('net', inr(footer.net))}
-            {rightFoot('paid', inr(footer.paid))}
+            <td className="pay-x-num">{inr(footer.net)}</td>
+            <td className="pay-x-num">{inr(footer.paid)}</td>
+            <td className="pay-x-num">—</td>
             {rightFoot('balance', inr(footer.balance))}
-            {rightFoot('status', '—')}
             {rightFoot('actions', '')}
           </tr>
         </tfoot>
@@ -808,7 +876,16 @@ export default function Payroll() {
   const [finalizeConfirm, setFinalizeConfirm] = useState(false)
   const [reopenConfirm, setReopenConfirm] = useState(false)
   const [reloadTick, setReloadTick] = useState(0)
+  const [selectedKeys, setSelectedKeys] = useState(() => new Set())
+  const [bulkOpen, setBulkOpen] = useState(false)
+  const [bulkForm, setBulkForm] = useState({ payment_date: todayISO(), method: 'Cash', reference_number: '', notes: '' })
+  const [bulkConfirm, setBulkConfirm] = useState(false)
+  const [bulkErrors, setBulkErrors] = useState([])
+  const [payslipLine, setPayslipLine] = useState(null)
   const payKey = useRef('')
+  const bulkKey = useRef('')
+  const bulkRetryKeys = useRef({})
+  const bulkRunning = useRef(false)
 
   const setView = (next) => {
     setViewState(next)
@@ -1089,6 +1166,78 @@ export default function Payroll() {
       : `Payroll Run Mode — payments, adjustments and finalize are enabled for ${monthLabel(singleMonth || month)}.`
   const labourers = preview?.labourers || []
   const warnings = preview?.warnings || []
+  const defaultBulkDate = todayISO()
+  const bulkMethod = bulkForm.method === 'Bank' ? 'Bank Transfer' : bulkForm.method
+
+  useEffect(() => {
+    setSelectedKeys(new Set())
+    setBulkOpen(false)
+    setBulkErrors([])
+  }, [filters.from_date, filters.to_date, sheetSearch, sheetChips.balanceDue, sheetChips.salary, sheetChips.status])
+
+  useEffect(() => {
+    if (!runMode || displayLines.length === 0) {
+      setSelectedKeys((prev) => (prev.size ? new Set() : prev))
+      return
+    }
+    setSelectedKeys((prev) => {
+      if (!prev.size) return prev
+      const payable = new Set(displayLines.filter((l) => l.id && lineRemaining(l) > 0).map((l) => String(l.id)))
+      const next = new Set([...prev].filter((k) => payable.has(k)))
+      return next.size === prev.size ? prev : next
+    })
+  }, [displayLines, runMode])
+
+  const selectedLines = useMemo(
+    () => displayLines.filter((l) => l.id && selectedKeys.has(String(l.id)) && lineRemaining(l) > 0),
+    [displayLines, selectedKeys],
+  )
+  const selectedTotal = useMemo(() => selectedLines.reduce((s, l) => s + lineRemaining(l), 0), [selectedLines])
+
+  const toggleSelectRow = (key, checked) => {
+    if (!runMode) {
+      toast.error(runModeBlock || 'Bulk payment is available in Payroll Run Mode only')
+      return
+    }
+    setSelectedKeys((prev) => {
+      const next = new Set(prev)
+      if (checked) next.add(String(key))
+      else next.delete(String(key))
+      return next
+    })
+  }
+
+  const selectAllRows = (checked, keys) => {
+    if (!runMode) {
+      toast.error(runModeBlock || 'Bulk payment is available in Payroll Run Mode only')
+      return
+    }
+    setSelectedKeys(checked ? new Set(keys.map(String)) : new Set())
+  }
+
+  const openBulkPay = () => {
+    if (!runMode) {
+      toast.error(runModeBlock || 'Bulk payment is available in Payroll Run Mode only')
+      return
+    }
+    if (!selectedLines.length) {
+      toast.error('Select at least one row with balance payable')
+      return
+    }
+    bulkKey.current = `bulk-${Date.now()}-${Math.random().toString(16).slice(2)}`
+    bulkRetryKeys.current = {}
+    setBulkErrors([])
+    setBulkConfirm(false)
+    setBulkForm({ payment_date: defaultBulkDate, method: 'Cash', reference_number: '', notes: '' })
+    setBulkOpen(true)
+  }
+
+  const closeBulk = () => {
+    if (busy === 'bulk' || bulkRunning.current) return
+    setBulkOpen(false)
+    setBulkConfirm(false)
+    setBulkErrors([])
+  }
   const payLive = useMemo(() => livePay(payLine, form), [payLine, form])
   const editLive = useMemo(() => livePay(editLine, form), [editLine, form])
   useEffect(() => {
@@ -1130,6 +1279,81 @@ export default function Payroll() {
     })
     setPayLine(row)
     return row
+  }
+
+  const bulkPay = async () => {
+    if (bulkRunning.current || busy === 'bulk') return
+    if (!runMode || !settlement?.id) return
+    if (!bulkForm.payment_date) { toast.error('Payment date is required'); return }
+    if (['Bank Transfer', 'UPI'].includes(bulkMethod) && !(bulkForm.reference_number || '').trim()) {
+      toast.error('Transaction / reference number is required for digital payments')
+      return
+    }
+    const lines = selectedLines
+    if (!lines.length) { toast.error('Select at least one row with balance payable'); return }
+    const items = lines.map((line) => ({
+      line,
+      line_id: line.id,
+      labourer_id: line.labourer_id,
+      amount: lineRemaining(line),
+    }))
+    bulkRunning.current = true
+    setBusy('bulk')
+    setBulkErrors([])
+    try {
+      const keys = await bulkIdempotencyKeys(settlement.id, items, { ...bulkForm, method: bulkMethod }, bulkKey.current)
+      Object.entries(bulkRetryKeys.current || {}).forEach(([lineId, key]) => { keys[lineId] = key })
+      const failures = []
+      const paidIds = []
+      for (const item of items) {
+        const payload = {
+          amount: item.amount,
+          payment_date: bulkForm.payment_date,
+          method: bulkMethod,
+          reference_number: (bulkForm.reference_number || '').trim(),
+          notes: (bulkForm.notes || '').trim(),
+          idempotency_key: keys[item.line_id],
+        }
+        try {
+          await api.post(`/payroll/settlements/${settlement.id}/lines/${item.line_id}/payments`, payload)
+          paidIds.push(String(item.line_id))
+        } catch (e) {
+          failures.push({ line_id: item.line_id, key: keys[item.line_id], message: `${item.line.labourer_name} (${inr2(item.amount)}): ${e.message}` })
+        }
+      }
+      // Drop keys for rows that succeeded so any retry generates fresh keys for them.
+      if (paidIds.length) {
+        setSelectedKeys((prev) => {
+          const next = new Set(prev)
+          paidIds.forEach((id) => next.delete(id))
+          return next
+        })
+      }
+      if (failures.length) {
+        setBulkErrors(failures.map((f) => f.message))
+        setBulkConfirm(false)
+        bulkRetryKeys.current = {}
+        failures.forEach((f) => { bulkRetryKeys.current[String(f.line_id)] = f.key })
+        toast.error(`${failures.length} of ${items.length} payment(s) failed. Review and retry.`)
+      } else {
+        bulkRetryKeys.current = {}
+        toast.success(`${items.length} salary payment${items.length === 1 ? '' : 's'} recorded · ${inr2(items.reduce((s, i) => s + i.amount, 0))}`)
+        setBulkOpen(false)
+        setBulkConfirm(false)
+      }
+      if (paidIds.length) load(filters)
+    } catch (e) {
+      setBulkErrors([e.message])
+      toast.error(e.message)
+    } finally {
+      bulkRunning.current = false
+      setBusy('')
+    }
+  }
+
+  const openPayslip = (line) => {
+    setDetail(null)
+    setPayslipLine(line)
   }
 
   const pay = async () => {
@@ -1448,6 +1672,12 @@ export default function Payroll() {
                 {fullScreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />} {fullScreen ? 'Exit Full-Screen' : 'Full-Screen Sheet'}
               </button>
             )}
+            <button type="button" className="btn btn-ghost btn-sm"
+              disabled={!runMode || !selectedLines.length || busy === 'bulk'}
+              title={!runMode ? (runModeBlock || 'Switch to a single month to record payments or finalize') : (selectedLines.length ? `Bulk pay ${selectedLines.length} selected labourer(s)` : 'Select rows with balance payable to bulk pay')}
+              onClick={openBulkPay}>
+              <Banknote size={14} /> Bulk Pay Selected{selectedLines.length ? ` (${selectedLines.length})` : ''}
+            </button>
             <button className="btn btn-ghost btn-sm" onClick={() => load(filters)} disabled={loading}>
               {loading ? <Spinner size={14} /> : <RefreshCw size={14} />} Recalculate
             </button>
@@ -1467,6 +1697,17 @@ export default function Payroll() {
             )}
           </div>
         </div>
+
+        {isFinalized && (
+          <div className="alert alert-warn" role="status" style={{ margin: '0 16px 12px' }}>
+            <Lock size={15} />
+            <div>
+              <strong>{monthLabel(singleMonth || month)} is finalized and locked.</strong>{' '}
+              Attendance edits are blocked for this month so finalized totals cannot silently shift.
+              Reopen the month to edit payments, adjustments or attendance.
+            </div>
+          </div>
+        )}
 
         {view === 'excel' && (
           <div className="pay-sheet-controls">
@@ -1489,6 +1730,20 @@ export default function Payroll() {
           </div>
         )}
 
+        {view === 'excel' && selectedLines.length > 0 && (
+          <div className="pay-x-selected-bar">
+            <span>{selectedLines.length} selected · Total payout <strong>{inr2(selectedTotal)}</strong></span>
+            <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}>
+              <button type="button" className="btn btn-primary btn-sm" disabled={!runMode || busy === 'bulk'} onClick={openBulkPay}>
+                <Banknote size={14} /> Bulk Pay Selected
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" disabled={busy === 'bulk'} onClick={() => setSelectedKeys(new Set())}>
+                Clear selection
+              </button>
+            </span>
+          </div>
+        )}
+
         {loading ? <Loading label="Loading payroll..." /> : loadError ? (
           <Empty icon={AlertTriangle} title="Could not load payroll" message={loadError}
             action={(
@@ -1498,12 +1753,14 @@ export default function Payroll() {
             )} />
         ) : view === 'excel' ? (
           <PayrollExcelSheet lines={displayLines} totals={sheetTotals} canRun={runMode}
+            selectedKeys={selectedKeys} onSelectRow={toggleSelectRow} onSelectAll={selectAllRows}
             expanded={expandedRows} tabs={rowTabs}
             onToggleRow={toggleRow} onTab={setRowTab}
             onView={(line) => setDetail(line)}
             onAdjust={(line) => line.id && openAdjust(line)}
             onOvertime={(line) => setOtLine(line)}
-            onPay={(line) => openPaySalary(line)} />
+            onPay={(line) => openPaySalary(line)}
+            onPayslip={openPayslip} />
         ) : (
           <div className="table-wrap">
             <table className="data">
@@ -1595,22 +1852,22 @@ export default function Payroll() {
         )}
       </Card>
 
-      <Modal open={!!detail} onClose={() => setDetail(null)}
-        title={detail ? `Salary Slip · ${detail.labourer_name}` : 'Salary Slip'}
-        subtitle={detail ? `${monthLabel(month)} · ${salaryTypeLabel(detail.salary_type)}` : ''}
+      <Modal open={!!(detail || payslipLine)} onClose={() => { setDetail(null); setPayslipLine(null) }}
+        title={(detail || payslipLine) ? `Salary Slip · ${(detail || payslipLine).labourer_name}` : 'Salary Slip'}
+        subtitle={(detail || payslipLine) ? `${monthLabel(month)} · ${salaryTypeLabel((detail || payslipLine).salary_type)}` : ''}
         size="lg" className="salary-slip-modal"
         footer={<>
-          <button className="btn btn-ghost" onClick={() => setDetail(null)}>Close</button>
+          <button className="btn btn-ghost" onClick={() => { setDetail(null); setPayslipLine(null) }}>Close</button>
           <button className="btn btn-primary" onClick={printSalarySlip}>
             <Printer size={15} /> Print Salary Slip
           </button>
-          {detail?.id && runMode && (
-            <button className="btn btn-ghost" onClick={() => { openPaySalary(detail) }}>
-              <Banknote size={15} /> {lineCanPay(detail) ? 'Pay Salary' : 'View / Adjust'}
+          {(detail || payslipLine)?.id && runMode && (
+            <button className="btn btn-ghost" onClick={() => { const line = detail || payslipLine; setDetail(null); setPayslipLine(null); openPaySalary(line) }}>
+              <Banknote size={15} /> {lineCanPay(detail || payslipLine) ? 'Pay Salary' : 'View / Adjust'}
             </button>
           )}
         </>}>
-        {detail && <SalarySlip line={detail} month={month} settlement={settlement} />}
+        {(detail || payslipLine) && <SalarySlip line={detail || payslipLine} month={month} settlement={settlement} />}
       </Modal>
 
       <Modal open={!!editLine} onClose={() => setEditLine(null)} title={editLine ? `Adjust ${editLine.labourer_name}` : ''}
@@ -1865,6 +2122,108 @@ export default function Payroll() {
         <p className="confirm-text">
           Reopening returns the month to draft and reverses salary advance recoveries recorded at finalization.
           Recorded salary payments stay intact.
+        </p>
+      </Modal>
+
+      <Modal open={bulkOpen} onClose={closeBulk} size="lg"
+        title={`Bulk Pay Selected · ${monthLabel(singleMonth || month)}`}
+        subtitle={`${selectedLines.length} labourer${selectedLines.length === 1 ? '' : 's'} · full balance payable per row`}
+        footer={<>
+          <button className="btn btn-ghost" disabled={busy === 'bulk'} onClick={closeBulk}>Cancel</button>
+          {bulkConfirm ? (
+            <button className="btn btn-primary" disabled={busy === 'bulk' || !runMode} onClick={bulkPay}>
+              {busy === 'bulk' ? <Spinner size={15} /> : `Confirm ${inr2(selectedTotal)} payout`}
+            </button>
+          ) : (
+            <button className="btn btn-primary" disabled={busy === 'bulk' || !runMode || !selectedLines.length}
+              onClick={() => {
+                if (!bulkForm.payment_date) { toast.error('Payment date is required'); return }
+                if (['Bank Transfer', 'UPI'].includes(bulkMethod) && !(bulkForm.reference_number || '').trim()) {
+                  toast.error('Transaction / reference number is required for digital payments'); return
+                }
+                setBulkErrors([])
+                setBulkConfirm(true)
+              }}>
+              <Banknote size={15} /> Review payout
+            </button>
+          )}
+        </>}>
+        <div className="bulk-pay-summary">
+          <div><span>Selected labourers</span><strong>{selectedLines.length}</strong></div>
+          <div><span>Total payout</span><strong>{inr2(selectedTotal)}</strong></div>
+          <div><span>Payment mode</span><strong>{bulkMethod}</strong></div>
+        </div>
+        {bulkErrors.length > 0 && (
+          <div className="alert alert-danger" style={{ marginBottom: 14 }}>
+            <AlertTriangle size={15} />
+            <div>
+              <strong>{bulkErrors.length} payment(s) could not be recorded.</strong>
+              <ul style={{ margin: '6px 0 0 16px' }}>
+                {bulkErrors.slice(0, 8).map((err) => <li key={err}>{err}</li>)}
+              </ul>
+              {bulkErrors.length > 8 && <span className="small">and {bulkErrors.length - 8} more…</span>}
+            </div>
+          </div>
+        )}
+        {bulkConfirm && (
+          <div className="alert alert-info" style={{ marginBottom: 14 }}>
+            <AlertTriangle size={15} />
+            <div>
+              Confirm full salary payout of <strong>{inr2(selectedTotal)}</strong> to {selectedLines.length} labourer{selectedLines.length === 1 ? '' : 's'} by {bulkMethod} on {fmtDate(bulkForm.payment_date)}.
+              Submit stays disabled while saving and each row carries an idempotency key to prevent duplicate payments.
+            </div>
+          </div>
+        )}
+        <div className="form-grid">
+          <Field label="Payment date" required>
+            <input type="date" className="input" value={bulkForm.payment_date} disabled={busy === 'bulk'}
+              onChange={(e) => { setBulkForm({ ...bulkForm, payment_date: e.target.value }); setBulkConfirm(false) }} />
+          </Field>
+          <Field label="Payment mode" required>
+            <select className="select" value={bulkForm.method} disabled={busy === 'bulk'}
+              onChange={(e) => { setBulkForm({ ...bulkForm, method: e.target.value }); setBulkConfirm(false) }}>
+              <option value="Cash">Cash</option>
+              <option value="UPI">UPI</option>
+              <option value="Bank">Bank</option>
+            </select>
+          </Field>
+          <Field label="Transaction / reference number" hint="Required for Bank and UPI">
+            <input className="input" value={bulkForm.reference_number} disabled={busy === 'bulk'}
+              onChange={(e) => { setBulkForm({ ...bulkForm, reference_number: e.target.value }); setBulkConfirm(false) }} />
+          </Field>
+          <Field label="Reference / note" className="span-2" hint="Optional shared note recorded on every payment">
+            <input className="input" value={bulkForm.notes} disabled={busy === 'bulk'}
+              onChange={(e) => { setBulkForm({ ...bulkForm, notes: e.target.value }); setBulkConfirm(false) }} />
+          </Field>
+        </div>
+        <div className="bulk-pay-list" style={{ marginTop: 14 }}>
+          <table className="data compact">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Labourer</th>
+                <th>Type</th>
+                <th className="num">Net Payable</th>
+                <th className="num">Already Paid</th>
+                <th className="num">Balance Payable</th>
+              </tr>
+            </thead>
+            <tbody>
+              {selectedLines.map((line) => (
+                <tr key={line.id}>
+                  <td className="mono">{line.labour_code}</td>
+                  <td>{line.labourer_name}</td>
+                  <td>{line.salary_type === 'other' ? 'Qty × rate' : salaryTypeLabel(line.salary_type)}</td>
+                  <td className="num">{inr2(line.net_payable)}</td>
+                  <td className="num">{inr2(line.paid_amount)}</td>
+                  <td className="num"><strong>{inr2(lineRemaining(line))}</strong></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="small muted" style={{ marginTop: 10 }}>
+          Each selected row is paid its full remaining balance. No payment can exceed Balance Payable; to record a partial amount or an advance, use the row&apos;s individual Pay Salary dialog.
         </p>
       </Modal>
 

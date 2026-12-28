@@ -106,4 +106,8 @@ def normalize_document(raw):
             out["recipients"] = []
     else:
         out["recipients"] = list(DEFAULT_DOCUMENT["recipients"])
+    for key in ("shutdown_date", "start_time", "end_time", "division"):
+        out[key] = _text(raw.get(key)) if key in raw else ""
+    if not out["shutdown_date"] and out.get("date_of_works"):
+        out["shutdown_date"] = out["date_of_works"]
     return out

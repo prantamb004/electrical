@@ -32,7 +32,7 @@ from models import (
     Supply, Substation, AssignmentPayment, LabourAttendance, SalaryAssignmentItem,
     WorkOrderSequence, MaterialConsumption, org_site_label, assignment_labourers,
     TaxInvoice, TaxInvoiceItem, TaxInvoiceSequence, CompanyClient, OrderMaterialAsset,
-    derive_client_short_name, category_label, ShutdownForm,
+    derive_client_short_name, category_label, ShutdownForm, SHUTDOWN_STATUSES,
 )
 import sheet_import
 import extract as extract_mod
@@ -49,7 +49,7 @@ import declaration_workspace
 import certificate_workspace
 import measurement_workspace
 import shutdown_workspace
-from reports import build_excel_report, build_pdf_report, build_assignment_workbook, build_payroll_workbook, build_labour_wise_salary_workbook, build_consolidated_payroll_workbook, build_work_order_workbook, build_material_movement_workbook, build_mcs_pdf, build_mb_bill_pdf, build_smb_pdf, build_abstract_pdf, build_declaration_pdf, build_certificate_pdf, build_details_of_measurement_pdf, build_tax_invoice_pdf, build_material_return_pdf, build_shutdown_form_pdf, amount_in_words_inr, official_styles, official_table_style, official_canvasmaker, _mcs_xml
+from reports import build_excel_report, build_pdf_report, build_assignment_workbook, build_payroll_workbook, build_labour_wise_salary_workbook, build_consolidated_payroll_workbook, build_work_order_workbook, build_material_movement_workbook, build_mcs_pdf, build_mb_bill_pdf, build_smb_pdf, build_abstract_pdf, build_declaration_pdf, build_certificate_pdf, build_details_of_measurement_pdf, build_tax_invoice_pdf, build_material_return_pdf, build_shutdown_form_pdf, build_shutdown_summary_workbook, build_shutdown_summary_pdf, amount_in_words_inr, official_styles, official_table_style, official_canvasmaker, _mcs_xml
 
 BASE_DIR = Path(__file__).resolve().parent
 UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR") or (BASE_DIR / "uploads")).resolve()
@@ -421,6 +421,36 @@ def ensure_schema():
             db.session.commit()
     if "shutdown_forms" not in insp.get_table_names():
         ShutdownForm.__table__.create(bind=db.engine, checkfirst=True)
+    if "shutdown_forms" in insp.get_table_names():
+        cols = {c["name"] for c in insp.get_columns("shutdown_forms")}
+        for name, ddl in {
+            "tracking_id": "ALTER TABLE shutdown_forms ADD COLUMN tracking_id VARCHAR(40) NULL",
+            "order_id": "ALTER TABLE shutdown_forms ADD COLUMN order_id INTEGER NULL",
+            "order_ref": "ALTER TABLE shutdown_forms ADD COLUMN order_ref VARCHAR(120) DEFAULT ''",
+            "shutdown_date": "ALTER TABLE shutdown_forms ADD COLUMN shutdown_date DATE NULL",
+            "start_time": "ALTER TABLE shutdown_forms ADD COLUMN start_time VARCHAR(20) DEFAULT ''",
+            "end_time": "ALTER TABLE shutdown_forms ADD COLUMN end_time VARCHAR(20) DEFAULT ''",
+            "status": "ALTER TABLE shutdown_forms ADD COLUMN status VARCHAR(30) DEFAULT 'Draft'",
+            "division": "ALTER TABLE shutdown_forms ADD COLUMN division VARCHAR(160) DEFAULT ''",
+            "division_region": "ALTER TABLE shutdown_forms ADD COLUMN division_region VARCHAR(200) DEFAULT ''",
+            "location": "ALTER TABLE shutdown_forms ADD COLUMN location VARCHAR(300) DEFAULT ''",
+            "work_subject": "ALTER TABLE shutdown_forms ADD COLUMN work_subject TEXT",
+            "loi_no": "ALTER TABLE shutdown_forms ADD COLUMN loi_no VARCHAR(160) DEFAULT ''",
+            "template_fields_json": "ALTER TABLE shutdown_forms ADD COLUMN template_fields_json TEXT",
+            "issued_by": "ALTER TABLE shutdown_forms ADD COLUMN issued_by VARCHAR(120) DEFAULT ''",
+            "issued_at": "ALTER TABLE shutdown_forms ADD COLUMN issued_at DATETIME NULL",
+        }.items():
+            if name not in cols:
+                db.session.execute(text(ddl))
+        db.session.commit()
+        try:
+            db.session.execute(text(
+                "CREATE UNIQUE INDEX uq_shutdown_forms_tracking_id "
+                "ON shutdown_forms (tracking_id)"
+            ))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
     migrate_company_clients()
 
 
@@ -3545,6 +3575,8 @@ def create_or_refresh_settlement():
 @auth_required
 def update_settlement_line(sid, lid):
     settlement = db.get_or_404(SalarySettlement, sid)
+    if settlement.status == "finalized":
+        return jsonify({"error": "This month is finalized and locked. Reopen the payroll month to edit."}), 400
     line = SalarySettlementLine.query.filter_by(id=lid, settlement_id=sid).first()
     if not line:
         abort(404)
@@ -3581,6 +3613,8 @@ def update_settlement_line(sid, lid):
 @auth_required
 def review_settlement(sid):
     settlement = db.get_or_404(SalarySettlement, sid)
+    if settlement.status == "finalized":
+        return jsonify({"error": "This month is finalized and locked. Reopen the payroll month to review."}), 400
     if not settlement.lines:
         return jsonify({"error": "Prepare the settlement before review"}), 400
     settlement.status = "reviewed"
@@ -11885,71 +11919,378 @@ def preview_shutdown_template():
 @auth_required
 def download_shutdown_template():
     body = request.get_json(silent=True) or {}
-    document = shutdown_workspace.normalize_document(body.get("document", body))
-    buf = build_shutdown_form_pdf({"document": document})
-    return send_file(
-        buf,
+    row_id = body.get("id") if isinstance(body, dict) else None
+    row = db.session.get(ShutdownForm, int(row_id)) if str(row_id or "").isdigit() else None
+    if row is None:
+        row = ShutdownForm(created_by=g.user.username, updated_by=g.user.username, status="Draft")
+        _apply_shutdown_payload(row, body if isinstance(body, dict) else {})
+        db.session.add(row)
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            row.tracking_id = _next_shutdown_tracking_id(row.shutdown_date.year if row.shutdown_date else None)
+            db.session.add(row)
+            db.session.commit()
+    elif isinstance(body.get("document"), dict):
+        _apply_shutdown_payload(row, {"document": body["document"]}, allow_status=False)
+    _issue_shutdown_row(row, g.user.username)
+    row.updated_by = g.user.username
+    db.session.commit()
+    audit("shutdown", row.id, "issued", row.tracking_id or row.memo_no)
+    db.session.commit()
+    resp = send_file(
+        _row_for_form_pdf(row),
         as_attachment=True,
-        download_name=shutdown_workspace.DOWNLOAD_FILENAME,
+        download_name=_shutdown_pdf_download_name(row),
         mimetype="application/pdf",
     )
+    resp.headers["X-Shutdown-Id"] = str(row.id)
+    resp.headers["X-Shutdown-Tracking-Id"] = row.tracking_id or ""
+    resp.headers["X-Shutdown-Status"] = row.status or "Issued"
+    return resp
 
 
-def _serialize_shutdown_form(row, include_document=False):
-    return row.to_dict(include_document=include_document)
+def _parse_iso_date(value):
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    text = str(value or "").strip()
+    if not text:
+        return None
+    for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%d/%m/%Y", "%d-%m-%Y"):
+        try:
+            return datetime.strptime(text[:10], fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _shutdown_workmen_int(value):
+    digits = re.sub(r"[^\d]", "", str(value or ""))
+    return int(digits) if digits else 0
+
+
+def _shutdown_workmen_text(value):
+    digits = re.sub(r"[^\d]", "", str(value or ""))[:3]
+    if not digits:
+        return ""
+    return digits.zfill(2) if len(digits) == 1 else digits
+
+
+def _next_shutdown_tracking_id(year=None):
+    year = int(year or date.today().year)
+    yy = f"{year % 100:02d}"
+    prefix = f"SD-{yy}-"
+    highest = 0
+    rows = db.session.query(ShutdownForm.tracking_id).filter(
+        ShutdownForm.tracking_id.ilike(f"{prefix}%")
+    ).all()
+    for (value,) in rows:
+        m = re.search(r"(\d+)$", str(value or ""))
+        if m:
+            highest = max(highest, int(m.group(1)))
+    return f"{prefix}{highest + 1:03d}"
+
+
+def _shutdown_order_division(order):
+    if not order:
+        return ""
+    try:
+        return (order.division.name if order.division else "") or ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _apply_shutdown_payload(row, data, allow_status=False, default_status="Draft"):
+    data = data if isinstance(data, dict) else {}
+    raw_doc = None
+    if isinstance(data.get("document"), dict):
+        raw_doc = data["document"]
+    elif isinstance(data.get("template_fields"), dict):
+        raw_doc = data["template_fields"]
+    document = shutdown_workspace.normalize_document(raw_doc or row.document())
+
+    def pick(*keys):
+        for key in keys:
+            if key in data and data.get(key) is not None:
+                return data.get(key)
+        return None
+
+    if "order_id" in data or "work_order_id" in data:
+        order_id_raw = data.get("order_id") if "order_id" in data else data.get("work_order_id")
+        if order_id_raw in (None, "", 0, "0", "null"):
+            order_id = None
+        else:
+            try:
+                order_id = int(order_id_raw)
+            except (TypeError, ValueError):
+                order_id = None
+    else:
+        order_id = row.order_id or row.work_order_id
+    order = db.session.get(WorkOrder, order_id) if order_id else None
+    if not order:
+        order_id = None
+    order_ref_raw = pick("order_ref", "work_order_number")
+    order_ref = (str(order_ref_raw).strip() if order_ref_raw is not None else (row.order_ref or row.work_order_number or ""))
+    if order:
+        order_ref = order.order_number or order_ref
+
+    status_raw = pick("status")
+    if allow_status and status_raw is not None:
+        status = str(status_raw).strip()
+        valid = {s.lower(): s for s in SHUTDOWN_STATUSES}
+        row.status = valid.get(status.lower(), row.status or default_status)
+    elif not row.status:
+        row.status = default_status
+    if getattr(row, "status", None) not in SHUTDOWN_STATUSES:
+        row.status = default_status if row.id is None else (row.status or "Draft")
+
+    shutdown_date_raw = pick("shutdown_date", "date_of_works")
+    if shutdown_date_raw is not None:
+        shutdown_date = _parse_iso_date(shutdown_date_raw)
+    else:
+        shutdown_date = row.shutdown_date or _parse_iso_date(document.get("date_of_works"))
+    memo_no = pick("memo_no")
+    memo_no = (str(memo_no).strip() if memo_no is not None else (row.memo_no or document.get("memo_no") or ""))[:160]
+    start_time = pick("start_time")
+    start_time = (str(start_time).strip() if start_time is not None else (row.start_time or document.get("start_time") or ""))[:20]
+    end_time = pick("end_time")
+    end_time = (str(end_time).strip() if end_time is not None else (row.end_time or document.get("end_time") or ""))[:20]
+    division = pick("division")
+    if division is None:
+        division = row.division or ""
+    division = str(division).strip()[:160]
+    if not division and order:
+        division = _shutdown_order_division(order)[:160]
+    division_region = pick("division_region")
+    if division_region is None:
+        division_region = row.division_region or document.get("division_region") or ""
+    division_region = str(division_region).strip()[:200]
+    location = pick("location")
+    location = (str(location).strip() if location is not None else (row.location or document.get("location") or ""))[:300]
+    work_subject = pick("work_subject", "subject")
+    if work_subject is None:
+        work_subject = row.work_subject or row.subject or document.get("subject") or ""
+    work_subject = str(work_subject).strip()
+    loi_no = pick("loi_no")
+    loi_no = (str(loi_no).strip() if loi_no is not None else (row.loi_no or document.get("loi_no") or ""))[:160]
+    feeder = pick("feeder")
+    feeder = (str(feeder).strip() if feeder is not None else (row.feeder or document.get("feeder") or ""))[:300]
+    workmen_raw = pick("workmen_count")
+    if workmen_raw is not None:
+        workmen_count = _shutdown_workmen_text(workmen_raw)
+    else:
+        workmen_count = _shutdown_workmen_text(row.workmen_count or document.get("workmen_count") or "")
+
+    document["shutdown_date"] = shutdown_date.isoformat() if shutdown_date else ""
+    document["date_of_works"] = shutdown_date.isoformat() if shutdown_date else ""
+    document["start_time"] = start_time
+    document["end_time"] = end_time
+    document["memo_no"] = memo_no
+    document["division"] = division
+    document["division_region"] = division_region
+    document["location"] = location
+    document["subject"] = work_subject
+    document["work_subject"] = work_subject
+    document["loi_no"] = loi_no
+    document["feeder"] = feeder
+    document["workmen_count"] = workmen_count
+
+    row.tracking_id = row.tracking_id or _next_shutdown_tracking_id(shutdown_date.year if shutdown_date else None)
+    row.order_id = order_id
+    row.work_order_id = order_id
+    row.order_ref = order_ref[:120]
+    row.work_order_number = order_ref[:80]
+    row.memo_no = memo_no
+    row.shutdown_date = shutdown_date
+    row.start_time = start_time
+    row.end_time = end_time
+    row.division = division
+    row.division_region = division_region
+    row.location = location
+    row.work_subject = work_subject
+    row.subject = work_subject
+    row.loi_no = loi_no
+    row.feeder = feeder
+    row.workmen_count = workmen_count
+    document_json = json.dumps(document, ensure_ascii=False)
+    row.template_fields_json = document_json
+    row.document_json = document_json
+
+
+def _issue_shutdown_row(row, username=""):
+    if not row.tracking_id:
+        row.tracking_id = _next_shutdown_tracking_id(row.shutdown_date.year if row.shutdown_date else None)
+    status = row.status or "Draft"
+    if status == "Draft":
+        row.status = "Issued"
+    if row.status == "Issued":
+        if not row.issued_at:
+            row.issued_at = datetime.utcnow()
+        if not row.issued_by:
+            row.issued_by = username or ""
+    return row
+
+
+def _serialize_shutdown(row):
+    return row.to_dict()
+
+
+def _shutdown_query_from_args(args, default_include_drafts=False):
+    q = ShutdownForm.query
+    term = (args.get("q") or args.get("search") or "").strip()
+    if term:
+        like = f"%{term}%"
+        q = q.filter(db.or_(
+            ShutdownForm.tracking_id.ilike(like),
+            ShutdownForm.memo_no.ilike(like),
+            ShutdownForm.work_subject.ilike(like),
+            ShutdownForm.subject.ilike(like),
+            ShutdownForm.feeder.ilike(like),
+            ShutdownForm.location.ilike(like),
+            ShutdownForm.division.ilike(like),
+            ShutdownForm.division_region.ilike(like),
+            ShutdownForm.order_ref.ilike(like),
+            ShutdownForm.work_order_number.ilike(like),
+            ShutdownForm.loi_no.ilike(like),
+            ShutdownForm.work_order_number.ilike(like),
+            ShutdownForm.subject.ilike(like),
+        ))
+    status = (args.get("status") or "").strip()
+    if status and status.lower() not in ("all", "any"):
+        q = q.filter(db.func.lower(ShutdownForm.status) == status.lower())
+    division = (args.get("division") or "").strip()
+    if division and division.lower() not in ("all", "any"):
+        if division.lower() in ("unassigned", "__unassigned__"):
+            q = q.filter(db.or_(ShutdownForm.division.is_(None), ShutdownForm.division == ""))
+        else:
+            q = q.filter(ShutdownForm.division == division)
+    date_from = _parse_iso_date(args.get("from") or args.get("from_date"))
+    date_to = _parse_iso_date(args.get("to") or args.get("to_date"))
+    if date_from:
+        q = q.filter(ShutdownForm.shutdown_date >= date_from)
+    if date_to:
+        q = q.filter(ShutdownForm.shutdown_date <= date_to)
+    raw_include = args.get("include_drafts")
+    if raw_include is None:
+        include_drafts = default_include_drafts
+    else:
+        include_drafts = str(raw_include).strip().lower() in ("1", "true", "yes", "on")
+    if not include_drafts:
+        q = q.filter(db.func.lower(db.func.coalesce(ShutdownForm.status, "Draft")) != "draft")
+    rows = q.order_by(ShutdownForm.shutdown_date.desc(), ShutdownForm.id.desc()).all()
+    return rows, include_drafts
+
+
+def _shutdown_summary_rows(rows, include_drafts=False):
+    buckets = {}
+    for row in rows:
+        status = row.status or "Draft"
+        if not include_drafts and status.lower() == "draft":
+            continue
+        key = (row.division or "").strip() or "Unassigned"
+        bucket = buckets.setdefault(key, {
+            "division": key, "total": 0, "issued": 0, "in_progress": 0,
+            "completed": 0, "cancelled": 0, "draft": 0, "workmen": 0,
+        })
+        bucket["total"] += 1
+        low = status.lower()
+        if low == "issued":
+            bucket["issued"] += 1
+        elif low == "in progress":
+            bucket["in_progress"] += 1
+        elif low == "completed":
+            bucket["completed"] += 1
+        elif low == "cancelled":
+            bucket["cancelled"] += 1
+        elif low == "draft":
+            bucket["draft"] += 1
+        bucket["workmen"] += _shutdown_workmen_int(row.workmen_count)
+    return [buckets[k] for k in sorted(buckets.keys(), key=lambda x: x.lower())]
+
+
+def _shutdown_detail_rows(rows):
+    out = []
+    for row in rows:
+        out.append({
+            "id": row.id,
+            "tracking_id": row.tracking_id or "",
+            "shutdown_date": row.shutdown_date.isoformat() if row.shutdown_date else "",
+            "start_time": row.start_time or "",
+            "end_time": row.end_time or "",
+            "status": row.status or "Draft",
+            "division": row.division or "Unassigned",
+            "division_region": row.division_region or "",
+            "feeder": row.feeder or "",
+            "location": row.location or "",
+            "work_subject": row.work_subject or row.subject or "",
+            "memo_no": row.memo_no or "",
+            "loi_no": row.loi_no or "",
+            "order_ref": row.order_ref or row.work_order_number or "",
+            "workmen_count": _shutdown_workmen_int(row.workmen_count),
+        })
+    return out
+
+
+def _shutdown_period_text(date_from, date_to):
+    if date_from and date_to:
+        return f"{date_from.strftime('%d-%m-%Y')} to {date_to.strftime('%d-%m-%Y')}"
+    if date_from:
+        return f"From {date_from.strftime('%d-%m-%Y')}"
+    if date_to:
+        return f"Up to {date_to.strftime('%d-%m-%Y')}"
+    return "All periods"
+
+
+def _row_for_form_pdf(row):
+    document = shutdown_workspace.normalize_document(row.document())
+    document["shutdown_date"] = row.shutdown_date.isoformat() if row.shutdown_date else document.get("shutdown_date", "")
+    document["date_of_works"] = row.shutdown_date.isoformat() if row.shutdown_date else document.get("date_of_works", "")
+    document["start_time"] = row.start_time or document.get("start_time", "")
+    document["end_time"] = row.end_time or document.get("end_time", "")
+    document["division"] = row.division or document.get("division", "")
+    return build_shutdown_form_pdf({"document": document})
+
+
+def _shutdown_pdf_download_name(row):
+    base = row.tracking_id or _safe_filename_part(row.memo_no or f"shutdown-{row.id}", "Shutdown")
+    safe = _safe_filename_part(base, "Shutdown")
+    return f"Safety_Induction_Form_{safe}.pdf"
+
+
+def _apply_legacy_shutdown_form(row, data, document_raw=None):
+    data = data if isinstance(data, dict) else {}
+    merged = dict(data)
+    raw_doc = document_raw if isinstance(document_raw, dict) else data.get("document")
+    if isinstance(raw_doc, dict):
+        merged["document"] = raw_doc
+        for key in ("memo_no", "subject", "feeder", "workmen_count", "loi_no", "division_region", "location", "date_of_works"):
+            if key not in merged and raw_doc.get(key) not in (None, ""):
+                merged[key] = raw_doc.get(key)
+    if merged.get("work_order_id") is not None:
+        merged.setdefault("order_id", merged.get("work_order_id"))
+    if merged.get("work_order_number"):
+        merged.setdefault("order_ref", merged.get("work_order_number"))
+    _apply_shutdown_payload(row, merged, allow_status=False)
 
 
 @app.get("/api/templates/shutdown/forms")
 @auth_required
 def list_shutdown_forms():
-    term = (request.args.get("q") or "").strip()
-    q = ShutdownForm.query
-    if term:
-        like = f"%{term}%"
-        q = q.filter(db.or_(
-            ShutdownForm.memo_no.ilike(like),
-            ShutdownForm.subject.ilike(like),
-            ShutdownForm.feeder.ilike(like),
-            ShutdownForm.work_order_number.ilike(like),
-        ))
-    rows = q.order_by(ShutdownForm.updated_at.desc(), ShutdownForm.id.desc()).all()
-    return jsonify([_serialize_shutdown_form(r) for r in rows])
+    args = request.args
+    rows, _ = _shutdown_query_from_args(args, default_include_drafts=True)
+    return jsonify([_serialize_shutdown(r) for r in rows])
 
 
 @app.get("/api/templates/shutdown/forms/<int:fid>")
 @auth_required
 def get_shutdown_form(fid):
     row = db.get_or_404(ShutdownForm, fid)
-    return jsonify(_serialize_shutdown_form(row, include_document=True))
-
-
-def _apply_shutdown_form_payload(row, data, document_raw=None):
-    raw_doc = document_raw if isinstance(document_raw, dict) else (data.get("document") if isinstance(data.get("document"), dict) else None)
-    document = shutdown_workspace.normalize_document(raw_doc or {})
-    work_order_id = data.get("work_order_id", row.work_order_id)
-    work_order_number = (data.get("work_order_number") or row.work_order_number or "").strip()
-    if work_order_id:
-        try:
-            work_order_id = int(work_order_id)
-        except (TypeError, ValueError):
-            work_order_id = None
-        if work_order_id:
-            order = db.session.get(WorkOrder, work_order_id)
-            if order:
-                work_order_number = order.order_number or work_order_number
-    elif work_order_id == "":
-        work_order_id = None
-    row.memo_no = (document.get("memo_no") or "").strip()[:160]
-    row.subject = (document.get("subject") or "").strip()
-    row.feeder = (document.get("feeder") or "").strip()[:300]
-    row.workmen_count = str(document.get("workmen_count") or "").strip()[:40]
-    row.work_order_id = work_order_id
-    row.work_order_number = work_order_number[:80] if work_order_number else ""
-    row.document_json = json.dumps(document, ensure_ascii=False)
-    if isinstance(data.get("memo_no"), str) and data.get("memo_no").strip():
-        row.memo_no = data["memo_no"].strip()[:160]
-        document["memo_no"] = row.memo_no
-        row.document_json = json.dumps(document, ensure_ascii=False)
+    data = _serialize_shutdown(row)
+    data["document"] = row.document()
+    return jsonify(data)
 
 
 @app.post("/api/templates/shutdown/forms")
@@ -11957,12 +12298,14 @@ def _apply_shutdown_form_payload(row, data, document_raw=None):
 def create_shutdown_form():
     data = request.get_json(silent=True) or {}
     row = ShutdownForm(created_by=g.user.username, updated_by=g.user.username)
-    _apply_shutdown_form_payload(row, data)
+    _apply_legacy_shutdown_form(row, data)
     db.session.add(row)
     db.session.commit()
-    audit("shutdown_form", row.id, "create", row.memo_no)
+    audit("shutdown_form", row.id, "create", row.tracking_id or row.memo_no)
     db.session.commit()
-    return jsonify(_serialize_shutdown_form(row, include_document=True)), 201
+    data = _serialize_shutdown(row)
+    data["document"] = row.document()
+    return jsonify(data), 201
 
 
 @app.put("/api/templates/shutdown/forms/<int:fid>")
@@ -11970,22 +12313,24 @@ def create_shutdown_form():
 def update_shutdown_form(fid):
     row = db.get_or_404(ShutdownForm, fid)
     data = request.get_json(silent=True) or {}
-    _apply_shutdown_form_payload(row, data)
+    _apply_legacy_shutdown_form(row, data)
     row.updated_by = g.user.username
     db.session.commit()
-    audit("shutdown_form", row.id, "update", row.memo_no)
+    audit("shutdown_form", row.id, "update", row.tracking_id or row.memo_no)
     db.session.commit()
-    return jsonify(_serialize_shutdown_form(row, include_document=True))
+    data = _serialize_shutdown(row)
+    data["document"] = row.document()
+    return jsonify(data)
 
 
 @app.delete("/api/templates/shutdown/forms/<int:fid>")
 @auth_required
 def delete_shutdown_form(fid):
     row = db.get_or_404(ShutdownForm, fid)
-    memo = row.memo_no
+    ident = row.tracking_id or row.memo_no
     db.session.delete(row)
     db.session.commit()
-    audit("shutdown_form", fid, "delete", memo)
+    audit("shutdown_form", fid, "delete", ident)
     db.session.commit()
     return jsonify({"ok": True})
 
@@ -11994,9 +12339,7 @@ def delete_shutdown_form(fid):
 @auth_required
 def preview_shutdown_form(fid):
     row = db.get_or_404(ShutdownForm, fid)
-    body = request.get_json(silent=True) or {}
-    doc = shutdown_workspace.normalize_document(body.get("document") or row.document())
-    buf = build_shutdown_form_pdf({"document": doc})
+    buf = _row_for_form_pdf(row)
     return send_file(buf, as_attachment=False, mimetype="application/pdf")
 
 
@@ -12005,16 +12348,235 @@ def preview_shutdown_form(fid):
 def download_shutdown_form(fid):
     row = db.get_or_404(ShutdownForm, fid)
     body = request.get_json(silent=True) or {}
-    doc = shutdown_workspace.normalize_document(body.get("document") or row.document())
-    buf = build_shutdown_form_pdf({"document": doc})
-    safe = _safe_filename_part(row.memo_no or f"shutdown-form-{row.id}", "Safety_Induction_Form")
+    if isinstance(body.get("document"), dict):
+        _apply_shutdown_payload(row, {"document": body["document"]}, allow_status=False)
+    _issue_shutdown_row(row, g.user.username)
+    row.updated_by = g.user.username
+    db.session.commit()
+    audit("shutdown_form", row.id, "issued", row.tracking_id or row.memo_no)
+    db.session.commit()
+    buf = _row_for_form_pdf(row)
     return send_file(
         buf,
         as_attachment=True,
-        download_name=f"Safety_Induction_Form_{safe}.pdf",
+        download_name=_shutdown_pdf_download_name(row),
         mimetype="application/pdf",
     )
 
+
+# ---------------------------------------------------------------------------
+# Shutdown Register (List + Division-wise Summary)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/shutdowns")
+@auth_required
+def list_shutdowns():
+    rows, _ = _shutdown_query_from_args(request.args, default_include_drafts=True)
+    return jsonify({
+        "items": [_serialize_shutdown(r) for r in rows],
+        "total": len(rows),
+    })
+
+
+@app.get("/api/shutdowns/summary-by-division")
+@auth_required
+def shutdown_summary_by_division():
+    rows, include_drafts = _shutdown_query_from_args(request.args, default_include_drafts=False)
+    summary = _shutdown_summary_rows(rows, include_drafts=include_drafts)
+    return jsonify({
+        "summary": summary,
+        "include_drafts": include_drafts,
+        "total_shutdowns": sum(item["total"] for item in summary),
+        "total_workmen": sum(item["workmen"] for item in summary),
+    })
+
+
+@app.get("/api/shutdowns/export")
+@auth_required
+def export_shutdowns():
+    args = request.args
+    rows, include_drafts = _shutdown_query_from_args(args, default_include_drafts=False)
+    summary = _shutdown_summary_rows(rows, include_drafts=include_drafts)
+    details = _shutdown_detail_rows(rows)
+    date_from = _parse_iso_date(args.get("from") or args.get("from_date"))
+    date_to = _parse_iso_date(args.get("to") or args.get("to_date"))
+    period_text = _shutdown_period_text(date_from, date_to) or "All periods"
+    meta = {
+        **company_meta(),
+        "from": date_from.strftime("%d-%m-%Y") if date_from else "",
+        "to": date_to.strftime("%d-%m-%Y") if date_to else "",
+        "period_text": period_text,
+        "generated": datetime.now().strftime("%d-%m-%Y %H:%M"),
+    }
+    payload = {
+        "summary": summary,
+        "details": details,
+        "include_drafts": include_drafts,
+        "from": date_from.isoformat() if date_from else "",
+        "to": date_to.isoformat() if date_to else "",
+    }
+    fmt = (args.get("format") or "xlsx").lower()
+    stamp = f"{date_from.isoformat() if date_from else 'all'}_to_{date_to.isoformat() if date_to else 'all'}"
+    if fmt in ("pdf", "x-pdf"):
+        buf = build_shutdown_summary_pdf(payload, meta)
+        return send_file(
+            buf, as_attachment=True,
+            download_name=f"Shutdown_Summary_{stamp}.pdf",
+            mimetype="application/pdf",
+        )
+    buf = build_shutdown_summary_workbook(payload, meta)
+    return send_file(
+        buf, as_attachment=True,
+        download_name=f"Shutdown_Summary_{stamp}.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+@app.post("/api/shutdowns")
+@auth_required
+def create_shutdown():
+    data = request.get_json(silent=True) or {}
+    issue = data.get("issue") is True or str(data.get("issue") or "").lower() in ("1", "true", "yes")
+    row = ShutdownForm(created_by=g.user.username, updated_by=g.user.username, status="Draft")
+    _apply_shutdown_payload(row, data, allow_status=issue)
+    if issue:
+        row.status = "Issued"
+        _issue_shutdown_row(row, g.user.username)
+    db.session.add(row)
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        row.tracking_id = _next_shutdown_tracking_id(row.shutdown_date.year if row.shutdown_date else None)
+        db.session.add(row)
+        db.session.commit()
+    audit("shutdown", row.id, "issue" if row.status == "Issued" else "create", row.tracking_id or row.memo_no)
+    db.session.commit()
+    out = _serialize_shutdown(row)
+    out["document"] = row.document()
+    return jsonify(out), 201
+
+
+@app.get("/api/shutdowns/<int:sid>")
+@auth_required
+def get_shutdown(sid):
+    row = db.get_or_404(ShutdownForm, sid)
+    out = _serialize_shutdown(row)
+    out["document"] = row.document()
+    return jsonify(out)
+
+
+@app.put("/api/shutdowns/<int:sid>")
+@auth_required
+def update_shutdown(sid):
+    row = db.get_or_404(ShutdownForm, sid)
+    data = request.get_json(silent=True) or {}
+    issue = data.get("issue") is True or str(data.get("issue") or "").lower() in ("1", "true", "yes")
+    _apply_shutdown_payload(row, data, allow_status=False)
+    if issue:
+        _issue_shutdown_row(row, g.user.username)
+        row.status = "Issued" if (row.status or "Draft") == "Draft" else row.status
+    row.updated_by = g.user.username
+    db.session.commit()
+    audit("shutdown", row.id, "issue" if issue else "update", row.tracking_id or row.memo_no)
+    db.session.commit()
+    out = _serialize_shutdown(row)
+    out["document"] = row.document()
+    return jsonify(out)
+
+
+@app.patch("/api/shutdowns/<int:sid>/status")
+@auth_required
+def patch_shutdown_status(sid):
+    row = db.get_or_404(ShutdownForm, sid)
+    data = request.get_json(silent=True) or {}
+    valid = {s.lower(): s for s in SHUTDOWN_STATUSES}
+    status = valid.get(str(data.get("status") or "").strip().lower())
+    if not status:
+        return jsonify({"error": "Select a valid shutdown status."}), 400
+    row.status = status
+    if status == "Issued":
+        _issue_shutdown_row(row, g.user.username)
+    row.updated_by = g.user.username
+    db.session.commit()
+    audit("shutdown", row.id, "status", f"{status} ({row.tracking_id or row.memo_no})")
+    db.session.commit()
+    return jsonify(_serialize_shutdown(row))
+
+
+@app.post("/api/shutdowns/<int:sid>/duplicate")
+@auth_required
+def duplicate_shutdown(sid):
+    src = db.get_or_404(ShutdownForm, sid)
+    document = shutdown_workspace.normalize_document(src.document())
+    row = ShutdownForm(
+        created_by=g.user.username,
+        updated_by=g.user.username,
+        status="Draft",
+        tracking_id=None,
+    )
+    payload = {
+        "document": document,
+        "memo_no": src.memo_no,
+        "shutdown_date": src.shutdown_date.isoformat() if src.shutdown_date else "",
+        "start_time": src.start_time,
+        "end_time": src.end_time,
+        "division": src.division,
+        "division_region": src.division_region,
+        "location": src.location,
+        "work_subject": src.work_subject or src.subject,
+        "loi_no": src.loi_no,
+        "feeder": src.feeder,
+        "workmen_count": src.workmen_count,
+        "order_id": src.order_id or src.work_order_id,
+        "order_ref": src.order_ref or src.work_order_number,
+    }
+    _apply_shutdown_payload(row, payload, default_status="Draft")
+    row.status = "Draft"
+    db.session.add(row)
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        row.tracking_id = _next_shutdown_tracking_id(row.shutdown_date.year if row.shutdown_date else None)
+        db.session.add(row)
+        db.session.commit()
+    audit("shutdown", row.id, "duplicate", f"from {src.tracking_id or src.id} as {row.tracking_id}")
+    db.session.commit()
+    out = _serialize_shutdown(row)
+    out["document"] = row.document()
+    return jsonify(out), 201
+
+
+@app.delete("/api/shutdowns/<int:sid>")
+@auth_required
+def delete_shutdown(sid):
+    row = db.get_or_404(ShutdownForm, sid)
+    ident = row.tracking_id or row.memo_no
+    db.session.delete(row)
+    db.session.commit()
+    audit("shutdown", sid, "delete", ident)
+    db.session.commit()
+    return jsonify({"ok": True})
+
+
+@app.get("/api/shutdowns/<int:sid>/pdf")
+@auth_required
+def shutdown_form_pdf(sid):
+    row = db.get_or_404(ShutdownForm, sid)
+    if (row.status or "Draft") == "Draft":
+        _issue_shutdown_row(row, g.user.username)
+        row.updated_by = g.user.username
+        db.session.commit()
+        audit("shutdown", row.id, "issued", row.tracking_id or row.memo_no)
+        db.session.commit()
+    buf = _row_for_form_pdf(row)
+    return send_file(
+        buf,
+        as_attachment=True,
+        download_name=_shutdown_pdf_download_name(row),
+        mimetype="application/pdf",
+    )
 
 # ---------------------------------------------------------------------------
 # Search, settings, audit

@@ -354,8 +354,55 @@ export function downloadSavedShutdownFormPdf(id, doc) {
       a.click()
       a.remove()
       setTimeout(() => URL.revokeObjectURL(url), 4000)
+      return { name, headers: res.headers }
     })
   })
+}
+
+function saveBlob(blob, name) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 4000)
+}
+
+export function downloadShutdownRegister(filters) {
+  const params = new URLSearchParams()
+  Object.entries(filters || {}).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') params.set(k, v)
+  })
+  const qs = params.toString()
+  const format = filters?.format === 'pdf' ? 'pdf' : 'xlsx'
+  return api.blob(`/shutdowns/export${qs ? `?${qs}` : ''}`).then((res) => res.blob().then((blob) => {
+    const stamp = new Date().toISOString().slice(0, 10)
+    saveBlob(blob, `Shutdown_Register_${stamp}.${format}`)
+  }))
+}
+
+export function downloadShutdownRecordPdf(id) {
+  return api.blob(`/shutdowns/${id}/pdf`).then((res) => res.blob().then((blob) => {
+    const name = filenameFromDisposition(res.headers.get('Content-Disposition'), `Safety_Induction_Form_${id}.pdf`)
+    saveBlob(blob, name)
+    return { name, headers: res.headers }
+  }))
+}
+
+export function downloadShutdownTemplateLogged(doc, id) {
+  return api.blob('/templates/shutdown/download', { method: 'POST', body: { document: doc, id: id || undefined } }).then((res) => res.blob().then((blob) => {
+    const name = filenameFromDisposition(res.headers.get('Content-Disposition'), 'Safety_Induction_Form.pdf')
+    saveBlob(blob, name)
+    return {
+      name,
+      headers: res.headers,
+      shutdownId: res.headers.get('X-Shutdown-Id') || '',
+      trackingId: res.headers.get('X-Shutdown-Tracking-Id') || '',
+      status: res.headers.get('X-Shutdown-Status') || '',
+    }
+  }))
 }
 
 function downloadBillPdf(path, fallback) {

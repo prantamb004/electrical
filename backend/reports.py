@@ -1,4 +1,5 @@
 import io
+import re
 from datetime import date, datetime
 from pathlib import Path
 
@@ -5939,8 +5940,10 @@ def build_shutdown_form_pdf(payload):
     body_font = "InvUnicode" if _UNICODE_FONT_READY else "Helvetica"
     bold_font = "InvUnicodeBold" if _UNICODE_FONT_READY else "Helvetica-Bold"
 
-    workmen_count = (doc.get("workmen_count") or "").strip()
-    declaration_2 = (doc.get("declaration_2") or "").replace("{count}", workmen_count or "0")
+    workmen_count_raw = re.sub(r"[^\d]", "", str(doc.get("workmen_count") or ""))
+    workmen_count = workmen_count_raw[:3] if workmen_count_raw else ""
+    count_display = workmen_count.zfill(2) if workmen_count else "00"
+    declaration_2 = (doc.get("declaration_2") or "").replace("{count}", count_display)
     location = (doc.get("location") or "").strip()
     location_display = location if location else ("_" * 38)
     rows = [
@@ -6179,5 +6182,276 @@ def build_shutdown_form_pdf(payload):
 
     c.showPage()
     c.save()
+    buf.seek(0)
+    return buf
+
+
+# ---------------------------------------------------------------------------
+# Shutdown Register — Division-wise Summary & Detailed List (XLSX / PDF)
+# ---------------------------------------------------------------------------
+
+def _shutdown_display_date(value):
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if hasattr(value, "strftime"):
+        return value.strftime("%d-%m-%Y")
+    for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%d.%m.%Y"):
+        try:
+            return datetime.strptime(text[:10], fmt).strftime("%d-%m-%Y")
+        except ValueError:
+            continue
+    return text
+
+
+def build_shutdown_summary_workbook(payload, meta):
+    """Two-sheet workbook: Division Summary (live =SUM formulas) + Detailed Shutdown List."""
+    wb = Workbook()
+    summary_rows = payload.get("summary") or []
+    details = payload.get("details") or []
+    generated = meta.get("generated") or datetime.now().strftime("%d-%m-%Y %H:%M")
+    period_text = meta.get("period_text") or "All periods"
+    include_drafts = bool(payload.get("include_drafts"))
+    status_text = "Shutdown Register — Division-wise Summary"
+
+    headers = [
+        "Division", "Total Shutdowns", "Issued", "In Progress", "Completed",
+        "Cancelled", "Total Workmen Deployed",
+    ]
+    money_cols = set()
+    count_cols = {2, 3, 4, 5, 6, 7}
+
+    ws = wb.active
+    ws.title = "Division Summary"
+    _payroll_header(ws, len(headers), "SHUTDOWN REGISTER — DIVISION-WISE SUMMARY", {**meta, "period_text": period_text},
+                    status_text, subtitle=f"{'Including drafts' if include_drafts else 'Excluding drafts'}")
+    start_row = 6
+    first_data = start_row + 1
+    last_data = start_row + len(summary_rows)
+    ordered = []
+    for row in summary_rows:
+        ordered.append([
+            row.get("division") or "Unassigned",
+            row.get("total") or 0,
+            row.get("issued") or 0,
+            row.get("in_progress") or 0,
+            row.get("completed") or 0,
+            row.get("cancelled") or 0,
+            row.get("workmen") or 0,
+        ])
+    total_row = ["TOTAL", 0, 0, 0, 0, 0, 0]
+    if ordered:
+        for idx in range(2, len(headers) + 1):
+            letter = get_column_letter(idx)
+            total_row[idx - 1] = f"=SUM({letter}{first_data}:{letter}{last_data})"
+    else:
+        total_row = None
+    _payroll_table(ws, headers, ordered, start_row, money_cols, total_row)
+    _payroll_autofit(ws, headers, ordered, start_row)
+    ws.column_dimensions["A"].width = 28
+    _payroll_setup(ws, "Division Summary", meta.get("company_name"), period_text, status_text, generated, start_row)
+
+    # Sheet 2: Detailed Shutdown List
+    dheaders = [
+        "Tracking ID", "Shutdown Date", "Start Time", "End Time", "Status",
+        "Division", "Feeder", "Location", "Work / Subject", "Memo No.",
+        "L.O.I. / E.O. / P.O. No.", "Order Ref", "Workmen",
+    ]
+    dws = wb.create_sheet("Detailed Shutdown List")
+    _payroll_header(dws, len(dheaders), "SHUTDOWN REGISTER — DETAILED LIST", {**meta, "period_text": period_text},
+                    status_text, subtitle=f"{len(details)} shutdown(s)")
+    drows = []
+    for row in details:
+        drows.append([
+            row.get("tracking_id") or "",
+            _shutdown_display_date(row.get("shutdown_date")),
+            row.get("start_time") or "",
+            row.get("end_time") or "",
+            row.get("status") or "",
+            row.get("division") or "Unassigned",
+            row.get("feeder") or "",
+            row.get("location") or "",
+            row.get("work_subject") or "",
+            row.get("memo_no") or "",
+            row.get("loi_no") or "",
+            row.get("order_ref") or "",
+            int(row.get("workmen_count") or 0),
+        ])
+    dtotal = [""] * len(dheaders)
+    dtotal[0] = f"TOTAL ({len(drows)})"
+    if drows:
+        dtotal[-1] = f"=SUM({get_column_letter(len(dheaders))}{start_row + 1}:{get_column_letter(len(dheaders))}{start_row + len(drows)})"
+    _payroll_table(dws, dheaders, drows, start_row, set(), dtotal if drows else None)
+    _payroll_autofit(dws, dheaders, drows, start_row, max_width=34)
+    dswidths = {"A": 14, "B": 13, "C": 9, "D": 9, "E": 12, "F": 22, "G": 20, "H": 18, "I": 34, "J": 18, "K": 18, "L": 16, "M": 9}
+    for key, val in dswidths.items():
+        dws.column_dimensions[key].width = val
+    _payroll_setup(dws, "Detailed Shutdown List", meta.get("company_name"), period_text, status_text, generated, start_row)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf
+
+
+def build_shutdown_summary_pdf(payload, meta):
+    """A4 landscape Division-wise Summary with grouped detailed shutdown list and signature block."""
+    summary_rows = payload.get("summary") or []
+    details = payload.get("details") or []
+    generated = meta.get("generated") or datetime.now().strftime("%d-%m-%Y %H:%M")
+    period_text = meta.get("period_text") or "All periods"
+    include_drafts = bool(payload.get("include_drafts"))
+    pagesize = landscape(A4)
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf, pagesize=pagesize,
+        leftMargin=20, rightMargin=20, topMargin=20, bottomMargin=34,
+        title="Shutdown Register — Division-wise Summary",
+    )
+    styles = official_styles()
+    body_font, bold_font = pt.active_fonts()
+    title_style = ParagraphStyle("ShTitle", parent=styles["title"], fontName=bold_font, fontSize=14, leading=17)
+    party_style = ParagraphStyle("ShParty", parent=styles["party"], fontName=bold_font, fontSize=10.5, leading=13)
+    sub_style = ParagraphStyle("ShSub", parent=styles["subtitle"], fontName=body_font, fontSize=8, leading=10)
+    meta_style = ParagraphStyle("ShMeta", parent=styles["meta"], fontName=body_font, fontSize=7.8, leading=10)
+    cell_style = ParagraphStyle("ShCell", parent=styles["cell"], fontName=body_font, fontSize=7.4, leading=9)
+    cell_r = ParagraphStyle("ShCellR", parent=cell_style, alignment=2)
+    cell_c = ParagraphStyle("ShCellC", parent=cell_style, alignment=1)
+    head_style = ParagraphStyle("ShHead", parent=styles["head"], fontName=bold_font, fontSize=7.4, leading=9)
+    section_style = ParagraphStyle("ShSection", parent=styles["party"], fontName=bold_font, fontSize=10, leading=13,
+                                   textColor=pt.TEAL, alignment=0, spaceBefore=8, spaceAfter=4)
+    sig_style = ParagraphStyle("ShSig", parent=styles["sig"], fontName=bold_font, fontSize=8.4, leading=11)
+
+    company = meta.get("company_name") or ""
+    elements = [Paragraph(_mcs_xml("SHUTDOWN REGISTER — DIVISION-WISE SUMMARY"), title_style)]
+    if company:
+        elements.append(Paragraph(_mcs_xml(company), party_style))
+    contact = "   |   ".join(x for x in [meta.get("company_phone"), meta.get("company_email")] if x)
+    if contact:
+        elements.append(Paragraph(_mcs_xml(contact), sub_style))
+    elements.append(Paragraph(
+        _mcs_xml(f"Period: {period_text}   |   {'Including drafts' if include_drafts else 'Excluding drafts'}   |   "
+                 f"Generated: {generated}   |   Divisions: {len(summary_rows)}   |   Records: {len(details)}"),
+        meta_style,
+    ))
+    elements.append(HRFlowable(width="100%", thickness=0.7, color=pt.TEAL, spaceBefore=2, spaceAfter=8))
+
+    available = pagesize[0] - 40
+    s_headers = ["Division", "Total", "Issued", "In Progress", "Completed", "Cancelled", "Workmen Deployed"]
+    s_data = [[Paragraph(_mcs_xml(h), head_style) for h in s_headers]]
+    totals = {"total": 0, "issued": 0, "in_progress": 0, "completed": 0, "cancelled": 0, "workmen": 0}
+    for row in summary_rows:
+        totals["total"] += row.get("total") or 0
+        totals["issued"] += row.get("issued") or 0
+        totals["in_progress"] += row.get("in_progress") or 0
+        totals["completed"] += row.get("completed") or 0
+        totals["cancelled"] += row.get("cancelled") or 0
+        totals["workmen"] += row.get("workmen") or 0
+        s_data.append([
+            Paragraph(_mcs_xml(row.get("division") or "Unassigned"), cell_style),
+            Paragraph(_mcs_xml(str(row.get("total") or 0)), cell_r),
+            Paragraph(_mcs_xml(str(row.get("issued") or 0)), cell_r),
+            Paragraph(_mcs_xml(str(row.get("in_progress") or 0)), cell_r),
+            Paragraph(_mcs_xml(str(row.get("completed") or 0)), cell_r),
+            Paragraph(_mcs_xml(str(row.get("cancelled") or 0)), cell_r),
+            Paragraph(_mcs_xml(str(row.get("workmen") or 0)), cell_r),
+        ])
+    s_data.append([
+        Paragraph(_mcs_xml(f"TOTAL ({len(summary_rows)} divisions)"), ParagraphStyle("ShTot", parent=cell_style, fontName=bold_font)),
+        Paragraph(_mcs_xml(str(totals["total"])), ParagraphStyle("ShTotR", parent=cell_r, fontName=bold_font)),
+        Paragraph(_mcs_xml(str(totals["issued"])), ParagraphStyle("ShTotR2", parent=cell_r, fontName=bold_font)),
+        Paragraph(_mcs_xml(str(totals["in_progress"])), ParagraphStyle("ShTotR3", parent=cell_r, fontName=bold_font)),
+        Paragraph(_mcs_xml(str(totals["completed"])), ParagraphStyle("ShTotR4", parent=cell_r, fontName=bold_font)),
+        Paragraph(_mcs_xml(str(totals["cancelled"])), ParagraphStyle("ShTotR5", parent=cell_r, fontName=bold_font)),
+        Paragraph(_mcs_xml(str(totals["workmen"])), ParagraphStyle("ShTotR6", parent=cell_r, fontName=bold_font)),
+    ])
+    s_weights = [2.6, 0.9, 0.9, 1.2, 1.2, 1.1, 1.6]
+    s_total_w = sum(s_weights)
+    s_table = Table(s_data, colWidths=[available * w / s_total_w for w in s_weights], repeatRows=1)
+    s_style = official_table_style(header_rows=1, font_size=7.4, row_count=len(s_data))
+    s_style.add("BACKGROUND", (0, 0), (-1, 0), pt.TEAL)
+    s_style.add("TEXTCOLOR", (0, 0), (-1, 0), colors.white)
+    s_style.add("ALIGN", (1, 1), (-1, -1), "RIGHT")
+    s_style.add("BACKGROUND", (0, -1), (-1, -1), pt.TEAL_SOFT)
+    s_style.add("LINEABOVE", (0, -1), (-1, -1), 0.8, pt.TEAL)
+    s_table.setStyle(s_style)
+    elements.append(s_table)
+
+    elements.append(Spacer(1, 8))
+    elements.append(Paragraph(_mcs_xml("DETAILED SHUTDOWN LIST (GROUPED BY DIVISION)"), section_style))
+
+    d_headers = ["Tracking ID", "Date", "Time", "Status", "Feeder / Location", "Work / Subject", "Memo / L.O.I.", "Workmen"]
+    d_data = [[Paragraph(_mcs_xml(h), head_style) for h in d_headers]]
+    grouped = []
+    for row in details:
+        div = row.get("division") or "Unassigned"
+        if not grouped or grouped[-1][0] != div:
+            grouped.append([div, []])
+        grouped[-1][1].append(row)
+    for div, rows in grouped:
+        d_data.append([Paragraph(_mcs_xml(f"{div} ({len(rows)})"), ParagraphStyle(
+            "ShGroup", parent=cell_style, fontName=bold_font, textColor=pt.TEAL, fontSize=7.8)), "", "", "", "", "", "", ""])
+        for row in rows:
+            time_text = " - ".join(x for x in [row.get("start_time"), row.get("end_time")] if x) or "—"
+            fl = " / ".join(x for x in [row.get("feeder"), row.get("location")] if x) or "—"
+            memo = " / ".join(x for x in [row.get("memo_no"), row.get("loi_no")] if x) or "—"
+            d_data.append([
+                Paragraph(_mcs_xml(row.get("tracking_id") or "—"), cell_style),
+                Paragraph(_mcs_xml(_shutdown_display_date(row.get("shutdown_date")) or "—"), cell_style),
+                Paragraph(_mcs_xml(time_text), cell_style),
+                Paragraph(_mcs_xml(row.get("status") or "—"), cell_style),
+                Paragraph(_mcs_xml(fl), cell_style),
+                Paragraph(_mcs_xml(row.get("work_subject") or "—"), cell_style),
+                Paragraph(_mcs_xml(memo), cell_style),
+                Paragraph(_mcs_xml(str(row.get("workmen_count") or 0)), cell_r),
+            ])
+    if not details:
+        d_data.append([Paragraph("No shutdown records for the selected filters.", styles["empty"]), "", "", "", "", "", "", ""])
+    d_weights = [1.05, 0.9, 0.95, 0.95, 2.1, 2.8, 1.7, 0.65]
+    d_total_w = sum(d_weights)
+    d_table = Table(d_data, colWidths=[available * w / d_total_w for w in d_weights], repeatRows=1)
+    d_style = official_table_style(header_rows=1, font_size=7.4, row_count=len(d_data))
+    d_style.add("BACKGROUND", (0, 0), (-1, 0), pt.TEAL)
+    d_style.add("TEXTCOLOR", (0, 0), (-1, 0), colors.white)
+    d_style.add("VALIGN", (0, 0), (-1, -1), "MIDDLE")
+    d_table.setStyle(d_style)
+    elements.append(d_table)
+
+    sign_pairs = [
+        ("Prepared By / Accountant", "Signature: ______________    Date: __________"),
+        ("Divisional Manager", "Signature: ______________    Date: __________"),
+    ]
+    sig_table = Table([[
+        Paragraph(_mcs_xml(label), sig_style), Paragraph(_mcs_xml(hint), sig_style),
+    ] for label, hint in sign_pairs], colWidths=[available * 0.48, available * 0.48])
+    sig_table.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 16),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+        ("LINEABOVE", (0, 0), (0, 0), 0.6, pt.TEAL),
+        ("LINEABOVE", (1, 0), (1, 0), 0.6, pt.TEAL),
+        ("LINEABOVE", (0, 1), (0, 1), 0.6, pt.TEAL),
+        ("LINEABOVE", (1, 1), (1, 1), 0.6, pt.TEAL),
+    ]))
+    elements.append(Spacer(1, 14))
+    elements.append(sig_table)
+
+    footer_meta = {
+        "generated": generated,
+        "document": "Shutdown Register — Division-wise Summary",
+        "order": "",
+        "left": 20,
+        "right_m": 20,
+        "rule": True,
+        "rule_color": pt.GRID,
+        "color": pt.MUTED,
+        "font": body_font,
+        "font_size": 7.5,
+        "left_text": f"Generated: {generated}",
+        "center_text": f"Shutdown Register   |   Period: {period_text}   |   {'Including drafts' if include_drafts else 'Excluding drafts'}",
+        "right_template": "Page {page} of {total}",
+    }
+    doc.build(elements, canvasmaker=official_canvasmaker(footer_meta, pagesize))
     buf.seek(0)
     return buf

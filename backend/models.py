@@ -1860,42 +1860,81 @@ class TaxInvoiceItem(db.Model):
         }
 
 
+SHUTDOWN_STATUSES = ("Draft", "Issued", "In Progress", "Completed", "Cancelled")
+
+
 class ShutdownForm(db.Model):
     __tablename__ = "shutdown_forms"
     id = db.Column(db.Integer, primary_key=True)
+    tracking_id = db.Column(db.String(40), unique=True, nullable=True)
+    order_id = db.Column(db.Integer, nullable=True)
+    order_ref = db.Column(db.String(120), default="")
     memo_no = db.Column(db.String(160), default="")
+    shutdown_date = db.Column(db.Date, nullable=True)
+    start_time = db.Column(db.String(20), default="")
+    end_time = db.Column(db.String(20), default="")
+    status = db.Column(db.String(30), default="Draft")
+    division = db.Column(db.String(160), default="")
+    division_region = db.Column(db.String(200), default="")
+    location = db.Column(db.String(300), default="")
+    work_subject = db.Column(db.Text, default="")
+    loi_no = db.Column(db.String(160), default="")
     subject = db.Column(db.Text, default="")
     feeder = db.Column(db.String(300), default="")
     workmen_count = db.Column(db.String(40), default="")
     work_order_id = db.Column(db.Integer, nullable=True)
     work_order_number = db.Column(db.String(80), default="")
+    template_fields_json = db.Column(db.Text, default="{}")
     document_json = db.Column(db.Text, default="{}")
+    issued_by = db.Column(db.String(120), default="")
+    issued_at = db.Column(DateTime, nullable=True)
     created_by = db.Column(db.String(80), default="")
     updated_by = db.Column(db.String(80), default="")
     created_at = db.Column(DateTime, default=datetime.utcnow)
     updated_at = db.Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     def document(self):
+        raw = self.template_fields_json
+        if not raw or raw == "{}":
+            raw = self.document_json
         try:
-            data = json.loads(self.document_json or "{}")
+            data = json.loads(raw or "{}")
         except (TypeError, ValueError):
             data = {}
         return data if isinstance(data, dict) else {}
 
     def to_dict(self, include_document=False):
+        legacy_doc = {}
+        if include_document:
+            legacy_doc = self.document()
         data = {
             "id": self.id,
+            "tracking_id": self.tracking_id or "",
+            "order_id": self.order_id or self.work_order_id,
+            "order_ref": self.order_ref or self.work_order_number or "",
             "memo_no": self.memo_no or "",
-            "subject": self.subject or "",
+            "shutdown_date": self.shutdown_date.isoformat() if self.shutdown_date else "",
+            "start_time": self.start_time or "",
+            "end_time": self.end_time or "",
+            "status": self.status or "Draft",
+            "division": self.division or "",
+            "division_region": self.division_region or "",
+            "location": self.location or "",
+            "work_subject": self.work_subject or self.subject or "",
+            "subject": self.subject or self.work_subject or "",
+            "loi_no": self.loi_no or "",
             "feeder": self.feeder or "",
             "workmen_count": self.workmen_count or "",
-            "work_order_id": self.work_order_id,
-            "work_order_number": self.work_order_number or "",
+            "work_order_id": self.work_order_id or self.order_id,
+            "work_order_number": self.work_order_number or self.order_ref or "",
+            "issued_by": self.issued_by or "",
+            "issued_at": self.issued_at.isoformat() if self.issued_at else None,
             "created_by": self.created_by or "",
             "updated_by": self.updated_by or "",
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }
         if include_document:
-            data["document"] = self.document()
+            data["document"] = legacy_doc
+            data["template_fields"] = legacy_doc
         return data

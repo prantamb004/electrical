@@ -31,6 +31,7 @@ import Reports from './pages/Reports'
 import GenerateBill from './pages/GenerateBill'
 import SettingsPage from './pages/Settings'
 import ShutdownTemplate from './pages/ShutdownTemplate'
+import ShutdownList from './pages/ShutdownList'
 import Stock from './pages/Stock'
 import Payroll from './pages/Payroll'
 import Attendance from './pages/Attendance'
@@ -71,6 +72,7 @@ const NAV = [
     icon: LayoutTemplate,
     children: [
       { to: '/templates/shutdown', label: 'Shutdown', end: true },
+      { to: '/templates/shutdown/list', label: 'Shutdown List' },
     ],
   },
   { to: '/settings', label: 'Settings', icon: SettingsIcon },
@@ -447,6 +449,7 @@ function Shell() {
             <Route path="/reports" element={<Reports />} />
             <Route path="/templates" element={<Navigate to="/templates/shutdown" replace />} />
             <Route path="/templates/shutdown" element={<ShutdownTemplate />} />
+            <Route path="/templates/shutdown/list" element={<ShutdownList />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

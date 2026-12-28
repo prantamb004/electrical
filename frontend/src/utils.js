@@ -100,6 +100,7 @@ export const statusTone = (status) => {
     Unpaid: 'warn',
     'Partially Paid': 'info',
     Paid: 'success',
+    Draft: 'neutral',
     Adhoc: 'violet',
     'With Order': 'primary',
     Present: 'success',
