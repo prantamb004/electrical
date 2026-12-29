@@ -4,6 +4,7 @@ Independent staging package of the contractor portal. Flask API + React (Vite) S
 
 This copy is meant to run outside MonkeyCode. It does not include live credentials, uploaded files, generated invoices, or the SQLite snapshot `portal.db`.
 
+
 ## Stack
 
 | Layer | Technology |
