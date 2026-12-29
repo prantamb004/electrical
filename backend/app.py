@@ -36,6 +36,7 @@ from models import (
 )
 import sheet_import
 import extract as extract_mod
+import po_parser
 import payroll as payroll_mod
 import attendance as attendance_mod
 import mb_template as mb_template_mod
@@ -6802,6 +6803,46 @@ def next_work_order_number():
         "sequence": seq,
         "order_date": order_date.isoformat(),
     })
+
+
+@app.post("/api/orders/parse-po-pdf")
+@auth_required
+def parse_order_po_pdf():
+    """Read a WBSEDCL purchase-order PDF and return auto-fill data.
+
+    Read-only: nothing is written to the database here. The uploaded PDF is
+    persisted later when the order is created.
+    """
+    if "file" not in request.files:
+        return jsonify({"error": "No file was provided"}), 400
+    f = request.files["file"]
+    if not f.filename:
+        return jsonify({"error": "No file selected"}), 400
+    ext = f.filename.rsplit(".", 1)[-1].lower() if "." in f.filename else ""
+    if ext != "pdf":
+        return jsonify({"error": "Only PDF documents can be read as a purchase order"}), 400
+    data = f.read()
+    if len(data) > MAX_FILE_BYTES:
+        return jsonify({"error": "PDF exceeds the 10 MB limit"}), 400
+    if not data.startswith(b"%PDF"):
+        return jsonify({"error": "The uploaded file is not a valid PDF"}), 400
+    try:
+        result = po_parser.parse_po_pdf(data)
+    except Exception as exc:
+        return jsonify({"error": f"Could not read the purchase order PDF: {exc}"}), 500
+    payload = {
+        "header": result.get("header") or {},
+        "services": result.get("services") or [],
+        "materials": result.get("materials") or [],
+        "totals": result.get("totals") or {},
+        "warnings": result.get("warnings") or [],
+        "confidence": result.get("confidence") or "low",
+        "pages": result.get("pages") or [],
+        "document_type": result.get("document_type") or "po",
+        "filename": f.filename,
+        "size_bytes": len(data),
+    }
+    return jsonify(payload)
 
 
 @app.post("/api/orders")

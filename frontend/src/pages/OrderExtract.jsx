@@ -585,6 +585,45 @@ export function gridFromMappedRows(rows, mode = 'service') {
   }
 }
 
+// Build Material / Service rows from a parsed PO result. Amounts are recomputed
+// from Qty x Rate so the grid's own formulas stay authoritative.
+export function poServiceRows(services) {
+  return (services || []).map((s, i) => {
+    const quantity = s.quantity == null || s.quantity === '' ? '' : Number(s.quantity)
+    const unit_rate = s.unit_rate == null || s.unit_rate === '' ? '' : Number(s.unit_rate)
+    const amount = s.total_amount != null && s.total_amount !== ''
+      ? Number(s.total_amount)
+      : (quantity !== '' && unit_rate !== '' ? Math.round(quantity * unit_rate * 100) / 100 : '')
+    const row = {
+      ...blankRow('material_service'),
+      serial_no: s.serial_no || String(i + 1),
+      hsn_sac: s.hsn_sac || '',
+      description: s.description || '',
+      unit: s.unit || '',
+      quantity,
+      unit_rate,
+      total_amount: amount,
+      source: 'PO PDF',
+      confidence: 'medium',
+    }
+    return row
+  })
+}
+
+// Build Description of Material rows from a parsed PO result.
+export function poMaterialRows(materials) {
+  return (materials || []).map((m, i) => ({
+    ...blankRow('material_description'),
+    serial_no: m.serial_no || String(i + 1),
+    material_code: m.material_code || '',
+    material_description: m.material_description || '',
+    unit: m.unit || '',
+    quantity: m.quantity == null || m.quantity === '' ? '' : Number(m.quantity),
+    source: 'PO PDF',
+    confidence: 'medium',
+  }))
+}
+
 export function inferSheetMapping(headers) {
   const mapping = {}
   const used = new Set()
