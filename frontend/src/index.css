@@ -1018,6 +1018,42 @@ table.data tfoot td {
 .conf-missing { background: #cfdad7; }
 .input.is-missing, .textarea.is-missing { background: #f7f8f8; }
 .input.is-low, .textarea.is-low { border-color: #ead2a4; }
+.input.is-autofilled, .textarea.is-autofilled, .select.is-autofilled {
+  background: #eef7f5; border-color: #bfe0d9;
+}
+.auto-badge {
+  display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 999px;
+  background: #d9efea; color: #175c5a; font-size: 10px; font-weight: 600;
+  letter-spacing: 0.02em; vertical-align: middle;
+}
+/* ---------- PO PDF auto-fill dropzone ---------- */
+.po-dropzone { margin-bottom: 16px; }
+.po-dropzone-empty {
+  display: flex; align-items: center; gap: 12px; padding: 14px 16px;
+  border: 1.5px dashed #b7d6cf; border-radius: 10px; background: #f4faf8;
+  cursor: pointer; transition: all 0.15s;
+}
+.po-dropzone-empty:hover, .po-dropzone.is-drag .po-dropzone-empty {
+  border-color: var(--primary-2); background: #e9f5f2;
+}
+.po-dropzone-empty .pdf-icon { color: #b93a3a; flex: 0 0 auto; }
+.po-dropzone-empty strong { display: block; font-size: 13px; font-weight: 600; }
+.po-dropzone-empty small { display: block; font-size: 11.3px; color: var(--ink-3); margin-top: 2px; }
+.po-summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  flex-wrap: wrap; padding: 12px 14px; border: 1px solid #b7d6cf; border-radius: 10px;
+  background: #f4faf8;
+}
+.po-summary-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.po-summary-main .pdf-icon { color: #b93a3a; flex: 0 0 auto; }
+.po-summary-text strong { display: block; font-size: 13px; font-weight: 600; }
+.po-summary-text small { display: block; font-size: 11.3px; color: var(--ink-3); }
+.po-summary-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.po-error { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--danger); font-size: 12px; }
+.po-warnings {
+  margin: 10px 0 0; padding: 10px 14px 10px 30px; border: 1px solid #ead2a4; border-radius: 8px;
+  background: #fffaf0; font-size: 12px; color: #7a5a12; display: flex; flex-direction: column; gap: 4px;
+}
 .source-doc-list { display: flex; flex-direction: column; gap: 8px; }
 .source-doc-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
 .source-doc-row .pdf-meta { flex: 1; min-width: 0; }

@@ -12,7 +12,7 @@ import { useToast } from '../components/Toast'
 import {
   Card, Badge, Loading, SearchBox, Pagination, Empty, ConfirmDialog, Modal, Field, Spinner, Progress, Tabs,
 } from '../components/ui'
-import { inr, inr2, fmtDate, statusTone, todayISO, addDays, orgPayload, siteLabel, unitsForDivision } from '../utils'
+import { inr, inr2, fmtDate, statusTone, todayISO, addDays, orgPayload, siteLabel, unitsForDivision, fileSize } from '../utils'
 import OrgSiteFields from '../components/OrgSiteFields'
 import { useSettings } from '../settings'
 import { useAuth } from '../auth'
@@ -21,7 +21,7 @@ import {
   mapExtractRows, assignDescriptions, mergeServiceRows, mergeExtractedFields, flagDuplicateCodes,
   EXTRACT_FORM_FIELDS, valuesEqual, blankRow, isExcelJob, reparseSheet, lineCalc, previewExtractJob,
   ExcelSheetSection, emptySheet, gridFromJob, rowsFromGrid, applyAmountCalcs, orderValueCalcs,
-  parseSundryPercent, assetIdsIssue, assetIdsFromCell,
+  parseSundryPercent, assetIdsIssue, assetIdsFromCell, gridFromMappedRows, poServiceRows, poMaterialRows,
 } from './OrderExtract'
 
 const STATUSES = ['Open', 'In Progress', 'On Hold', 'Completed', 'Cancelled', 'Closed']
@@ -123,6 +123,15 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
   const [descAssetNotice, setDescAssetNotice] = useState('')
   const [fieldMeta, setFieldMeta] = useState({})
   const [step, setStep] = useState(1)
+  const [poFile, setPoFile] = useState(null)
+  const [poResult, setPoResult] = useState(null)
+  const [poBusy, setPoBusy] = useState(false)
+  const [poError, setPoError] = useState('')
+  const [poWarnOpen, setPoWarnOpen] = useState(false)
+  const [autoFields, setAutoFields] = useState({})
+  const [autoRows, setAutoRows] = useState({ service: false, desc: false })
+  const poInputRef = useRef(null)
+  const [poDrag, setPoDrag] = useState(false)
   const toast = useToast()
 
   const splitRows = (rows) => {
@@ -206,6 +215,8 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
     setConfirmOpen(false); setMaterialsReady(!initial?.id)
     setFieldMeta({})
     setStep(1)
+    setPoFile(null); setPoResult(null); setPoBusy(false); setPoError('')
+    setPoWarnOpen(false); setAutoFields({}); setAutoRows({ service: false, desc: false })
     setForm(formFromOrder(initial, divisions, defaultContractor))
     if (extractSeed?.serviceJob || extractSeed?.descJob) {
       seedFromJobs(extractSeed.serviceJob, extractSeed.descJob)
@@ -370,6 +381,144 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
     } catch (e) { toast.error(e.message) } finally { setExtractBusy('') }
   }
 
+  // --- PO PDF auto-fill -------------------------------------------------
+  const mapPoHeader = (header, current) => {
+    const next = { ...current }
+    const touched = {}
+    const put = (key, value) => {
+      if (value == null || String(value).trim() === '') return
+      next[key] = value
+      touched[key] = true
+    }
+    put('po_number', header.po_number)
+    put('po_date', header.po_date)
+    put('order_date', header.po_date)
+    put('start_date', header.po_date)
+    put('memo_number', header.memo_number)
+    put('memo_date', header.memo_date)
+    put('req_no', header.req_no)
+    put('wbs_number', header.wbs_number)
+    put('project_id', header.project_id)
+    put('reference_number', header.reference_number || header.wbs_code)
+    put('network_number', header.network_number)
+    put('reservation_number', header.reservation_number)
+    put('plant', header.plant)
+    put('store_name', header.store_name)
+    put('contractor_name', header.contractor_name)
+    put('description', header.description)
+    if (header.vendor_code) put('vendor_code', header.vendor_code)
+    next.status = next.status || 'Open'
+    // Division / supply fuzzy match using names.
+    if (header.division) {
+      const needle = String(header.division).toLowerCase().replace(/\(d\)/g, '').replace(/division/g, '').trim()
+      const match = (divisions || []).find((d) => {
+        const name = String(d.name || '').toLowerCase()
+        return needle && (name.includes(needle) || needle.includes(name.replace(/division/g, '').trim()))
+      })
+      if (match) {
+        next.division_id = match.id
+        touched.division_id = true
+        const units = unitsForDivision(divisions, match.id)
+        if (header.supply) {
+          const sNeedle = String(header.supply).toLowerCase().replace(/ccc/g, '').trim()
+          const smatch = (units.supplies || []).find((s) => {
+            const name = String(s.name || '').toLowerCase()
+            return sNeedle && (name.includes(sNeedle) || sNeedle.includes(name.replace(/ccc/g, '').trim()))
+          })
+          if (smatch) { next.supply_id = smatch.id; touched.supply_id = true }
+        }
+      }
+    }
+    // Client: pick the WBSEDCL company client when vendor code matches, else by name keyword.
+    if (header.vendor_code) {
+      const cmatch = (clients || []).find((c) => String(c.vendor_code || '') === String(header.vendor_code))
+      if (cmatch) {
+        next.company_client_id = cmatch.id
+        next.client_name = cmatch.name
+        touched.company_client_id = true
+        touched.client_name = true
+      }
+    }
+    if (!next.company_client_id) {
+      const nameMatch = (clients || []).find((c) => /west bengal state electricity/i.test(c.name || ''))
+      if (nameMatch) {
+        next.company_client_id = nameMatch.id
+        next.client_name = nameMatch.name
+        next.vendor_code = nameMatch.vendor_code || next.vendor_code || ''
+        touched.company_client_id = true
+        touched.client_name = true
+      }
+    }
+    next.client_name = next.client_name || header.client_name || ''
+    return { next, touched }
+  }
+
+  const applyPoResult = (result) => {
+    if (!result) return
+    const bias = mapPoHeader(result.header || {}, form)
+    if (result.totals?.subtotal != null) {
+      bias.next.document_total = String(result.totals.subtotal)
+      bias.touched.document_total = true
+    }
+    setForm(bias.next)
+    setAutoFields(bias.touched || {})
+    setManual((m) => ({ ...m, ...bias.touched }))
+    setPoResult(result)
+    setPoWarnOpen(false)
+    const svcRows = poServiceRows(result.services || [])
+    const matRows = poMaterialRows(result.materials || [])
+    if (svcRows.length) {
+      const grid = applyAmountCalcs(gridFromMappedRows(svcRows, 'service'), { kind: 'material_service' })
+      setServiceRows(flagDuplicateCodes(svcRows))
+      setServiceGrid(grid)
+      setServiceJob(null)
+      setServiceSheetCache({})
+      setAutoRows((r) => ({ ...r, service: true }))
+    }
+    if (matRows.length) {
+      const grid = applyAmountCalcs(gridFromMappedRows(matRows, 'description'), { kind: 'material_description' })
+      setDescRows(matRows)
+      setDescGrid(grid)
+      setDescJob(null)
+      setDescSheetCache({})
+      setAutoRows((r) => ({ ...r, desc: true }))
+    }
+    setMaterialsReady(true)
+  }
+
+  const onPoFile = async (file) => {
+    if (!file) return
+    if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') {
+      toast.error('Upload a PDF file (.pdf)')
+      return
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error('PDF exceeds the 10 MB limit')
+      return
+    }
+    setPoError('')
+    setPoBusy(true)
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      const result = await api.upload('/orders/parse-po-pdf', fd, { timeout: 120000 })
+      setPoFile(file)
+      applyPoResult(result)
+      const n = (result.services || []).length
+      const m = (result.materials || []).length
+      toast.success(`PO read: ${n} service row${n === 1 ? '' : 's'} and ${m} material row${m === 1 ? '' : 's'}`)
+    } catch (e) {
+      setPoError(e.message)
+      toast.error(e.message)
+    } finally { setPoBusy(false) }
+  }
+
+  const clearPoResult = () => {
+    setPoFile(null); setPoResult(null); setPoError(''); setPoWarnOpen(false)
+    setAutoFields({}); setAutoRows({ service: false, desc: false })
+    if (poInputRef.current) poInputRef.current.value = ''
+  }
+
   const onSheetChange = async (kind, sheet) => {
     const current = kind === 'material_service' ? serviceJob : descJob
     if (!current?.id || !sheet) return
@@ -444,7 +593,8 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
     const conf = fieldMeta[key]?.confidence
     const empty = !String(form[key] ?? '').trim()
     const missing = hasExtract && empty && (key === 'client_name' || key === 'project_name')
-    return `${extra} ${conf === 'low' && !empty ? 'is-low' : ''} ${missing ? 'is-missing' : ''}`.trim()
+    const auto = autoFields[key] && !empty ? 'is-autofilled' : ''
+    return `${extra} ${conf === 'low' && !empty ? 'is-low' : ''} ${missing ? 'is-missing' : ''} ${auto}`.trim()
   }
   const fieldHint = (key) => {
     const info = fieldMeta[key]
@@ -581,6 +731,13 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
         if (descGrid.headers?.length) payload.description_grid = applyAmountCalcs(descGrid, { kind: 'material_description' })
       }
       const saved = initial ? await api.put(`/orders/${initial.id}`, payload) : await api.post('/orders', payload)
+      if (poFile && saved?.id) {
+        try {
+          const fd = new FormData()
+          fd.append('file', poFile)
+          await api.upload(`/orders/${saved.id}/pdf`, fd)
+        } catch (e) { toast.error(`Order saved, but PO PDF upload failed: ${e.message}`) }
+      }
       toast.success(initial ? 'Order updated' : `${saved.order_number} created`)
       onSaved(saved, { created: !initial })
     } catch (err) { setServerError(err.message) } finally { setBusy(false); setConfirmOpen(false) }
@@ -663,6 +820,62 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
             <p>Order number is generated automatically. Enter the site, values and dates, then continue to the material tables.</p>
           </div>
         </div>
+        {!isEdit && (
+        <div className={`po-dropzone${poDrag ? ' is-drag' : ''}${poResult ? ' has-result' : ''}`}>
+          <input ref={poInputRef} type="file" accept="application/pdf,.pdf" hidden
+            disabled={poBusy}
+            onChange={(e) => { onPoFile(e.target.files?.[0]); e.target.value = '' }} />
+          {!poResult ? (
+            <div className="po-dropzone-empty" role="button" tabIndex={0}
+              onClick={() => !poBusy && poInputRef.current?.click()}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!poBusy) poInputRef.current?.click() } }}
+              onDragOver={(e) => { e.preventDefault(); setPoDrag(true) }}
+              onDragLeave={() => setPoDrag(false)}
+              onDrop={(e) => { e.preventDefault(); setPoDrag(false); if (!poBusy) onPoFile(e.dataTransfer.files?.[0]) }}>
+              {poBusy ? <Spinner size={20} /> : <FileText size={22} className="pdf-icon" />}
+              <div>
+                <strong>{poBusy ? 'Reading PO pages & extracting tables...' : 'Auto-fill from Office PO PDF'}</strong>
+                <small>{poBusy ? 'This can take up to a minute for scanned documents.' : 'Drop a WBSEDCL purchase order PDF here, or click to choose a file. PDF only, max 10 MB.'}</small>
+              </div>
+            </div>
+          ) : (
+            <div className="po-summary">
+              <div className="po-summary-main">
+                <FileText size={20} className="pdf-icon" />
+                <div className="po-summary-text">
+                  <strong>
+                    {poResult.header?.po_number ? `Extracted PO ${poResult.header.po_number}` : 'Extracted PO PDF'}
+                    {' · '}{(poResult.services || []).length} service row{(poResult.services || []).length === 1 ? '' : 's'}
+                    {' · '}{(poResult.materials || []).length} material row{(poResult.materials || []).length === 1 ? '' : 's'}
+                    {poResult.totals?.grand_total ? ` · ${inr2(poResult.totals.grand_total)} incl. tax` : ''}
+                  </strong>
+                  <small>{poFile?.name}{poFile?.size ? ` · ${fileSize(poFile.size)}` : ''}</small>
+                </div>
+              </div>
+              <div className="po-summary-actions">
+                {(poResult.warnings || []).length > 0 && (
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPoWarnOpen((v) => !v)}>
+                    <AlertTriangle size={14} /> Review warnings ({(poResult.warnings || []).length})
+                    {poWarnOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                  </button>
+                )}
+                <label className="btn btn-ghost btn-sm">
+                  Re-upload
+                  <input type="file" accept="application/pdf,.pdf" hidden disabled={poBusy}
+                    onChange={(e) => { onPoFile(e.target.files?.[0]); e.target.value = '' }} />
+                </label>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={clearPoResult} disabled={poBusy}>Clear</button>
+              </div>
+            </div>
+          )}
+          {poError && <div className="po-error"><AlertTriangle size={14} /> {poError}</div>}
+          {poResult && poWarnOpen && (poResult.warnings || []).length > 0 && (
+            <ul className="po-warnings">
+              {(poResult.warnings || []).map((w, i) => <li key={i}>{w}</li>)}
+            </ul>
+          )}
+        </div>
+        )}
       <div className="form-grid cols-3">
         <Field label="Order number" required error={errors.order_number} hint={fieldHint('order_number')}>
           <div className="extract-field">

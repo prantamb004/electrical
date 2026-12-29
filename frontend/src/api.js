@@ -69,11 +69,11 @@ async function request(path, { method = 'GET', body, headers = {}, raw = false, 
 }
 
 export const api = {
-  get: (p) => request(p),
-  post: (p, b) => request(p, { method: 'POST', body: b }),
-  put: (p, b) => request(p, { method: 'PUT', body: b }),
-  del: (p) => request(p, { method: 'DELETE' }),
-  upload: (p, formData) => request(p, { method: 'POST', body: formData }),
+  get: (p, opts) => request(p, opts),
+  post: (p, b, opts) => request(p, { method: 'POST', body: b, ...(opts || {}) }),
+  put: (p, b, opts) => request(p, { method: 'PUT', body: b, ...(opts || {}) }),
+  del: (p, opts) => request(p, { method: 'DELETE', ...(opts || {}) }),
+  upload: (p, formData, opts) => request(p, { method: 'POST', body: formData, ...(opts || {}) }),
   blob: (p, opts = {}) => request(p, { raw: true, ...opts }),
 }
 
