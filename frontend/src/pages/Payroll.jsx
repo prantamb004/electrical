@@ -5,7 +5,7 @@ import {
   Wallet, CalendarRange, RefreshCw,
   FileSpreadsheet, FileText, Pencil, Banknote, FilterX, Search, AlertTriangle, Printer,
   ChevronDown, ChevronRight, Maximize2, Minimize2, MoreVertical, RotateCcw,
-  LayoutList, Table2, Eye, Lock,
+  LayoutList, Table2, Eye, Lock, BookOpen,
 } from 'lucide-react'
 import { api, downloadPayrollExport, downloadPayrollStatement } from '../api'
 import { useToast } from '../components/Toast'
@@ -1497,6 +1497,9 @@ export default function Payroll() {
           <p>Labour-wise earnings from attendance or assignment quantity × rate, plus advances, deductions, net payable and payments.</p>
         </div>
         <div className="page-actions">
+          <a className="btn btn-ghost" href="/M_S_I_S_Enterprise_Payroll_User_Manual.pdf" target="_blank" rel="noopener noreferrer">
+            <BookOpen size={15} /> User Manual
+          </a>
           <button className="btn btn-ghost" onClick={() => load(filters)}><RefreshCw size={15} /> Refresh</button>
           <button className="btn btn-ghost" disabled={busy === 'excel'} onClick={() => download('excel')}>
             <FileSpreadsheet size={15} /> Export to Excel

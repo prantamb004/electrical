@@ -46,8 +46,8 @@ const EMPTY_DOCUMENT = {
 
 const ACCORDION_TABS = [
   { key: 'header', label: 'Header & Contractor' },
-  { key: 'declaration', label: 'Declaration & Verification' },
-  { key: 'copy', label: 'Copy Forwarded & Signatures' },
+  { key: 'declaration', label: 'Declaration' },
+  { key: 'copy', label: 'Copy Forwarded' },
 ]
 
 function readDraft() {
@@ -134,6 +134,7 @@ export default function ShutdownTemplate() {
   const liveUrlRef = useRef('')
   const liveSeqRef = useRef(0)
   const subjectRef = useRef(null)
+  const accordionBodyRef = useRef(null)
 
   const applyDocument = useCallback((raw) => {
     setDocument(normalizeDocument(raw))
@@ -245,9 +246,40 @@ export default function ShutdownTemplate() {
     el.style.height = `${Math.min(160, Math.max(40, el.scrollHeight))}px`
   }
 
+  const autoGrowTextarea = (el) => {
+    if (!el) return
+    el.style.height = 'auto'
+    const border = el.offsetHeight - el.clientHeight
+    el.style.height = `${el.scrollHeight + border}px`
+  }
+
+  const autoGrowAccordionTextareas = useCallback(() => {
+    const container = accordionBodyRef.current
+    if (!container) return
+    container.querySelectorAll('textarea[data-autogrow]').forEach(autoGrowTextarea)
+  }, [])
+
   useEffect(() => {
     autoGrowSubject(subjectRef.current)
   }, [document.subject])
+
+  const countText = pad2(document.workmen_count)
+  const declarationValue = declarationDisplay(document.declaration_2, document.workmen_count)
+
+  useEffect(() => {
+    if (!accordionOpen) return undefined
+    const frame = window.requestAnimationFrame(autoGrowAccordionTextareas)
+    return () => window.cancelAnimationFrame(frame)
+  }, [
+    accordionOpen,
+    accordionTab,
+    autoGrowAccordionTextareas,
+    declarationValue,
+    document.declaration_1,
+    document.declaration_2,
+    document.verify_1,
+    document.verify_2,
+  ])
 
   const normalizedDocument = useMemo(() => ({
     ...document,
@@ -440,8 +472,6 @@ export default function ShutdownTemplate() {
     return () => clearTimeout(timer)
   }, [normalizedDocument, loading])
 
-  const countText = pad2(document.workmen_count)
-  const declarationValue = declarationDisplay(document.declaration_2, document.workmen_count)
   const statusTone = record?.status === 'Issued' ? 'info' : (record?.status ? 'neutral' : 'neutral')
 
   if (loading) {
@@ -669,7 +699,7 @@ export default function ShutdownTemplate() {
               <span className="shutdown-accordion-tag">{accordionOpen ? 'Hide' : 'Open'}</span>
             </button>
             {accordionOpen && (
-              <div className="shutdown-accordion-body">
+              <div className="shutdown-accordion-body" ref={accordionBodyRef}>
                 <Tabs tabs={ACCORDION_TABS} active={accordionTab} onChange={setAccordionTab} />
                 {accordionTab === 'header' && (
                   <div className="form-grid shutdown-accordion-grid">
@@ -711,26 +741,58 @@ export default function ShutdownTemplate() {
                       <Badge tone="info">Workmen count auto-inserts</Badge>
                     </div>
                     <Field label="Declaration paragraph 1" className="span-2">
-                      <textarea className="textarea" value={document.declaration_1} onChange={(e) => setField('declaration_1', e.target.value)} />
+                      <textarea
+                        className="textarea shutdown-autogrow shutdown-autogrow-tall"
+                        rows={4}
+                        data-autogrow
+                        value={document.declaration_1}
+                        onChange={(e) => {
+                          setField('declaration_1', e.target.value)
+                          autoGrowTextarea(e.target)
+                        }}
+                      />
                     </Field>
                     <Field label="Declaration paragraph 2" className="span-2" hint={`The workmen count (${countText}) is inserted automatically in both the editor and the PDF.`}>
                       <textarea
-                        className="textarea"
+                        className="textarea shutdown-autogrow shutdown-autogrow-tall"
+                        rows={4}
+                        data-autogrow
                         value={declarationValue}
-                        onChange={(e) => setField(
-                          'declaration_2',
-                          declarationFromEdit(document.declaration_2, document.declaration_2, e.target.value, document.workmen_count),
-                        )}
+                        onChange={(e) => {
+                          setField(
+                            'declaration_2',
+                            declarationFromEdit(document.declaration_2, document.declaration_2, e.target.value, document.workmen_count),
+                          )
+                          autoGrowTextarea(e.target)
+                        }}
                       />
                     </Field>
                     <Field label="Contractor signature label" className="span-2">
                       <input className="input" value={document.contractor_sig_label} onChange={(e) => setField('contractor_sig_label', e.target.value)} />
                     </Field>
                     <Field label="Verification line 1" className="span-2">
-                      <textarea className="textarea" value={document.verify_1} onChange={(e) => setField('verify_1', e.target.value)} />
+                      <textarea
+                        className="textarea shutdown-autogrow"
+                        rows={3}
+                        data-autogrow
+                        value={document.verify_1}
+                        onChange={(e) => {
+                          setField('verify_1', e.target.value)
+                          autoGrowTextarea(e.target)
+                        }}
+                      />
                     </Field>
                     <Field label="Verification line 2" className="span-2">
-                      <textarea className="textarea" value={document.verify_2} onChange={(e) => setField('verify_2', e.target.value)} />
+                      <textarea
+                        className="textarea shutdown-autogrow"
+                        rows={3}
+                        data-autogrow
+                        value={document.verify_2}
+                        onChange={(e) => {
+                          setField('verify_2', e.target.value)
+                          autoGrowTextarea(e.target)
+                        }}
+                      />
                     </Field>
                     <Field label="Verification signature label" className="span-2">
                       <input className="input" value={document.verify_sig_label} onChange={(e) => setField('verify_sig_label', e.target.value)} />

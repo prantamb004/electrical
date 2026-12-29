@@ -2858,9 +2858,16 @@ td.mcs-num .mcs-cell-input { text-align: right; min-width: 46px; }
   border-radius: 999px; padding: 3px 9px; flex: 0 0 auto;
 }
 .shutdown-accordion-body { border-top: 1px solid var(--line-2); padding: 0 16px 16px; }
-.shutdown-accordion-body .tabs { margin-bottom: 14px; }
+.shutdown-accordion-body .tabs { margin-bottom: 14px; flex-wrap: wrap; overflow-x: visible; }
+.shutdown-accordion-body .tab {
+  padding: 9px 10px; font-size: 12.4px; gap: 5px; white-space: nowrap;
+}
 .shutdown-accordion-grid { gap: 11px 14px; }
-.shutdown-accordion-grid .textarea { min-height: 58px; font-size: 12.8px; }
+.shutdown-accordion-grid .textarea {
+  min-height: 88px; font-size: 12.8px; padding: 10px 12px; line-height: 1.625;
+  resize: vertical; overflow-y: auto;
+}
+.shutdown-accordion-grid .textarea.shutdown-autogrow-tall { min-height: 110px; }
 .shutdown-recipients { display: flex; flex-direction: column; gap: 7px; }
 .shutdown-recipient-row {
   display: grid; grid-template-columns: 24px minmax(0, 1fr) auto;
