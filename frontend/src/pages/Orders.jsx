@@ -40,6 +40,7 @@ const blank = {
   sundry_charges_percent: 0,
   supervision_charges_percent: 10,
   cess_percent: 1,
+  gst_rate: 18,
 }
 
 const FIELD_LABELS = Object.fromEntries(EXTRACT_FORM_FIELDS)
@@ -73,6 +74,7 @@ function formFromOrder(initial, divisions, defaultContractor = '') {
     sundry_charges_percent: initial.sundry_charges_percent ?? 0,
     supervision_charges_percent: initial.supervision_charges_percent ?? 0,
     cess_percent: initial.cess_percent ?? 0,
+    gst_rate: initial.gst_rate ?? 18,
   }
 }
 
@@ -95,7 +97,7 @@ const WIZARD_STEPS = [
   { n: 2, label: 'Material / Service' },
   { n: 3, label: 'Materials & Cost' },
 ]
-const WIZARD_STEP3_KEYS = new Set(['scheme_value', 'sundry_charges_percent', 'supervision_charges_percent', 'cess_percent'])
+const WIZARD_STEP3_KEYS = new Set(['scheme_value', 'sundry_charges_percent', 'supervision_charges_percent', 'cess_percent', 'gst_rate'])
 
 export function OrderForm({ open, onClose, initial, divisions, clients, onSaved, extractSeed }) {
   const isEdit = !!initial?.id
@@ -584,8 +586,9 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
       sundryPercent: form.sundry_charges_percent,
       supervisionPercent: form.supervision_charges_percent,
       cessPercent: form.cess_percent,
+      gstPercent: form.gst_rate,
     }),
-    [serviceGrid, descGrid, form.sundry_charges_percent, form.supervision_charges_percent, form.cess_percent],
+    [serviceGrid, descGrid, form.sundry_charges_percent, form.supervision_charges_percent, form.cess_percent, form.gst_rate],
   )
   const totalMismatch = form.document_total !== '' && form.document_total != null
     && Math.abs(Number(form.document_total) - calcTotal) > 1
@@ -630,6 +633,7 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
       if (parseSundryPercent(form.sundry_charges_percent) == null) e.sundry_charges_percent = 'Sundry charges cannot be negative'
       if (parseSundryPercent(form.supervision_charges_percent) == null) e.supervision_charges_percent = 'Supervision charges cannot be negative'
       if (parseSundryPercent(form.cess_percent) == null) e.cess_percent = 'Cess cannot be negative'
+      if (parseSundryPercent(form.gst_rate) == null) e.gst_rate = 'GST rate cannot be negative'
     }
     return e
   }
@@ -689,9 +693,10 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
         payload.sundry_charges_percent = parseSundryPercent(form.sundry_charges_percent) ?? 0
         payload.supervision_charges_percent = parseSundryPercent(form.supervision_charges_percent) ?? 0
         payload.cess_percent = parseSundryPercent(form.cess_percent) ?? 0
+        payload.gst_rate = parseSundryPercent(form.gst_rate) ?? 18
       } else {
         ;['labour_value', 'scheme_value', 'tax_amount', 'sundry_charges_percent',
-          'supervision_charges_percent', 'cess_percent'].forEach((key) => { delete payload[key] })
+          'supervision_charges_percent', 'cess_percent', 'gst_rate'].forEach((key) => { delete payload[key] })
       }
       delete payload.asset_id
       if (!isEdit) EDIT_ONLY_FORM_FIELDS.forEach((key) => { delete payload[key] })
@@ -1071,22 +1076,29 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
         emptyMessage="Type or paste material / service rows here. Columns stay aligned for Excel copy/paste."
         mode="service"
         readOnlyCols={isAdmin ? [6, 8] : [6, 7, 8]}
-        footerNote={`Labour value ${inr2(valueCalcs.labour_value)} · Tax 18% ${inr2(valueCalcs.tax_amount)}`} />
+        footerNote={`Labour value ${inr2(valueCalcs.labour_value)} · GST @ ${valueCalcs.gst_percent ?? form.gst_rate}% ${inr2(valueCalcs.tax_amount)}`} />
       <div className="scheme-calc" style={{ marginTop: 12, marginBottom: 16 }}>
         <div className="form-grid cols-2">
           <Field label="Labour Cost (₹)" error={errors.labour_value} hint="Sum of Material / Service Details amounts">
             <input type="number" min="0" step="0.01" className={`input ${errors.labour_value ? 'invalid' : ''}`}
               value={valueCalcs.labour_value} readOnly />
           </Field>
-          <Field label="GST @ 18% on Labour (₹)" hint="Fixed 18% on Labour Cost">
-            <input type="number" min="0" step="0.01" className="input" value={valueCalcs.tax_amount} readOnly />
+          <Field label={`GST @ ${form.gst_rate === '' ? 0 : form.gst_rate}% on Labour (₹)`} error={errors.gst_rate}
+            hint={`Editable GST rate on Labour Cost`}>
+            <div className="sundry-charges-pct">
+              <input type="number" min="0" step="0.01" className={`input ${errors.gst_rate ? 'invalid' : ''}`}
+                value={form.gst_rate}
+                onChange={(e) => set('gst_rate', e.target.value)} />
+              <span>%</span>
+              <strong className="scheme-calc-amount">{inr2(valueCalcs.tax_amount)}</strong>
+            </div>
           </Field>
         </div>
       </div>
       <div className="wizard-summary">
         <div><span className="muted small">Total Amount (₹)</span><strong>{inr2(valueCalcs.labour_value)}</strong></div>
         <div><span className="muted small">Labour value</span><strong>{inr2(valueCalcs.labour_value)}</strong></div>
-        <div><span className="muted small">Tax 18%</span><strong>{inr2(valueCalcs.tax_amount)}</strong></div>
+        <div><span className="muted small">GST @ {form.gst_rate === '' ? 0 : form.gst_rate}%</span><strong>{inr2(valueCalcs.tax_amount)}</strong></div>
         <div><span className="muted small">Material / Service rows</span><strong>{serviceGrid?.rows?.length || 0}</strong></div>
       </div>
       </div>

@@ -17,7 +17,7 @@ import FileUpload from '../components/FileUpload'
 import PersonAvatar from '../components/PersonAvatar'
 import { useSettings } from '../settings'
 import { inr, inr2, fmtDate, todayISO, statusTone, isOverdue, fileSize, siteLabel } from '../utils'
-import { previewExtractJob, emptySheet, SheetGrid, rowsFromGrid, gridFromMappedRows, numericRowsFromGrid, SundryChargesFooter, parseSundryPercent, applyAmountCalcs, orderValueCalcs, assetIdsFromCell, assetIdsIssue, requiredAssetCount } from './OrderExtract'
+import { previewExtractJob, emptySheet, SheetGrid, rowsFromGrid, gridFromMappedRows, numericRowsFromGrid, SundryChargesFooter, parseSundryPercent, applyAmountCalcs, orderValueCalcs, gridAmountTotal, assetIdsFromCell, assetIdsIssue, requiredAssetCount } from './OrderExtract'
 import { useAuth } from '../auth'
 
 const RETURN_CATEGORY_OPTIONS = ['Scrap', 'Damaged Material', 'Recovered Material', 'Unused Material', 'Other']
@@ -427,7 +427,7 @@ export default function OrderDetail() {
               <div className="kv"><span className="kv-label">Start date</span><span className="kv-value">{fmtDate(o.start_date)}</span></div>
               <div className="kv"><span className="kv-label">Expected completion</span><span className="kv-value">{fmtDate(o.expected_end_date)}</span></div>
               <div className="kv"><span className="kv-label">Labour value</span><span className="kv-value money">{inr(o.labour_value)}</span></div>
-              {o.tax_amount > 0 && <div className="kv"><span className="kv-label">GST @ 18% on Labour</span><span className="kv-value money">{inr2(o.tax_amount)}</span></div>}
+              {o.tax_amount > 0 && <div className="kv"><span className="kv-label">GST @ {o.gst_rate ?? 18}% on Labour</span><span className="kv-value money">{inr2(o.tax_amount)}</span></div>}
               {(o.supervision_charges_percent || 0) > 0 && <div className="kv"><span className="kv-label">Supervision Charges</span><span className="kv-value">{o.supervision_charges_percent}%</span></div>}
               {(o.cess_percent || 0) > 0 && <div className="kv"><span className="kv-label">Cess</span><span className="kv-value">{o.cess_percent}%</span></div>}
               <div className="kv"><span className="kv-label">Scheme value</span><span className="kv-value money">{inr(o.scheme_value)}</span></div>
@@ -501,9 +501,9 @@ export default function OrderDetail() {
                         <em className="reg-edit-preview">On Material + Labour + Supervision</em>
                       </div>
                       <div className="reg-edit-static">
-                        <span>GST @ {c.gst_rate_percent || 18}% on Labour (₹)</span>
+                        <span>GST @ {c.gst_rate_percent ?? 18}% on Labour (₹)</span>
                         <strong>{inr2(c.tax_amount)}</strong>
-                        <em className="reg-edit-preview">Fixed {c.gst_rate_percent || 18}% on Labour Cost</em>
+                        <em className="reg-edit-preview">On Labour Cost</em>
                       </div>
                       <div className="reg-edit-static">
                         <span>Total Scheme Value (₹)</span>
@@ -1657,10 +1657,16 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn, section =
   const [svcError, setSvcError] = useState('')
   const [descError, setDescError] = useState('')
   const [sundryPercent, setSundryPercent] = useState(order?.sundry_charges_percent ?? 0)
+  const [supervisionPercent, setSupervisionPercent] = useState(order?.supervision_charges_percent ?? 0)
+  const [cessPercent, setCessPercent] = useState(order?.cess_percent ?? 0)
+  const [gstPercent, setGstPercent] = useState(order?.gst_rate ?? 18)
 
   useEffect(() => {
     setSundryPercent(order?.sundry_charges_percent ?? 0)
-  }, [order?.sundry_charges_percent, order?.id])
+    setSupervisionPercent(order?.supervision_charges_percent ?? 0)
+    setCessPercent(order?.cess_percent ?? 0)
+    setGstPercent(order?.gst_rate ?? 18)
+  }, [order?.sundry_charges_percent, order?.supervision_charges_percent, order?.cess_percent, order?.gst_rate, order?.id])
 
   const saveKind = async (kind, grid, setBusy, setError, setEditing) => {
     const payload = numericRowsFromGrid(applyLineCalcs(grid), kind)
@@ -1700,11 +1706,26 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn, section =
     if (kind === 'material_description' && parseSundryPercent(sundryPercent) == null) {
       setError('Sundry charges cannot be negative'); return
     }
+    if (parseSundryPercent(supervisionPercent) == null) { setError('Supervision charges cannot be negative'); return }
+    if (parseSundryPercent(cessPercent) == null) { setError('Cess cannot be negative'); return }
+    if (kind !== 'material_description' && parseSundryPercent(gstPercent) == null) {
+      setError('GST rate cannot be negative'); return
+    }
     setBusy(true); setError('')
     try {
       const body = kind === 'material_description'
-        ? { description_materials: payload, sundry_charges_percent: parseSundryPercent(sundryPercent) ?? 0 }
-        : { service_materials: payload }
+        ? {
+          description_materials: payload,
+          sundry_charges_percent: parseSundryPercent(sundryPercent) ?? 0,
+          supervision_charges_percent: parseSundryPercent(supervisionPercent) ?? 0,
+          cess_percent: parseSundryPercent(cessPercent) ?? 0,
+        }
+        : {
+          service_materials: payload,
+          gst_rate: parseSundryPercent(gstPercent) ?? 18,
+          supervision_charges_percent: parseSundryPercent(supervisionPercent) ?? 0,
+          cess_percent: parseSundryPercent(cessPercent) ?? 0,
+        }
       await api.put(`/orders/${orderId}`, body)
       toast.success(kind === 'material_description' ? 'Description of Material saved' : 'Material / Service saved')
       setEditing(false)
@@ -1712,13 +1733,15 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn, section =
     } catch (e) { setError(e.message) } finally { setBusy(false) }
   }
 
+  const percentEdit = svcEdit || descEdit
   const svcGridForCalc = svcEdit ? applyLineCalcs(svcGrid) : gridFromMappedRows(serviceRows, 'service')
   const descGridForCalc = descEdit ? applyLineCalcs(descGrid) : gridFromMappedRows(descRows, 'description')
   const valueCalcs = svcEdit || descEdit
     ? orderValueCalcs(svcGridForCalc, descGridForCalc, {
-      sundryPercent: order?.sundry_charges_percent,
-      supervisionPercent: order?.supervision_charges_percent,
-      cessPercent: order?.cess_percent,
+      sundryPercent,
+      supervisionPercent,
+      cessPercent,
+      gstPercent,
     })
     : (() => {
       const c = order?.scheme_calc || {}
@@ -1801,24 +1824,51 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn, section =
                 <em className="reg-edit-preview">Sum of Material / Service Details amounts</em>
               </div>
               <div className="reg-edit-static">
-                <span>GST @ 18% on Labour (₹)</span>
-                <strong>{inr2(valueCalcs.tax_amount)}</strong>
-                <em className="reg-edit-preview">Fixed 18% on Labour Value</em>
+                <span>GST @ {percentEdit ? (gstPercent === '' ? 0 : gstPercent) : (order?.gst_rate ?? 18)}% on Labour (₹)</span>
+                {percentEdit ? (
+                  <span className="sundry-charges-pct">
+                    <input type="number" min="0" step="0.01" className="input input-sm" aria-label="GST rate percent"
+                      value={gstPercent} onChange={(e) => setGstPercent(e.target.value)} />
+                    <span>%</span>
+                    <strong>{inr2(valueCalcs.tax_amount)}</strong>
+                  </span>
+                ) : (
+                  <strong>{inr2(valueCalcs.tax_amount)}</strong>
+                )}
+                <em className="reg-edit-preview">On Labour Value</em>
               </div>
               <div className="reg-edit-static">
-                <span>Supervision @ {order?.supervision_charges_percent ?? 0}% (₹)</span>
-                <strong>{inr2(valueCalcs.supervision_amount)}</strong>
+                <span>Supervision @ {percentEdit ? (supervisionPercent === '' ? 0 : supervisionPercent) : (order?.supervision_charges_percent ?? 0)}% (₹)</span>
+                {percentEdit ? (
+                  <span className="sundry-charges-pct">
+                    <input type="number" min="0" step="0.01" className="input input-sm" aria-label="Supervision percent"
+                      value={supervisionPercent} onChange={(e) => setSupervisionPercent(e.target.value)} />
+                    <span>%</span>
+                    <strong>{inr2(valueCalcs.supervision_amount)}</strong>
+                  </span>
+                ) : (
+                  <strong>{inr2(valueCalcs.supervision_amount)}</strong>
+                )}
                 <em className="reg-edit-preview">On Material + Labour</em>
               </div>
               <div className="reg-edit-static">
-                <span>Cess @ {order?.cess_percent ?? 0}% (₹)</span>
-                <strong>{inr2(valueCalcs.cess_amount)}</strong>
+                <span>Cess @ {percentEdit ? (cessPercent === '' ? 0 : cessPercent) : (order?.cess_percent ?? 0)}% (₹)</span>
+                {percentEdit ? (
+                  <span className="sundry-charges-pct">
+                    <input type="number" min="0" step="0.01" className="input input-sm" aria-label="Cess percent"
+                      value={cessPercent} onChange={(e) => setCessPercent(e.target.value)} />
+                    <span>%</span>
+                    <strong>{inr2(valueCalcs.cess_amount)}</strong>
+                  </span>
+                ) : (
+                  <strong>{inr2(valueCalcs.cess_amount)}</strong>
+                )}
                 <em className="reg-edit-preview">On Material + Labour + Supervision</em>
               </div>
               <div className="reg-edit-static">
                 <span>Material Cost (₹)</span>
                 <strong>{inr2(valueCalcs.material_cost)}</strong>
-                <em className="reg-edit-preview">Description of Material incl. {order?.sundry_charges_percent ?? 0}% sundry charges</em>
+                <em className="reg-edit-preview">Description of Material incl. {(descEdit ? sundryPercent : order?.sundry_charges_percent) ?? 0}% sundry charges</em>
               </div>
               <div className="reg-edit-static">
                 <span>Total Scheme Value (₹)</span>
@@ -1867,7 +1917,8 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn, section =
             <Empty icon={Package} title="No description rows"
               message="Rows pasted or uploaded in Create Work Order appear here." />
             <div className="sundry-charges-panel">
-              <SundryChargesFooter totalAmount={0} percent={sundryPercent} readOnly />
+              <SundryChargesFooter totalAmount={0} percent={sundryPercent} readOnly={!descEdit}
+                onPercentChange={descEdit ? setSundryPercent : undefined} />
             </div>
           </>
         ) : (
@@ -1917,9 +1968,10 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn, section =
             </div>
             <div className="sundry-charges-panel">
               <SundryChargesFooter
-                totalAmount={rowsAmountTotal(descRows)}
+                totalAmount={descEdit ? gridAmountTotal(applyLineCalcs(descGrid)) : rowsAmountTotal(descRows)}
                 percent={sundryPercent}
-                readOnly
+                onPercentChange={descEdit ? setSundryPercent : undefined}
+                readOnly={!descEdit}
               />
             </div>
           </>

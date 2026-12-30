@@ -252,6 +252,12 @@ export default function SettingsPage() {
                 <div className="photo-actions">
                   <strong style={{ fontSize: 13 }}>Scanned company pad</strong>
                   <span className="small muted">PNG, JPG, GIF, WEBP or PDF · max 10 MB. Used as Tax Invoice letterhead.</span>
+                  {settings?.company_pad_missing && (
+                    <div className="alert alert-warn" style={{ padding: '6px 9px', marginTop: 4 }}>
+                      <AlertTriangle size={14} />
+                      <span>{settings.company_pad_warning || 'Saved company pad file is missing from uploads. Upload it again.'}</span>
+                    </div>
+                  )}
                   <div style={{ display: 'flex', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
                     <button type="button" className="btn btn-ghost btn-sm" disabled={padBusy}
                       onClick={() => padInput.current?.click()}>

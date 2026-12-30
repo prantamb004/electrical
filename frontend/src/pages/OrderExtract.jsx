@@ -105,6 +105,7 @@ export function lineCalc(row) {
 }
 
 export const GST_RATE = 0.18
+export const DEFAULT_GST_PERCENT = 18
 
 export function parseSheetAmount(v) {
   if (v == null || v === '') return null
@@ -166,7 +167,9 @@ export function orderValueCalcs(serviceGrid, descGrid, opts = {}) {
   const cessRate = cessPct == null ? 0 : cessPct
   const supervisionAmount = money2((materialCost + labour) * supervisionRate / 100)
   const cessAmount = money2((materialCost + labour + supervisionAmount) * cessRate / 100)
-  const gst = money2(labour * GST_RATE)
+  const gstPct = parseSundryPercent(opts.gstPercent ?? DEFAULT_GST_PERCENT)
+  const gstRate = gstPct == null ? 0 : gstPct
+  const gst = money2(labour * gstRate / 100)
   return {
     labour_value: labour,
     tax_amount: gst,
@@ -176,6 +179,7 @@ export function orderValueCalcs(serviceGrid, descGrid, opts = {}) {
     material_cost: materialCost,
     supervision_amount: supervisionAmount,
     cess_amount: cessAmount,
+    gst_percent: gstRate,
   }
 }
 

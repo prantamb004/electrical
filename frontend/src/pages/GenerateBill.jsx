@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowRight, Building2, CalendarClock, Check, ChevronDown, Copy, Download,
-  Eye, FileSpreadsheet, FileText, Hash, Lock, MapPin, Pencil, Receipt, Search, Trash2, User, X,
+  AlertTriangle, Eye, FileSpreadsheet, FileText, Hash, Lock, MapPin, Pencil, Receipt, Search, Trash2, User, X,
 } from 'lucide-react'
 import {
   api,
@@ -17,6 +17,7 @@ import {
   downloadTaxInvoicePdf,
 } from '../api'
 import { useToast } from '../components/Toast'
+import { useSettings } from '../settings'
 import { Card, Field, Spinner, Empty, Modal } from '../components/ui'
 import { fmtDate, fmtDateTime, inr2, todayISO } from '../utils'
 import MbBillWorkspace from '../components/MbBillWorkspace'
@@ -129,12 +130,24 @@ export default function GenerateBill() {
     challan_no: '',
     challan_date: '',
   })
+  const { settings } = useSettings() || {}
   const [invoiceDraft, setInvoiceDraft] = useState(null)
   const [editingInvoice, setEditingInvoice] = useState(null)
+  const [letterheadWarning, setLetterheadWarning] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const invoiceCardRef = useRef(null)
 
   const setInv = (k, v) => setInvoiceForm((s) => ({ ...s, [k]: v }))
+
+  const fetchBillPdfWithWarning = async (path, options = {}) => {
+    const res = await api.blob(path, { ...options, raw: true })
+    const warning = res.headers.get('X-Letterhead-Warning') || ''
+    const blob = await res.blob()
+    return {
+      blob: blob.type === 'application/pdf' ? blob : new Blob([blob], { type: 'application/pdf' }),
+      warning,
+    }
+  }
 
   const billDivision = useMemo(
     () => divisions.find((d) => String(d.id) === String(billDivisionId)) || null,
@@ -498,10 +511,11 @@ export default function GenerateBill() {
     if (!order) return
     setBusy('preview-invoice')
     try {
-      const blob = await fetchBillPdf(`/orders/${order.id}/invoices/preview?pdf=1`, {
+      const { blob, warning } = await fetchBillPdfWithWarning(`/orders/${order.id}/invoices/preview?pdf=1`, {
         method: 'POST',
         body: invoiceForm,
       })
+      setLetterheadWarning(warning || '')
       const url = URL.createObjectURL(blob)
       if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
       previewUrlRef.current = url
@@ -579,7 +593,8 @@ export default function GenerateBill() {
   const previewIssued = async (row) => {
     setBusy(`preview-inv-${row.id}`)
     try {
-      const blob = await fetchBillPdf(`/invoices/${row.id}/download`)
+      const { blob, warning } = await fetchBillPdfWithWarning(`/invoices/${row.id}/download`)
+      setLetterheadWarning(warning || '')
       const url = URL.createObjectURL(blob)
       if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
       previewUrlRef.current = url
@@ -787,6 +802,12 @@ export default function GenerateBill() {
               <p className="small muted" style={{ marginBottom: 12 }}>
                 Receiver, PO, commencement and line items come from this order. Supplier and bank details come from Settings. An order keeps a single invoice number; edits update that invoice in place.
               </p>
+              {(settings?.company_pad_missing || letterheadWarning) && (
+                <div className="alert alert-warn" role="alert" style={{ marginBottom: 12 }}>
+                  <AlertTriangle size={15} />
+                  <span>{letterheadWarning || settings?.company_pad_warning || 'Company pad is missing from uploads. Invoice PDFs will not show the letterhead until it is uploaded again.'}</span>
+                </div>
+              )}
               {editingInvoice ? (
                 <div className="alert alert-info" style={{ marginBottom: 12 }} role="status">
                   <Pencil size={15} />

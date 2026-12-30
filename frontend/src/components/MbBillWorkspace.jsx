@@ -386,16 +386,10 @@ export default function MbBillWorkspace({ orderId, orderNumber, onClose }) {
 
   // Map grid cell coordinates to editable form inputs so the sheet itself is
   // editable in place. Coordinates follow the expanded grid (items inserted).
-  const slotRows = useMemo(() => {
-    const base = [33, 39, 42, 45, 48, 51, 54, 57]
-    const out = [...base]
-    const extra = Math.max(0, (items.length || 0) - base.length)
-    let cursor = base[base.length - 1] + 2
-    for (let i = 0; i < extra; i += 1) { out.push(cursor); cursor += 2 }
-    return out
-  }, [items.length])
-
-  const rowShift = useMemo(() => (items.length > 8 ? (items.length - 8) * 2 : 0), [items.length])
+  const pagination = data?.grid?.pagination || {}
+  const itemRows = pagination.item_rows || []
+  const slotRows = itemRows
+  const totalsRow = pagination.totals_row || 60
 
   const fieldCell = useMemo(() => {
     const defaults = {
@@ -490,7 +484,6 @@ export default function MbBillWorkspace({ orderId, orderNumber, onClose }) {
       map[`${valRow},22`] = { type: 'readonly', auto: true, value: amtP, title: 'Amount paise (auto)' }
       put(valRow, 26, 'remarks', it.remarks ?? '', it.remarks, 'Remarks')
     })
-    const totalsRow = 60 + rowShift
     const autoCgst = Number(data?.gst?.cgst_percent ?? 0)
     const autoSgst = Number(data?.gst?.sgst_percent ?? 0)
     map[`${totalsRow + 1},7`] = {
@@ -504,7 +497,7 @@ export default function MbBillWorkspace({ orderId, orderNumber, onClose }) {
       auto: true, title: `SGST % (auto-fetched ${autoSgst}%)`,
     }
     return map
-  }, [data, fields, items, gst, fieldCell, slotRows, rowShift])
+  }, [data, fields, items, gst, fieldCell, slotRows, totalsRow])
 
   // Rebuild the displayed cell values for fields/items so edits show in the
   // sheet even before the server round-trips.
@@ -539,7 +532,6 @@ export default function MbBillWorkspace({ orderId, orderNumber, onClose }) {
       setVal(valRow, 22, amtP)
       setVal(valRow, 26, it.remarks ?? '')
     })
-    const totalsRow = 60 + rowShift
     const workTotal = items.reduce((sum, it) => sum + (Number(it.quantity) || 0) * (Number(it.rate) || 0), 0)
     const cgstAmt = workTotal * (Number(gst.cgst_percent) || 0) / 100
     const sgstAmt = workTotal * (Number(gst.sgst_percent) || 0) / 100
@@ -556,7 +548,7 @@ export default function MbBillWorkspace({ orderId, orderNumber, onClose }) {
     setVal(totalsRow + 3, 20, bRs); setVal(totalsRow + 3, 22, bP)
     setVal(totalsRow + 4, 7, amountInWords(billTotal))
     return g
-  }, [grid, fields, items, gst, fieldCell, slotRows, rowShift])
+  }, [grid, fields, items, gst, fieldCell, slotRows, totalsRow])
 
   const totals = useMemo(() => {
     const work = items.reduce((sum, it) => sum + (Number(it.quantity) || 0) * (Number(it.rate) || 0), 0)

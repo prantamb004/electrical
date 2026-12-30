@@ -305,6 +305,7 @@ class WorkOrder(db.Model):
     sundry_charges_percent = db.Column(db.Double, default=0)
     supervision_charges_percent = db.Column(db.Double, default=10)
     cess_percent = db.Column(db.Double, default=1)
+    gst_rate = db.Column(db.Double, nullable=True)
     extract_job_id = db.Column(db.Integer, nullable=True)
     start_date = db.Column(db.Date, nullable=True)
     expected_end_date = db.Column(db.Date, nullable=True)
@@ -384,6 +385,7 @@ class WorkOrder(db.Model):
             "sundry_charges_percent": self.sundry_charges_percent or 0,
             "supervision_charges_percent": self.supervision_charges_percent or 0,
             "cess_percent": self.cess_percent or 0,
+            "gst_rate": self.gst_rate if self.gst_rate is not None else 18.0,
             "extract_job_id": self.extract_job_id,
             "start_date": self.start_date.isoformat() if self.start_date else None,
             "expected_end_date": self.expected_end_date.isoformat() if self.expected_end_date else None,

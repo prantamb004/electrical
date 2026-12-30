@@ -156,6 +156,7 @@ def ensure_schema():
             "sundry_charges_percent": "ALTER TABLE work_orders ADD COLUMN sundry_charges_percent DOUBLE DEFAULT 0",
             "supervision_charges_percent": "ALTER TABLE work_orders ADD COLUMN supervision_charges_percent DOUBLE DEFAULT 0",
             "cess_percent": "ALTER TABLE work_orders ADD COLUMN cess_percent DOUBLE DEFAULT 0",
+            "gst_rate": "ALTER TABLE work_orders ADD COLUMN gst_rate DOUBLE NULL",
             "extract_job_id": "ALTER TABLE work_orders ADD COLUMN extract_job_id INTEGER",
             "req_no": "ALTER TABLE work_orders ADD COLUMN req_no VARCHAR(80) DEFAULT ''",
             "asset_id": "ALTER TABLE work_orders ADD COLUMN asset_id VARCHAR(160) DEFAULT ''",
@@ -968,7 +969,13 @@ def load_settings():
     data["currency"] = "INR"
     data["advance_recovery_policy"] = payroll_mod.recovery_policy_value(data.get("advance_recovery_policy"))
     data["company_pad"] = company_pad_filename(data.get("company_pad"))
-    data["company_pad_url"] = "/api/settings/company-pad" if company_pad_file(data["company_pad"]) else ""
+    pad_file = company_pad_file(data["company_pad"])
+    data["company_pad_url"] = "/api/settings/company-pad" if pad_file else ""
+    data["company_pad_missing"] = bool(data["company_pad"] and not pad_file)
+    data["company_pad_warning"] = (
+        f"Saved company pad {data['company_pad']} is missing from the uploads folder. Upload it again so Tax Invoice PDFs keep the letterhead."
+        if data["company_pad_missing"] else ""
+    )
     phones = parse_phone_list(data.get("company_phones"))
     if not phones:
         phones = parse_phone_list(data.get("company_phone"))
@@ -4306,6 +4313,7 @@ def work_order_report_payload(o):
         ("Actual Completion Date", actual_completion or "Not recorded"),
         ("Work Order Status", o.status),
         ("Labour Value", labour_value),
+        ("GST Rate %", order_gst_percent(o)),
         ("Supervision Charges %", o.supervision_charges_percent or 0),
         ("Cess %", o.cess_percent or 0),
         ("Scheme Value", scheme_value),
@@ -6449,6 +6457,29 @@ def tax_invoice_compute_items(o):
     }
 
 
+PAD_PDF_TOP_RESERVE = 138.0
+PAD_PDF_BOTTOM_MARGIN = 78.0
+PAD_IMAGE_TOP_RESERVE = 96.0
+PAD_IMAGE_BOTTOM_MARGIN = 42.0
+
+
+def pad_payload_fields(settings):
+    """Letterhead geometry + path for an invoice render payload (live Settings)."""
+    name = company_pad_filename(settings.get("company_pad"))
+    path = company_pad_file(name) if name else None
+    warning = ""
+    if name and not path:
+        warning = f"Company pad {name} is configured in Settings but the file is missing from uploads."
+        current_app.logger.error("Tax invoice letterhead: %s", warning)
+    is_pdf = bool(path) and path.suffix.lower() == ".pdf"
+    return {
+        "company_pad_path": str(path) if path else "",
+        "company_pad_warning": warning,
+        "company_pad_top_reserve": PAD_PDF_TOP_RESERVE if is_pdf else PAD_IMAGE_TOP_RESERVE,
+        "company_pad_bottom_margin": PAD_PDF_BOTTOM_MARGIN if is_pdf else PAD_IMAGE_BOTTOM_MARGIN,
+    }
+
+
 def tax_invoice_draft_payload(o, data=None, invoice_date=None, invoice_number=None, draft=False):
     data = data or {}
     settings = load_settings()
@@ -6491,7 +6522,7 @@ def tax_invoice_draft_payload(o, data=None, invoice_date=None, invoice_number=No
         "supplier_gstin": settings.get("gst_number") or "",
         "supplier_pan": settings.get("company_pan") or "",
         "supplier_vendor_no": "",
-        "company_pad_path": str(company_pad_file(settings.get("company_pad")) or ""),
+        **pad_payload_fields(settings),
         "bill_to_name": bill_to_name,
         "bill_to_short": "",
         "bill_to_org": bill_to_org,
@@ -6544,6 +6575,7 @@ def tax_invoice_draft_payload(o, data=None, invoice_date=None, invoice_number=No
 def tax_invoice_stored_payload(inv):
     generated_dt = inv.created_at or datetime.now()
     safe_number = (inv.invoice_number or f"invoice-{inv.id}").replace("/", "-").replace("\\", "-")
+    pad_fields = pad_payload_fields(load_settings())
     return {
         "invoice_number": inv.invoice_number,
         "invoice_date": _invoice_dot_date(inv.invoice_date),
@@ -6558,6 +6590,7 @@ def tax_invoice_stored_payload(inv):
         "supplier_gstin": inv.supplier_gstin or "",
         "supplier_pan": inv.supplier_pan or "",
         "supplier_vendor_no": inv.supplier_vendor_no or "",
+        **pad_fields,
         "bill_to_name": inv.bill_to_name or "",
         "bill_to_short": "",
         "bill_to_org": inv.bill_to_org or "",
@@ -6740,8 +6773,7 @@ def update_tax_invoice_in_place(inv, o, data, user_name):
     return inv
 
 
-def _send_invoice_pdf(inv, as_attachment=True):
-    payload = tax_invoice_stored_payload(inv)
+def _invoice_pdf_response(payload, as_attachment=True):
     buf = build_tax_invoice_pdf(payload)
     resp = send_file(
         buf,
@@ -6750,7 +6782,14 @@ def _send_invoice_pdf(inv, as_attachment=True):
         mimetype="application/pdf",
     )
     resp.headers["Cache-Control"] = "no-store, max-age=0"
+    warning = payload.get("company_pad_warning") or ""
+    if warning:
+        resp.headers["X-Letterhead-Warning"] = warning
     return resp
+
+
+def _send_invoice_pdf(inv, as_attachment=True):
+    return _invoice_pdf_response(tax_invoice_stored_payload(inv), as_attachment=as_attachment)
 
 
 @app.get("/api/orders/<int:oid>/invoices")
@@ -6769,16 +6808,13 @@ def preview_order_invoice(oid):
     invoice_date = parse_date(data.get("invoice_date"), "Invoice date") if data.get("invoice_date") else date.today()
     payload = tax_invoice_draft_payload(o, data, invoice_date=invoice_date, draft=True)
     if request.args.get("pdf") == "1" or data.get("as_pdf"):
-        return send_file(
-            build_tax_invoice_pdf(payload),
-            as_attachment=False,
-            download_name=payload["filename"],
-            mimetype="application/pdf",
-        )
+        return _invoice_pdf_response(payload, as_attachment=False)
     out = dict(payload)
     generated = out.get("generated")
     out["generated"] = generated.isoformat() if hasattr(generated, "isoformat") else generated
     out.pop("company_pad_path", None)
+    out["company_pad_ready"] = bool(payload.get("company_pad_path"))
+    out["company_pad_warning"] = payload.get("company_pad_warning") or ""
     return jsonify(out)
 
 
@@ -6807,12 +6843,7 @@ def preview_order_invoice_pdf(oid):
         "challan_date": request.args.get("challan_date") or "",
     }
     payload = tax_invoice_draft_payload(o, data, invoice_date=invoice_date, draft=True)
-    return send_file(
-        build_tax_invoice_pdf(payload),
-        as_attachment=False,
-        download_name=payload["filename"],
-        mimetype="application/pdf",
-    )
+    return _invoice_pdf_response(payload, as_attachment=False)
 
 
 @app.post("/api/orders/<int:oid>/invoices")
@@ -7010,6 +7041,11 @@ def create_order():
             if "cess_percent" in data and data.get("cess_percent") not in (None, "")
             else 1
         ),
+        gst_rate=(
+            parse_percent(data.get("gst_rate"), "GST rate")
+            if "gst_rate" in data and data.get("gst_rate") not in (None, "")
+            else 18.0
+        ),
     )
     o.division_id, o.supply_id, o.substation_id = resolve_org_ids(data)
     apply_company_client(o, data, allow_inactive=False)
@@ -7059,6 +7095,8 @@ def update_order(oid):
         o.supervision_charges_percent = parse_percent(data.get("supervision_charges_percent"), "Supervision charges")
     if "cess_percent" in data:
         o.cess_percent = parse_percent(data.get("cess_percent"), "Cess")
+    if "gst_rate" in data:
+        o.gst_rate = parse_percent(data.get("gst_rate"), "GST rate")
     for f in ["po_date", "start_date", "expected_end_date", "order_date"]:
         if data.get(f):
             setattr(o, f, parse_date(data.get(f), f.replace("_", " ")))
@@ -7072,7 +7110,7 @@ def update_order(oid):
     o.status = data.get("status", o.status)
     attach_extract_jobs(o, data.get("extract_job_ids") or [], data)
     stats = persist_order_tables(o, data)
-    if stats is not None or any(k in data for k in ("sundry_charges_percent", "supervision_charges_percent", "cess_percent")):
+    if stats is not None or any(k in data for k in ("sundry_charges_percent", "supervision_charges_percent", "cess_percent", "gst_rate")):
         apply_order_value_calcs(o)
     audit("order", o.id, "update", number)
     db.session.commit()
@@ -7272,6 +7310,18 @@ def line_total(row):
 
 
 GST_RATE = 0.18
+DEFAULT_GST_PERCENT = 18.0
+
+
+def order_gst_percent(order):
+    raw = getattr(order, "gst_rate", None)
+    if raw in (None, ""):
+        return DEFAULT_GST_PERCENT
+    try:
+        pct = float(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_GST_PERCENT
+    return pct if pct >= 0 else DEFAULT_GST_PERCENT
 
 
 def order_kind_total(order, kind):
@@ -7306,7 +7356,8 @@ def order_scheme_calcs(order):
     supervision_amount = round((material_cost + labour) * supervision_pct / 100, 2)
     cess_pct = float(order.cess_percent or 0)
     cess_amount = round((material_cost + labour + supervision_amount) * cess_pct / 100, 2)
-    tax = round(labour * GST_RATE, 2)
+    gst_pct = order_gst_percent(order)
+    tax = round(labour * gst_pct / 100, 2)
     scheme = round(material_cost + labour + supervision_amount + cess_amount + tax, 2)
     return {
         "description_total": desc,
@@ -7318,7 +7369,8 @@ def order_scheme_calcs(order):
         "supervision_charges_amount": supervision_amount,
         "cess_percent": cess_pct,
         "cess_amount": cess_amount,
-        "gst_rate_percent": round(GST_RATE * 100, 2),
+        "gst_rate": gst_pct,
+        "gst_rate_percent": round(gst_pct, 2),
         "labour_value": labour,
         "tax_amount": tax,
         "scheme_value": scheme,

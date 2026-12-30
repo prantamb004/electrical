@@ -321,6 +321,22 @@ SLOT_ROWS = [33, 39, 42, 45, 48, 51, 54, 57]
 TOTALS_ROW = 60
 WORDS_ROW = 64
 
+# Uniform item-row geometry (grid units, 1 unit = 1/72in worth of row height).
+# Every line item occupies an SL row plus a value row of the same height so the
+# schedule keeps an even rhythm regardless of description length.  Descriptions
+# that wrap to extra lines stretch only their own pair.
+ITEM_SL_HEIGHT = 18.75
+ITEM_VALUE_HEIGHT = 21.0
+ITEM_ROW_GAP = 0.0
+ITEM_FONT_SIZE = 13.0
+ITEM_V_PAD = 3.0
+
+# Source row that closes the outer table frame (copied as-is on overflow).
+CLOSING_ROW_SRC = 68
+
+# Description column span used for wrap estimation.
+DESCRIPTION_COLS = (7, 16)
+
 SLOT_COLS = {
     "sl": 7,
     "unit": 1,
@@ -335,10 +351,7 @@ SLOT_COLS = {
 
 
 def _clone_record(src):
-    return {
-        "s": {k: (dict(v) if isinstance(v, dict) else v) for k, v in src.get("s", {}).items()},
-        **({"v": src["v"]} if "v" in src else {}),
-    }
+    return copy.deepcopy(src)
 
 
 def _set_cell(grid, row, col, value, style=None):
@@ -360,72 +373,10 @@ def _grid_cell_value(grid, row, col):
     return rec.get("v") if rec else None
 
 
-def _merge_width(grid, row, col):
-    for r1, c1, r2, c2 in grid["merges"]:
-        if r1 == row and c1 == col:
-            return sum(grid["cols"][c - 1] for c in range(c1, c2 + 1))
-    return grid["cols"][col - 1]
-
-
 def _row_visible(grid, row):
     if row < 1 or row > len(grid["rows"]):
         return False
     return not grid["rows"][row - 1].get("hidden")
-
-
-def _shift_rows(grid, start, amount):
-    """Insert ``amount`` blank rows at ``start`` shifting cells, merges, images."""
-    if amount <= 0:
-        return
-    rows = grid["rows"]
-    for _ in range(amount):
-        rows.insert(start - 1, {"h": 16.5, "hidden": False})
-
-    def shift_val(v):
-        return v + amount if v >= start else v
-
-    for rng in grid["merges"]:
-        rng[0] = shift_val(rng[0])
-        rng[2] = shift_val(rng[2])
-    new_cells = {}
-    for key, rec in grid["cells"].items():
-        r, c = (int(x) for x in key.split(","))
-        if r >= start:
-            r += amount
-        new_cells[f"{r},{c}"] = rec
-    grid["cells"] = new_cells
-    for img in grid["images"]:
-        if img["row"] >= start:
-            img["row"] += amount
-    for band in grid["bands"]:
-        if band["start"] >= start:
-            band["start"] += amount
-        if band["end"] >= start:
-            band["end"] += amount
-
-
-def _copy_row_styles(grid, src_row, dst_row, cols=range(1, GRID_COLS + 1)):
-    for c in cols:
-        rec = grid["cells"].get(f"{src_row},{c}")
-        if rec:
-            grid["cells"][f"{dst_row},{c}"] = _clone_record(rec)
-        else:
-            grid["cells"].pop(f"{dst_row},{c}", None)
-
-
-def _slot_merges_for(grid, slot_row):
-    """Return the standard column merges present on a template slot's rows.
-
-    Slots vary slightly in the source workbook (some omit the remarks Z:AB
-    merge or the SL-number merge); copying the actual slot footprint keeps
-    inserted overflow lines visually identical to the template.
-    """
-    result = []
-    for target in (slot_row, slot_row + 1):
-        for m in grid["merges"]:
-            if m[0] == target and m[2] == target:
-                result.append((target - slot_row, m[1], m[3]))
-    return result
 
 
 def _merge_at(grid, row, col):
@@ -462,66 +413,335 @@ def _format_qty(value):
     return f"{number:.3f}"
 
 
-def _clear_item_slots(grid, slots):
-    """Remove sample row values from the template's item slots/cells.
+# --------------------------------------------------------------------------- #
+# Canonical item layout + pagination
+# --------------------------------------------------------------------------- #
+# Column merges for an item pair (SL row relative offset, first col, last col).
+# Every item pair uses the exact same footprint so page 1 and the continuation
+# band render identical borders regardless of the template's per-slot quirks.
+ITEM_PAIR_MERGES = (
+    (0, 1, 2), (0, 3, 6), (0, 7, 16), (0, 17, 18), (0, 20, 21), (0, 23, 24), (0, 26, 28),
+    (1, 1, 2), (1, 3, 6), (1, 7, 16), (1, 17, 18), (1, 20, 21), (1, 23, 24), (1, 26, 28),
+)
 
-    The uploaded template carries a sample 8-item schedule; when real items
-    are written, every blank slot after them must not keep stale sample text
-    (quantity, description, rate, amounts).
+def _slot_pair_height(desc_lines):
+    """Height of one SL/value pair, growing with wrapped description lines."""
+    base_sl = ITEM_SL_HEIGHT
+    extra = 0.0
+    if desc_lines > 1:
+        extra = (desc_lines - 1) * ITEM_VALUE_HEIGHT
+    return base_sl, ITEM_VALUE_HEIGHT + extra
+
+
+def _canonical_pair_style(grid, role_row):
+    """Build canonical cell styles for an item SL row or value row.
+
+    All item pairs share the same style so spacing and borders stay uniform.
+    Missing cells are cloned from canonical template rows (39/40).
     """
-    seen = set()
-    for sl_row in slots:
-        for row in (sl_row, sl_row + 1):
-            for col in SLOT_COLS.values():
-                key = (row, col)
-                if key in seen:
-                    continue
-                seen.add(key)
-                rec = grid["cells"].get(f"{row},{col}")
-                if rec is not None:
-                    rec.pop("v", None)
+    role = 0 if role_row == "sl" else 1
+    template_row = 39 + role
+    styles = {}
+    for col in range(1, GRID_COLS + 1):
+        rec = grid["cells"].get(f"{template_row},{col}")
+        if rec:
+            styles[col] = _clone_record(rec)
+        else:
+            styles[col] = {
+                "s": {"font": "Arial", "size": ITEM_FONT_SIZE, "bold": False},
+            }
+    # Ensure vertical padding is explicit and equal on every text cell.
+    for col in (1, 3, 7, 17, 19, 20, 22, 23, 26):
+        style = styles[col]["s"]
+        style["size"] = ITEM_FONT_SIZE
+        style.setdefault("v", "center")
+        if col == 7:
+            style["h"] = "left"
+            style["v"] = "center"
+            style["wrap"] = True
+        if col in (1,):
+            style["h"] = "center"
+            style["v"] = "center"
+        if col == 3:
+            style["h"] = "center"
+            style["v"] = "center"
+        if col == 19 or col == 22:
+            style["h"] = "center"
+            style["v"] = "center"
+        if col == 20 and role == 1:
+            style["h"] = "right"
+            style["v"] = "center"
+        if col == 17 and role == 1:
+            style["h"] = "right"
+            style["v"] = "center"
+        if col == 20 and role == 0:
+            style["v"] = "center"
+        if col == 17 and role == 0:
+            style["v"] = "center"
+    return styles
 
 
-def _expand_items(grid, items):
-    """Ensure every item has its own (SL row, value row) slot in the grid.
-
-    Extra slots are inserted below the last template slot (row 57) by cloning
-    the row styles and the standard row-pair merges of that slot.
-    """
-    base_slots = list(SLOT_ROWS)
-    deficit = len(items) - len(base_slots)
-    if deficit <= 0:
-        _clear_item_slots(grid, base_slots)
-        return base_slots
-    last_slot = base_slots[-1]
-    # Use a full canonical slot (row 39/40) as the merge template; the last
-    # template slot omits the remarks Z:AB merge, which inserted lines need.
-    slot_merges = _slot_merges_for(grid, 39)
-    if not slot_merges:
-        slot_merges = [(0, 1, 2), (0, 3, 6), (0, 7, 16), (0, 17, 18), (0, 20, 21),
-                       (1, 1, 2), (1, 3, 6), (1, 7, 16), (1, 17, 18), (1, 20, 21)]
-    insert_at = last_slot + 2  # row right after the last value row
-    extra = deficit * 2
-    _shift_rows(grid, insert_at, extra)
-    existing = {(m[0], m[1], m[2], m[3]) for m in grid["merges"]}
-    slots = list(base_slots)
-    cursor = insert_at
-    for _ in range(deficit):
-        sl_row, val_row = cursor, cursor + 1
-        _copy_row_styles(grid, last_slot, sl_row)
-        _copy_row_styles(grid, last_slot + 1, val_row)
-        grid["rows"][sl_row - 1]["h"] = grid["rows"][last_slot - 1]["h"]
-        grid["rows"][val_row - 1]["h"] = grid["rows"][last_slot]["h"]
-        for rel_row, c1, c2 in slot_merges:
-            entry = (sl_row + rel_row, c1, sl_row + rel_row, c2)
-            if entry not in existing:
-                grid["merges"].append(list(entry))
-                existing.add(entry)
-        slots.append(sl_row)
-        cursor += 2
+def _apply_canonical_pair(grid, sl_row, desc_lines=1, sl_style=None, val_style=None):
+    """Write the canonical styles + merges for one item pair at ``sl_row``."""
+    sl_style = sl_style or _canonical_pair_style(grid, "sl")
+    val_style = val_style or _canonical_pair_style(grid, "value")
+    # Clear any content/style left in these rows from template sample data.
+    for row in (sl_row, sl_row + 1):
+        for col in range(1, GRID_COLS + 1):
+            grid["cells"].pop(f"{row},{col}", None)
+    for col, rec in sl_style.items():
+        grid["cells"][f"{sl_row},{col}"] = _clone_record(rec)
+    for col, rec in val_style.items():
+        grid["cells"][f"{sl_row + 1},{col}"] = _clone_record(rec)
+    # Value row: bottom separator under the description cell.
+    desc_rec = grid["cells"][f"{sl_row + 1},7"]
+    desc_rec["s"].setdefault("border", {})["bottom"] = ["thin", [0, 0, 0]]
+    # Remove stale merges touching either row, then add the standard set.
+    grid["merges"] = [
+        m for m in grid["merges"]
+        if not (m[0] in (sl_row, sl_row + 1) or m[2] in (sl_row, sl_row + 1))
+    ]
+    for rel, c1, c2 in ITEM_PAIR_MERGES:
+        grid["merges"].append([sl_row + rel, c1, sl_row + rel, c2])
     grid["merges"].sort(key=lambda m: (m[0], m[1]))
-    _clear_item_slots(grid, slots)
-    return slots
+    sl_h, val_h = _slot_pair_height(desc_lines)
+    grid["rows"][sl_row - 1]["h"] = sl_h
+    grid["rows"][sl_row - 1]["hidden"] = False
+    grid["rows"][sl_row]["h"] = val_h
+    grid["rows"][sl_row]["hidden"] = False
+
+
+def _estimate_description_lines(desc, col_widths=None):
+    """Estimate wrapped line count for a description cell (grid units).
+
+    Uses the rendered description-column width in PDF points at the sheet's
+    native scale; conservative so row growth matches the PDF wrap.
+    """
+    text = " ".join(str(desc or "").split())
+    if not text:
+        return 1
+    widths = col_widths or _COL_WIDTHS_FOR_WRAP
+    col_units = sum(
+        widths[c - 1] for c in range(DESCRIPTION_COLS[0], DESCRIPTION_COLS[1] + 1)
+    )
+    # Excel column width unit converts to ~7px per char, 0.75pt per px.
+    max_pt = (col_units * 7.0 + (DESCRIPTION_COLS[1] - DESCRIPTION_COLS[0] + 1) * 5.0) * 0.75
+    max_pt = max(20.0, max_pt - 4.0)
+    try:
+        import pymupdf
+        length = pymupdf.get_text_length(text, fontname="helv", fontsize=ITEM_FONT_SIZE)
+        return max(1, int(length // max_pt) + 1)
+    except Exception:  # noqa: BLE001 - fall back to character estimate
+        return max(1, int(len(text) // 45) + 1)
+
+
+# Filled with the template description column widths on each build.
+_COL_WIDTHS_FOR_WRAP = [12.63] * GRID_COLS
+
+
+def _band_height(grid, start, end):
+    return sum(
+        float(grid["rows"][r - 1].get("h") or 0.0)
+        for r in range(start, end + 1)
+        if not grid["rows"][r - 1].get("hidden")
+    )
+
+
+# Printable geometry shared with the PDF renderer.
+PAGE_W_PT = 595.92
+PAGE_H_PT = 842.88
+MARGIN_X_PT = 18.0
+MARGIN_TOP_PT = 54.0
+MARGIN_BOTTOM_PT = 54.0
+
+# Template totals block rows (Grand Total .. Amount in Words) + table bottom.
+TOTALS_BLOCK_SRC = (60, 61, 62, 63, 64, 68)
+
+PAGE1_BODY_FIRST_ROW = 33
+PAGE1_BODY_LAST_ROW = 68
+PAGE1_TOTALS_FIRST_ROW = 60
+PAGE1_FOOTER_FIRST_ROW = 69
+PAGE1_FOOTER_LAST_ROW = 73
+PAGE2_HEADER_FIRST_ROW = 74
+PAGE2_HEADER_LAST_ROW = 83
+PAGE2_BODY_FIRST_ROW = 84
+PAGE2_BODY_LAST_ROW = 152
+TOTALS_BLOCK_HEIGHT = 6  # totals rows + table bottom
+
+
+def _col_points_total(grid):
+    return sum((float(w) * 7.0 + 5.0) * 0.75 for w in grid["cols"])
+
+
+def _page_budget_units(grid):
+    width_scale = (PAGE_W_PT - 2 * MARGIN_X_PT) / _col_points_total(grid)
+    content_h = PAGE_H_PT - MARGIN_TOP_PT - MARGIN_BOTTOM_PT
+    return content_h / width_scale
+
+
+def _pair_height(desc_lines):
+    return sum(_slot_pair_height(desc_lines))
+
+
+def _plan_pagination(grid, items, desc_lines):
+    """Plan item placement across pages without shrinking fonts or rows.
+
+    Page 1 keeps the totals block when everything fits; otherwise page 1 fills
+    to its safe bottom and the totals move to the continuation page.
+    """
+    budget = _page_budget_units(grid)
+    pair_heights = [_pair_height(d) for d in desc_lines]
+    len_items = len(items)
+
+    header1_h = _band_height(grid, 1, PAGE1_BODY_FIRST_ROW - 1)
+    footer1_h = _band_height(grid, PAGE1_FOOTER_FIRST_ROW, PAGE1_FOOTER_LAST_ROW)
+    totals_h = sum(
+        float(grid["rows"][r - 1].get("h") or 0.0)
+        for r in TOTALS_BLOCK_SRC
+    )
+
+    rows_1_fit = (PAGE1_TOTALS_FIRST_ROW - PAGE1_BODY_FIRST_ROW) // 2
+    fit_budget = budget - header1_h - footer1_h - totals_h
+
+    page1 = []
+    used = 0.0
+    idx = 0
+    while idx < len_items and len(page1) < rows_1_fit:
+        if used + pair_heights[idx] > fit_budget:
+            break
+        page1.append(idx)
+        used += pair_heights[idx]
+        idx += 1
+
+    if idx >= len_items:
+        blank = _pair_height(1)
+        while len(page1) < rows_1_fit and used + blank <= fit_budget:
+            page1.append(None)
+            used += blank
+        return {
+            "page1": page1,
+            "page2": [],
+            "overflow": False,
+            "totals_page": 1,
+            "page1_totals_row": PAGE1_TOTALS_FIRST_ROW,
+            "page2_totals_row": None,
+            "desc_lines": desc_lines,
+            "unplaced": 0,
+        }
+
+    rows_1_overflow = (PAGE1_BODY_LAST_ROW - PAGE1_BODY_FIRST_ROW) // 2
+    overflow_budget = budget - header1_h - footer1_h
+    page1 = []
+    used = 0.0
+    idx = 0
+    while idx < len_items and len(page1) < rows_1_overflow:
+        if used + pair_heights[idx] > overflow_budget:
+            break
+        page1.append(idx)
+        used += pair_heights[idx]
+        idx += 1
+
+    header2_h = _band_height(grid, PAGE2_HEADER_FIRST_ROW, PAGE2_HEADER_LAST_ROW)
+    page2_budget = budget - header2_h - totals_h
+    rows_2 = (PAGE2_BODY_LAST_ROW - PAGE2_BODY_FIRST_ROW + 1 - TOTALS_BLOCK_HEIGHT) // 2
+    page2 = []
+    used = 0.0
+    while idx < len_items and len(page2) < rows_2:
+        if used + pair_heights[idx] > page2_budget:
+            break
+        page2.append(idx)
+        used += pair_heights[idx]
+        idx += 1
+
+    page2_end_row = PAGE2_BODY_FIRST_ROW + len(page2) * 2
+    return {
+        "page1": page1,
+        "page2": page2,
+        "overflow": True,
+        "totals_page": 2,
+        "page1_totals_row": None,
+        "page2_totals_row": page2_end_row,
+        "desc_lines": desc_lines,
+        "unplaced": len_items - idx,
+    }
+
+
+def _capture_rows(grid, src_rows):
+    cells = []
+    for sr in src_rows:
+        cells.append({
+            c: _clone_record(rec)
+            for c in range(1, GRID_COLS + 1)
+            if (rec := grid["cells"].get(f"{sr},{c}")) is not None
+        })
+    heights = [grid["rows"][sr - 1].get("h") for sr in src_rows]
+    mapping = {sr: i for i, sr in enumerate(src_rows)}
+    merges = [
+        [mapping[m[0]], m[1], mapping[m[2]], m[3]]
+        for m in grid["merges"]
+        if m[0] in mapping and m[2] in mapping
+    ]
+    return {"cells": cells, "heights": heights, "merges": merges}
+
+
+def _stamp_rows(grid, captured, dst_start):
+    count = len(captured["cells"])
+    dst_end = dst_start + count - 1
+    grid["cells"] = {
+        key: rec for key, rec in grid["cells"].items()
+        if not (dst_start <= int(key.split(",")[0]) <= dst_end)
+    }
+    grid["merges"] = [
+        m for m in grid["merges"]
+        if not (m[2] >= dst_start and m[0] <= dst_end)
+    ]
+    for i, cells in enumerate(captured["cells"]):
+        dr = dst_start + i
+        for c, rec in cells.items():
+            grid["cells"][f"{dr},{c}"] = _clone_record(rec)
+        grid["rows"][dr - 1]["h"] = captured["heights"][i] or 15.0
+        grid["rows"][dr - 1]["hidden"] = False
+    for m in captured["merges"]:
+        grid["merges"].append([dst_start + m[0], m[1], dst_start + m[2], m[3]])
+    grid["merges"].sort(key=lambda m: (m[0], m[1]))
+
+
+def _clear_region(grid, start, end):
+    for r in range(start, end + 1):
+        for c in range(1, GRID_COLS + 1):
+            grid["cells"].pop(f"{r},{c}", None)
+        grid["rows"][r - 1]["hidden"] = True
+    grid["merges"] = [
+        m for m in grid["merges"]
+        if not (m[2] >= start and m[0] <= end)
+    ]
+
+
+def _write_item(grid, item, idx, sl_row):
+    val_row = sl_row + 1
+    qty = item.get("quantity")
+    rate = item.get("rate")
+    amount = item.get("amount")
+    if qty not in (None, "") and rate not in (None, ""):
+        try:
+            amount = round(float(qty) * float(rate), 2)
+        except (TypeError, ValueError):
+            pass
+    desc = " ".join((item.get("description") or "").split())
+    _set_cell(grid, sl_row, SLOT_COLS["sl"], f"SL No - {idx + 1:02d}")
+    _set_cell(grid, val_row, SLOT_COLS["unit"], (item.get("unit") or "").strip() or None)
+    if qty not in (None, ""):
+        _set_cell(grid, val_row, SLOT_COLS["quantity"], _format_qty(qty))
+    _set_cell(grid, val_row, SLOT_COLS["description"], desc or None)
+    rate_rs, rate_p = _split_amount(rate)
+    _set_cell(grid, val_row, SLOT_COLS["rate"], rate_rs or None)
+    _set_cell(grid, val_row, SLOT_COLS["rate_paise"], rate_p or None)
+    amt_rs, amt_p = _split_amount(amount)
+    _set_cell(grid, val_row, SLOT_COLS["amount"], amt_rs or None)
+    _set_cell(grid, val_row, SLOT_COLS["amount_paise"], amt_p or None)
+    remarks = (item.get("remarks") or "").strip()
+    if remarks:
+        _set_cell(grid, val_row, SLOT_COLS["remarks"], remarks)
 
 
 def _remarks_row(grid):
@@ -553,43 +773,59 @@ def build_grid(payload, overrides=None):
         data["invoice_date"] = payload["resolved_invoice_date"]
 
     items = [dict(it) for it in (overrides.get("items") or payload.get("items") or [])]
-    slots = _expand_items(grid, items)
 
-    for idx, item in enumerate(items):
-        sl_row = slots[idx]
-        val_row = sl_row + 1
-        qty = item.get("quantity")
-        rate = item.get("rate")
-        amount = item.get("amount")
-        if qty not in (None, "") and rate not in (None, ""):
-            try:
-                amount = round(float(qty) * float(rate), 2)
-            except (TypeError, ValueError):
-                pass
-        desc = (item.get("description") or "").strip()
-        # Collapse repeated source whitespace for tidy display.
-        desc = " ".join(desc.split())
-        _set_cell(grid, sl_row, SLOT_COLS["sl"], f"SL No - {idx + 1:02d}")
-        _set_cell(grid, val_row, SLOT_COLS["unit"], (item.get("unit") or "").strip() or None)
-        if qty not in (None, ""):
-            _set_cell(grid, val_row, SLOT_COLS["quantity"], _format_qty(qty))
-        _set_cell(grid, val_row, SLOT_COLS["description"], desc or None)
-        rate_rs, rate_p = _split_amount(rate)
-        _set_cell(grid, val_row, SLOT_COLS["rate"], rate_rs or None)
-        _set_cell(grid, val_row, SLOT_COLS["rate_paise"], rate_p or None)
-        amt_rs, amt_p = _split_amount(amount)
-        _set_cell(grid, val_row, SLOT_COLS["amount"], amt_rs or None)
-        _set_cell(grid, val_row, SLOT_COLS["amount_paise"], amt_p or None)
-        remarks = (item.get("remarks") or "").strip()
-        if remarks:
-            _set_cell(grid, val_row, SLOT_COLS["remarks"], remarks)
+    # Capture reusable blocks before mutating the grid.
+    sl_style = _canonical_pair_style(grid, "sl")
+    val_style = _canonical_pair_style(grid, "value")
+    totals_block = _capture_rows(grid, TOTALS_BLOCK_SRC)
+    closing_row = _capture_rows(grid, [CLOSING_ROW_SRC])
 
-    # Totals: locate totals block after any inserted rows.
-    totals_row = TOTALS_ROW + (len(slots) - len(SLOT_ROWS)) * 2
-    # Clear sample values in the totals block before writing real amounts.
-    for row in range(totals_row, totals_row + 5):
+    desc_lines = [_estimate_description_lines(it.get("description"), grid["cols"]) for it in items]
+    plan = _plan_pagination(grid, items, desc_lines)
+    page1 = plan["page1"]
+    page2 = plan["page2"]
+    overflow = plan["overflow"]
+
+    # Rebuild page 1 item body: each pair occupies a canonical two-row slot.
+    body_start = PAGE1_BODY_FIRST_ROW
+    body_end = PAGE1_BODY_LAST_ROW if overflow else PAGE1_TOTALS_FIRST_ROW - 1
+    _clear_region(grid, body_start, body_end)
+    row = body_start
+    for slot in page1:
+        _apply_canonical_pair(
+            grid, row, desc_lines[slot] if slot is not None else 1,
+            sl_style=sl_style, val_style=val_style,
+        )
+        if slot is not None:
+            _write_item(grid, items[slot], slot, row)
+        row += 2
+
+    if overflow:
+        # Close the page-1 table frame directly after the last item pair.
+        if row <= PAGE1_BODY_LAST_ROW:
+            _stamp_rows(grid, closing_row, row)
+            row += 1
+        _clear_region(grid, row, PAGE1_BODY_LAST_ROW)
+        # Reset the continuation body (rows 84..152) then lay out its items.
+        _clear_region(grid, PAGE2_BODY_FIRST_ROW, PAGE2_BODY_LAST_ROW)
+        row = PAGE2_BODY_FIRST_ROW
+        for slot in page2:
+            _apply_canonical_pair(
+                grid, row, desc_lines[slot] if slot is not None else 1,
+                sl_style=sl_style, val_style=val_style,
+            )
+            _write_item(grid, items[slot], slot, row)
+            row += 2
+        totals_row = row
+        _stamp_rows(grid, totals_block, totals_row)
+        totals_row_out = totals_row
+    else:
+        totals_row_out = PAGE1_TOTALS_FIRST_ROW
+
+    # Clear sample values in the active totals block before writing amounts.
+    for r in range(totals_row_out, totals_row_out + 5):
         for col in (7, 20, 22):
-            rec = grid["cells"].get(f"{row},{col}")
+            rec = grid["cells"].get(f"{r},{col}")
             if rec is not None:
                 rec.pop("v", None)
     work_total = data.get("work_total")
@@ -608,7 +844,7 @@ def build_grid(payload, overrides=None):
         words = overrides["amount_in_words"]
     else:
         words = data.get("amount_in_words") or payload.get("amount_in_words") or ""
-    _apply_totals(grid, totals_row, work_total, cgst_amount, sgst_amount, bill_total, words,
+    _apply_totals(grid, totals_row_out, work_total, cgst_amount, sgst_amount, bill_total, words,
                   data.get("cgst_percent"), data.get("sgst_percent"))
 
     # Header fields.
@@ -645,6 +881,25 @@ def build_grid(payload, overrides=None):
             continue
         if 1 <= row <= len(grid["rows"]) and 1 <= col <= GRID_COLS:
             _set_cell(grid, row, col, value)
+    item_rows = {}
+    base = PAGE1_BODY_FIRST_ROW
+    for pos, slot in enumerate(page1):
+        if slot is not None:
+            item_rows[slot] = base + pos * 2
+    base = PAGE2_BODY_FIRST_ROW
+    for pos, slot in enumerate(page2):
+        if slot is not None:
+            item_rows[slot] = base + pos * 2
+    grid["pagination"] = {
+        "overflow": overflow,
+        "page1_count": len([s for s in page1 if s is not None]),
+        "page2_count": len(page2),
+        "unplaced": plan["unplaced"],
+        "page1_totals_row": totals_row_out if not overflow else None,
+        "page2_totals_row": totals_row_out if overflow else None,
+        "item_rows": [item_rows.get(i) for i in range(len(items))],
+        "totals_row": totals_row_out,
+    }
     return grid
 
 

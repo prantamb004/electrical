@@ -1,4 +1,5 @@
 import io
+import logging
 import re
 from datetime import date, datetime
 from pathlib import Path
@@ -5271,23 +5272,42 @@ def _inv_font(bold=False, unicode_ok=False):
     return "Times-Bold" if bold else "Times-Roman"
 
 
+# Geometry for the uploaded letterhead: the scanned pad carries a ~48 mm
+# header block and a ~20 mm footer strip, so the invoice body starts below the
+# header and ends above the footer. Overridable per payload for other pads.
+PAD_TOP_RESERVE = 138.0
+PAD_BOTTOM_MARGIN = 78.0
+
+
 def _render_pdf_first_page_png(path, dpi=300):
-    """Rasterise page 1 of a PDF pad to a crisp PNG for use as a letterhead layer."""
+    """Rasterise page 1 of a PDF pad to a crisp PNG for use as a letterhead layer.
+
+    Returns None when the pad genuinely cannot be read, logging the reason so a
+    broken letterhead is never confused with "no pad configured".
+    """
+    log = logging.getLogger(__name__)
     try:
         import pymupdf
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        log.error("Tax invoice letterhead: PyMuPDF unavailable (%s): %s", path, exc)
+        return None
+    if not path or not Path(path).is_file():
+        log.error("Tax invoice letterhead: PDF pad file not found: %s", path)
         return None
     try:
         doc = pymupdf.open(path)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        log.error("Tax invoice letterhead: cannot open PDF pad %s: %s", path, exc)
         return None
     try:
         if getattr(doc, "page_count", 0) < 1:
+            log.error("Tax invoice letterhead: PDF pad has no pages: %s", path)
             return None
         page = doc.load_page(0)
         pix = page.get_pixmap(dpi=dpi, alpha=False)
         return pix.tobytes("png")
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        log.error("Tax invoice letterhead: cannot rasterise PDF pad %s: %s", path, exc)
         return None
     finally:
         try:
@@ -5314,9 +5334,27 @@ def build_tax_invoice_pdf(payload):
 
     buf = io.BytesIO()
     inv_title = f"GST Tax Invoice {payload.get('invoice_number') or ('DRAFT' if payload.get('draft') else '')}".strip()
-    pad_path = payload.get("company_pad_path") or ""
-    pad_is_pdf = str(pad_path).lower().endswith(".pdf")
-    pad_png_bytes = _render_pdf_first_page_png(pad_path) if pad_is_pdf else None
+    pad_path = str(payload.get("company_pad_path") or "").strip()
+    pad_is_pdf = pad_path.lower().endswith(".pdf")
+    pad_error = ""
+    pad_png_bytes = None
+    if pad_path:
+        if not Path(pad_path).is_file():
+            pad_error = f"Letterhead file is missing on disk ({Path(pad_path).name})."
+            logging.getLogger(__name__).error("Tax invoice letterhead: configured file not found: %s", pad_path)
+        elif pad_is_pdf:
+            pad_png_bytes = _render_pdf_first_page_png(pad_path)
+            if not pad_png_bytes:
+                pad_error = f"Letterhead PDF could not be rendered ({Path(pad_path).name})."
+        else:
+            try:
+                probe = ImageReader(pad_path)
+                if not probe.getSize()[0]:
+                    pad_error = f"Letterhead image is unreadable ({Path(pad_path).name})."
+            except Exception as exc:  # noqa: BLE001
+                pad_error = f"Letterhead image could not be read ({Path(pad_path).name})."
+                logging.getLogger(__name__).error("Tax invoice letterhead: cannot read %s: %s", pad_path, exc)
+    pad_active = bool(pad_path and not pad_error)
     pdf_pad_drawn = False
     c = OfficialCanvas(buf, pagesize=A4, footer_meta={
         **_bill_footer_meta("GST TAX INVOICE", generated_text, payload, left=22, right_m=22),
@@ -5347,10 +5385,14 @@ def build_tax_invoice_pdf(payload):
         except Exception:
             return False
 
+    pad_top_reserve = float(payload.get("company_pad_top_reserve") or PAD_TOP_RESERVE)
+    pad_bottom_margin = float(payload.get("company_pad_bottom_margin") or PAD_BOTTOM_MARGIN)
     if draw_pdf_pad():
         pdf_pad_drawn = True
-        bottom = 90.0
-        c._footer_meta = {**c._footer_meta, "y": 76.0}
+        # Uploaded pad occupies ~48 mm at the top and ~20 mm at the bottom:
+        # push the body below the letterhead and keep the footer above the pad.
+        bottom = pad_bottom_margin
+        c._footer_meta = {**c._footer_meta, "y": 62.0}
 
     sl_w, hsn_w, unit_w, rate_w, qty_w = 24, 32, 26, 48, 24
     amt_w, gst_r_w, gst_a_w = 56, 32, 54
@@ -5664,8 +5706,10 @@ def build_tax_invoice_pdf(payload):
     y = top
     pad_drawn = False
     if pdf_pad_drawn:
-        y = top - 132.0
+        y = top - pad_top_reserve
         pad_drawn = True
+    elif pad_error:
+        pad_drawn = False
     elif pad_path:
         try:
             img = ImageReader(pad_path)
@@ -5681,9 +5725,15 @@ def build_tax_invoice_pdf(payload):
                 c.drawImage(img, left + (usable - draw_w) / 2, y - draw_h, width=draw_w, height=draw_h, preserveAspectRatio=True, mask="auto")
                 y -= draw_h + 6
                 pad_drawn = True
-        except Exception:
+            else:
+                pad_error = f"Letterhead image is empty ({Path(pad_path).name})."
+        except Exception as exc:  # noqa: BLE001
+            pad_error = f"Letterhead image could not be drawn ({Path(pad_path).name})."
+            logging.getLogger(__name__).error("Tax invoice letterhead: cannot draw %s: %s", pad_path, exc)
             pad_drawn = False
     if not pad_drawn:
+        if pad_error:
+            y -= 22.0
         y = draw_brand_header(y)
     y = draw_title_bar(y)
 
@@ -5734,7 +5784,7 @@ def build_tax_invoice_pdf(payload):
         ny = top
         if pdf_pad_drawn:
             draw_pdf_pad()
-            ny = top - 132.0
+            ny = top - pad_top_reserve
         if show_title:
             text(page_w / 2, ny - 8, "GST TAX INVOICE (Continued)", font=_inv_font(True), size=10.5, align="center", color=INVOICE_DEEP)
             ny -= 14
@@ -5893,6 +5943,20 @@ def build_tax_invoice_pdf(payload):
             text(left + 3, pill_y + 18, f"Email: {contact_email}", font="Times-Roman", size=7.2, color=INVOICE_INK)
         if contact_phone:
             text(left + 3, pill_y + 7, f"Contact No.: {contact_phone}", font="Times-Roman", size=7.2, color=INVOICE_INK)
+
+    if not pad_error and payload.get("company_pad_warning"):
+        pad_error = str(payload.get("company_pad_warning"))
+    if pad_error and getattr(c, "_pageNumber", 1) == 1:
+        warn_w = pdfmetrics.stringWidth(pad_error, _inv_font(True), 7.6)
+        c.saveState()
+        c.setFillColor(colors.HexColor("#FEF3F2"))
+        c.setStrokeColor(colors.HexColor("#B42318"))
+        c.setLineWidth(0.7)
+        c.roundRect(left, page_h - 40, min(usable, warn_w + 34), 15, 3, stroke=1, fill=1)
+        c.setFillColor(colors.HexColor("#B42318"))
+        c.setFont(_inv_font(True), 7.6)
+        c.drawString(left + 8, page_h - 30.4, f"Letterhead warning: {pad_error}")
+        c.restoreState()
 
     if payload.get("draft"):
         c.saveState()
