@@ -411,10 +411,19 @@ def ensure_schema():
             "ship_to_org": "ALTER TABLE tax_invoices ADD COLUMN ship_to_org VARCHAR(200) DEFAULT ''",
             "bill_to_email": "ALTER TABLE tax_invoices ADD COLUMN bill_to_email VARCHAR(160) DEFAULT ''",
             "bill_to_phone": "ALTER TABLE tax_invoices ADD COLUMN bill_to_phone VARCHAR(80) DEFAULT ''",
+            "updated_at": "ALTER TABLE tax_invoices ADD COLUMN updated_at DATETIME NULL",
         }.items():
             if name not in cols:
                 db.session.execute(text(ddl))
         db.session.commit()
+        dedupe_tax_invoices()
+        try:
+            db.session.execute(text(
+                "CREATE UNIQUE INDEX uq_tax_invoices_order_id ON tax_invoices (order_id)"
+            ))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
     if "work_orders" in insp.get_table_names():
         cols = {c["name"] for c in insp.get_columns("work_orders")}
         if "company_client_id" not in cols:
@@ -453,6 +462,33 @@ def ensure_schema():
         except Exception:
             db.session.rollback()
     migrate_company_clients()
+
+
+def dedupe_tax_invoices():
+    """Keep one invoice per work order: the earliest issued invoice wins and duplicates are removed."""
+    from sqlalchemy import text
+    groups = db.session.execute(text(
+        "SELECT order_id FROM tax_invoices GROUP BY order_id HAVING COUNT(*) > 1"
+    )).fetchall()
+    for (order_id,) in groups:
+        rows = TaxInvoice.query.filter_by(order_id=order_id).order_by(
+            TaxInvoice.id.asc()
+        ).all()
+        keep = rows[0]
+        for dup in rows[1:]:
+            if dup.pdf_path:
+                path = Path(dup.pdf_path)
+                if not path.is_absolute():
+                    path = BASE_DIR / path
+                try:
+                    if path.exists() and path.is_file():
+                        path.unlink()
+                except OSError:
+                    pass
+            db.session.delete(dup)
+        db.session.flush()
+        audit("tax_invoice", keep.id, "dedupe", keep.invoice_number)
+        db.session.commit()
 
 
 def dedupe_settlement_lines():
@@ -6576,81 +6612,77 @@ def _parse_invoice_dot_or_iso(value, field):
     if hasattr(value, "strftime"):
         return value
     text = str(value).strip()
-    for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%d-%m-%Y", "%d/%m/%Y"):
-        try:
-            return datetime.strptime(text[:10] if fmt == "%Y-%m-%d" else text, fmt).date()
-        except ValueError:
-            continue
+    m = re.match(r"^(\d{2})[.\-/](\d{2})[.\-/](\d{2,4})$", text)
+    if m and len(m.group(3)) != 4:
+        day, month, year = m.groups()
+        text = f"{int(day):02d}.{int(month):02d}.{2000 + int(year):04d}"
+    m = re.match(r"^(\d{1,2})[.\-/](\d{1,2})[.\-/](\d{4})$", text)
+    if m:
+        day, month, year = m.groups()
+        return date(int(year), int(month), int(day))
+    m = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})", text)
+    if m:
+        year, month, day = m.groups()
+        return date(int(year), int(month), int(day))
     abort(400, description=f"Invalid {field}. Use dd-mm-yyyy.")
 
 
-def persist_tax_invoice(o, payload, invoice_date, fy, month_code, seq, user_name):
-    inv = TaxInvoice(
-        invoice_number=payload["invoice_number"],
-        invoice_date=invoice_date,
-        financial_year=fy,
-        month_code=month_code,
-        sequence=seq,
-        order_id=o.id,
-        status="issued",
-        subject=payload.get("subject") or "",
-        place_of_supply=payload.get("place_of_supply") or "",
-        reverse_charge=payload.get("reverse_charge") or "No",
-        supplier_name=payload.get("supplier_name") or "",
-        supplier_tagline=payload.get("supplier_tagline") or "",
-        supplier_address=payload.get("supplier_address") or "",
-        supplier_phone=payload.get("supplier_phone") or "",
-        supplier_email=payload.get("supplier_email") or "",
-        supplier_gstin=payload.get("supplier_gstin") or "",
-        supplier_pan=payload.get("supplier_pan") or "",
-        supplier_vendor_no=payload.get("supplier_vendor_no") or "",
-        bill_to_name=payload.get("bill_to_name") or "",
-        bill_to_org=payload.get("bill_to_org") or "",
-        bill_to_address=payload.get("bill_to_address") or "",
-        bill_to_gstin=payload.get("bill_to_gstin") or "",
-        bill_to_pan=payload.get("bill_to_pan") or "",
-        bill_to_email=payload.get("bill_to_email") or "",
-        bill_to_phone=payload.get("bill_to_phone") or "",
-        ship_to_name=payload.get("ship_to_name") or "",
-        ship_to_org=payload.get("ship_to_org") or "",
-        ship_to_address=payload.get("ship_to_address") or "",
-        ship_to_gstin=payload.get("ship_to_gstin") or "",
-        ship_to_pan=payload.get("ship_to_pan") or "",
-        ship_to_email=payload.get("ship_to_email") or "",
-        ship_to_phone=payload.get("ship_to_phone") or "",
-        way_bill_no=payload.get("way_bill_no") or "",
-        way_bill_date=_parse_invoice_dot_or_iso(payload.get("way_bill_date"), "Way bill date") if payload.get("way_bill_date") else None,
-        challan_no=payload.get("challan_no") or "",
-        challan_date=_parse_invoice_dot_or_iso(payload.get("challan_date"), "Challan date") if payload.get("challan_date") else None,
-        po_number=payload.get("po_number") or "",
-        po_date=_parse_invoice_dot_or_iso(payload.get("po_date"), "PO date") if payload.get("po_date") else o.po_date,
-        loi_number=payload.get("loi_number") or "",
-        loi_date=_parse_invoice_dot_or_iso(payload.get("loi_date"), "LOI date") if payload.get("loi_date") else None,
-        memo_number=payload.get("memo_number") or "",
-        memo_date=_parse_invoice_dot_or_iso(payload.get("memo_date"), "Memo date") if payload.get("memo_date") else None,
-        commencement_date=o.due_date,
-        completion_date=o.completion_date,
-        order_number=o.order_number or "",
-        vendor_code=payload.get("vendor_code") or "",
-        bank_account_name=payload.get("bank_account_name") or "",
-        bank_name=payload.get("bank_name") or "",
-        bank_account_number=payload.get("bank_account_number") or "",
-        bank_branch=payload.get("bank_branch") or "",
-        bank_ifsc=payload.get("bank_ifsc") or "",
-        taxable_amount=payload.get("taxable_amount") or 0,
-        cgst_amount=payload.get("cgst_amount") or 0,
-        sgst_amount=payload.get("sgst_amount") or 0,
-        igst_amount=payload.get("igst_amount") or 0,
-        grand_total=payload.get("grand_total") or 0,
-        say_amount=payload.get("say_amount") or 0,
-        amount_in_words=payload.get("amount_in_words") or "",
-        created_by=user_name or "",
-    )
-    db.session.add(inv)
+def apply_tax_invoice_payload(inv, o, payload):
+    inv.subject = payload.get("subject") or ""
+    inv.place_of_supply = payload.get("place_of_supply") or ""
+    inv.reverse_charge = payload.get("reverse_charge") or "No"
+    inv.supplier_name = payload.get("supplier_name") or ""
+    inv.supplier_tagline = payload.get("supplier_tagline") or ""
+    inv.supplier_address = payload.get("supplier_address") or ""
+    inv.supplier_phone = payload.get("supplier_phone") or ""
+    inv.supplier_email = payload.get("supplier_email") or ""
+    inv.supplier_gstin = payload.get("supplier_gstin") or ""
+    inv.supplier_pan = payload.get("supplier_pan") or ""
+    inv.supplier_vendor_no = payload.get("supplier_vendor_no") or ""
+    inv.bill_to_name = payload.get("bill_to_name") or ""
+    inv.bill_to_org = payload.get("bill_to_org") or ""
+    inv.bill_to_address = payload.get("bill_to_address") or ""
+    inv.bill_to_gstin = payload.get("bill_to_gstin") or ""
+    inv.bill_to_pan = payload.get("bill_to_pan") or ""
+    inv.bill_to_email = payload.get("bill_to_email") or ""
+    inv.bill_to_phone = payload.get("bill_to_phone") or ""
+    inv.ship_to_name = payload.get("ship_to_name") or ""
+    inv.ship_to_org = payload.get("ship_to_org") or ""
+    inv.ship_to_address = payload.get("ship_to_address") or ""
+    inv.ship_to_gstin = payload.get("ship_to_gstin") or ""
+    inv.ship_to_pan = payload.get("ship_to_pan") or ""
+    inv.ship_to_email = payload.get("ship_to_email") or ""
+    inv.ship_to_phone = payload.get("ship_to_phone") or ""
+    inv.way_bill_no = payload.get("way_bill_no") or ""
+    inv.way_bill_date = _parse_invoice_dot_or_iso(payload.get("way_bill_date"), "Way bill date") if payload.get("way_bill_date") else None
+    inv.challan_no = payload.get("challan_no") or ""
+    inv.challan_date = _parse_invoice_dot_or_iso(payload.get("challan_date"), "Challan date") if payload.get("challan_date") else None
+    inv.po_number = payload.get("po_number") or ""
+    inv.po_date = _parse_invoice_dot_or_iso(payload.get("po_date"), "PO date") if payload.get("po_date") else o.po_date
+    inv.loi_number = payload.get("loi_number") or ""
+    inv.loi_date = _parse_invoice_dot_or_iso(payload.get("loi_date"), "LOI date") if payload.get("loi_date") else None
+    inv.memo_number = payload.get("memo_number") or ""
+    inv.memo_date = _parse_invoice_dot_or_iso(payload.get("memo_date"), "Memo date") if payload.get("memo_date") else None
+    inv.commencement_date = o.due_date
+    inv.completion_date = o.completion_date
+    inv.order_number = o.order_number or ""
+    inv.vendor_code = payload.get("vendor_code") or ""
+    inv.bank_account_name = payload.get("bank_account_name") or ""
+    inv.bank_name = payload.get("bank_name") or ""
+    inv.bank_account_number = payload.get("bank_account_number") or ""
+    inv.bank_branch = payload.get("bank_branch") or ""
+    inv.bank_ifsc = payload.get("bank_ifsc") or ""
+    inv.taxable_amount = payload.get("taxable_amount") or 0
+    inv.cgst_amount = payload.get("cgst_amount") or 0
+    inv.sgst_amount = payload.get("sgst_amount") or 0
+    inv.igst_amount = payload.get("igst_amount") or 0
+    inv.grand_total = payload.get("grand_total") or 0
+    inv.say_amount = payload.get("say_amount") or 0
+    inv.amount_in_words = payload.get("amount_in_words") or ""
+    inv.items.clear()
     db.session.flush()
     for row in payload.get("items") or []:
-        db.session.add(TaxInvoiceItem(
-            invoice_id=inv.id,
+        inv.items.append(TaxInvoiceItem(
             line_no=row.get("line_no") or 0,
             sl_no=row.get("sl_no") or "",
             product=row.get("product") or "",
@@ -6668,34 +6700,57 @@ def persist_tax_invoice(o, payload, invoice_date, fy, month_code, seq, user_name
             line_total=row.get("line_total") or 0,
             order_material_id=row.get("order_material_id"),
         ))
+
+
+def write_tax_invoice_pdf(inv, payload):
     INVOICE_DIR.mkdir(parents=True, exist_ok=True)
     pdf_name = payload["filename"]
     pdf_path = INVOICE_DIR / pdf_name
     buf = build_tax_invoice_pdf(payload)
     pdf_path.write_bytes(buf.getvalue())
     inv.pdf_path = str(pdf_path.relative_to(BASE_DIR))
+    return pdf_path
+
+
+def persist_tax_invoice(o, payload, invoice_date, fy, month_code, seq, user_name):
+    inv = TaxInvoice(
+        invoice_number=payload["invoice_number"],
+        invoice_date=invoice_date,
+        financial_year=fy,
+        month_code=month_code,
+        sequence=seq,
+        order_id=o.id,
+        status="issued",
+        created_by=user_name or "",
+    )
+    apply_tax_invoice_payload(inv, o, payload)
+    db.session.add(inv)
+    db.session.flush()
+    write_tax_invoice_pdf(inv, payload)
+    return inv
+
+
+def update_tax_invoice_in_place(inv, o, data, user_name):
+    payload = tax_invoice_draft_payload(
+        o, data, invoice_date=inv.invoice_date, invoice_number=inv.invoice_number
+    )
+    apply_tax_invoice_payload(inv, o, payload)
+    write_tax_invoice_pdf(inv, payload)
+    audit("tax_invoice", inv.id, "update", inv.invoice_number)
     return inv
 
 
 def _send_invoice_pdf(inv, as_attachment=True):
-    stored = Path(inv.pdf_path or "")
-    if not stored.is_absolute():
-        stored = BASE_DIR / stored
     payload = tax_invoice_stored_payload(inv)
-    if stored.exists() and stored.is_file():
-        return send_file(
-            stored,
-            as_attachment=as_attachment,
-            download_name=payload["filename"],
-            mimetype="application/pdf",
-        )
     buf = build_tax_invoice_pdf(payload)
-    return send_file(
+    resp = send_file(
         buf,
         as_attachment=as_attachment,
         download_name=payload["filename"],
         mimetype="application/pdf",
     )
+    resp.headers["Cache-Control"] = "no-store, max-age=0"
+    return resp
 
 
 @app.get("/api/orders/<int:oid>/invoices")
@@ -6765,6 +6820,11 @@ def preview_order_invoice_pdf(oid):
 def create_order_invoice(oid):
     o = db.get_or_404(WorkOrder, oid)
     data = request.get_json(silent=True) or {}
+    existing = TaxInvoice.query.filter_by(order_id=o.id).order_by(TaxInvoice.id.asc()).first()
+    if existing:
+        update_tax_invoice_in_place(existing, o, data, g.user.username)
+        db.session.commit()
+        return jsonify(existing.to_dict(include_items=True)), 200
     invoice_date = parse_date(data.get("invoice_date"), "Invoice date") if data.get("invoice_date") else date.today()
     number, fy, month_code, seq = allocate_tax_invoice_number(invoice_date)
     payload = tax_invoice_draft_payload(o, data, invoice_date=invoice_date, invoice_number=number)
@@ -6774,8 +6834,48 @@ def create_order_invoice(oid):
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
+        existing = TaxInvoice.query.filter_by(order_id=o.id).order_by(TaxInvoice.id.asc()).first()
+        if existing:
+            update_tax_invoice_in_place(existing, o, data, g.user.username)
+            db.session.commit()
+            return jsonify(existing.to_dict(include_items=True)), 200
         return jsonify({"error": "Invoice number already exists. Try again."}), 409
     return jsonify(inv.to_dict(include_items=True)), 201
+
+
+@app.put("/api/invoices/<int:iid>")
+@auth_required
+def update_invoice(iid):
+    inv = db.get_or_404(TaxInvoice, iid)
+    o = inv.order or db.get_or_404(WorkOrder, inv.order_id)
+    data = request.get_json(silent=True) or {}
+    try:
+        update_tax_invoice_in_place(inv, o, data, g.user.username)
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({"error": "Could not update this invoice."}), 409
+    return jsonify(inv.to_dict(include_items=True))
+
+
+@app.delete("/api/invoices/<int:iid>")
+@auth_required
+def delete_invoice(iid):
+    inv = db.get_or_404(TaxInvoice, iid)
+    number = inv.invoice_number
+    if inv.pdf_path:
+        path = Path(inv.pdf_path)
+        if not path.is_absolute():
+            path = BASE_DIR / path
+        try:
+            if path.exists() and path.is_file():
+                path.unlink()
+        except OSError:
+            pass
+    db.session.delete(inv)
+    audit("tax_invoice", iid, "delete", number)
+    db.session.commit()
+    return jsonify({"deleted": True, "id": iid, "invoice_number": number})
 
 
 @app.get("/api/invoices/<int:iid>")

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowRight, Building2, CalendarClock, Check, ChevronDown, Copy, Download,
-  Eye, FileSpreadsheet, FileText, Hash, Lock, MapPin, Pencil, Receipt, Search, User, X,
+  Eye, FileSpreadsheet, FileText, Hash, Lock, MapPin, Pencil, Receipt, Search, Trash2, User, X,
 } from 'lucide-react'
 import {
   api,
@@ -18,7 +18,7 @@ import {
 } from '../api'
 import { useToast } from '../components/Toast'
 import { Card, Field, Spinner, Empty, Modal } from '../components/ui'
-import { fmtDate, inr2, todayISO } from '../utils'
+import { fmtDate, fmtDateTime, inr2, todayISO } from '../utils'
 import MbBillWorkspace from '../components/MbBillWorkspace'
 import McsBillWorkspace from '../components/McsBillWorkspace'
 import SmbEditorModal from '../components/SmbEditorModal'
@@ -130,6 +130,9 @@ export default function GenerateBill() {
     challan_date: '',
   })
   const [invoiceDraft, setInvoiceDraft] = useState(null)
+  const [editingInvoice, setEditingInvoice] = useState(null)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const invoiceCardRef = useRef(null)
 
   const setInv = (k, v) => setInvoiceForm((s) => ({ ...s, [k]: v }))
 
@@ -198,6 +201,10 @@ export default function GenerateBill() {
     () => orders.find((o) => String(o.id) === String(selectedId)) || null,
     [orders, selectedId],
   )
+
+  useEffect(() => {
+    setEditingInvoice(null)
+  }, [selectedId])
 
   const suggestions = useMemo(() => {
     const term = query.trim().toLowerCase()
@@ -348,15 +355,56 @@ export default function GenerateBill() {
     })
   }
 
+  const dotToIsoDate = (value) => {
+    if (!value) return ''
+    const text = String(value).trim()
+    if (/^\d{4}-\d{2}-\d{2}/.test(text)) return text.slice(0, 10)
+    const m = text.match(/^(\d{2})[.\-/](\d{2})[.\-/](\d{4})$/)
+    return m ? `${m[3]}-${m[2]}-${m[1]}` : ''
+  }
+
+  const applyInvoiceToForm = (inv) => {
+    if (!inv) return
+    const billOrg = String(inv.bill_to_org || '').trim().toLowerCase()
+    const shipOrg = String(inv.ship_to_org || '').trim().toLowerCase()
+    const div = (divisions || []).find((d) => String(d.name || '').trim().toLowerCase() === billOrg)
+    setBillDivisionId(div ? String(div.id) : '')
+    const supply = div
+      ? (div.supplies || []).find((x) => String(x.name || '').trim().toLowerCase() === shipOrg)
+      : null
+    setShipSupplyId(supply ? String(supply.id) : '')
+    setInvoiceForm({
+      invoice_date: dotToIsoDate(inv.invoice_date) || todayISO(),
+      subject: inv.subject || '',
+      loi_number: inv.loi_number || '',
+      loi_date: dotToIsoDate(inv.loi_date),
+      memo_date: dotToIsoDate(inv.memo_date),
+      bill_to_org: inv.bill_to_org || '',
+      bill_to_address: inv.bill_to_address || '',
+      bill_to_email: inv.bill_to_email || '',
+      bill_to_phone: inv.bill_to_phone || '',
+      ship_to_org: inv.ship_to_org || '',
+      ship_to_address: inv.ship_to_address || '',
+      ship_to_email: inv.ship_to_email || '',
+      ship_to_phone: inv.ship_to_phone || '',
+      way_bill_no: inv.way_bill_no || '',
+      way_bill_date: dotToIsoDate(inv.way_bill_date),
+      challan_no: inv.challan_no || '',
+      challan_date: dotToIsoDate(inv.challan_date),
+    })
+  }
+
   const loadInvoices = async (orderId) => {
     const rows = await api.get(`/orders/${orderId}/invoices`)
     setInvoices(rows)
+    return rows
   }
 
   const clearOrder = () => {
     setOrder(null)
     setInvoices([])
     setInvoiceDraft(null)
+    setEditingInvoice(null)
     setLoadError('')
   }
 
@@ -378,8 +426,10 @@ export default function GenerateBill() {
       const row = await api.get(`/orders/${id}`)
       setOrder(row)
       setSelectedId(String(row.id))
+      setEditingInvoice(null)
       fillInvoiceForm(row, divisions)
-      await loadInvoices(row.id)
+      const invRows = await loadInvoices(row.id)
+      if (invRows.length) applyInvoiceToForm(invRows[0])
     } catch (e) {
       clearOrder()
       setLoadError(e.message || 'Order not found.')
@@ -464,14 +514,61 @@ export default function GenerateBill() {
   }
 
   const issueInvoice = async () => {
-    if (!order) return
+    if (!order || isSubmitting) return
+    const target = editingInvoice || (invoices.length ? invoices[0] : null)
+    setIsSubmitting(true)
     setBusy('issue-invoice')
     try {
-      const row = await api.post(`/orders/${order.id}/invoices`, invoiceForm)
-      setInvoices((prev) => [row, ...prev])
+      let row
+      if (target) {
+        const payload = { ...invoiceForm, invoice_date: target.invoice_date || invoiceForm.invoice_date }
+        row = await api.put(`/invoices/${target.id}`, payload)
+        setInvoices((prev) => prev.map((r) => (r.id === row.id ? row : r)))
+        if (editingInvoice) setEditingInvoice(row)
+        toast.success(`Invoice ${row.invoice_number} updated`)
+      } else {
+        row = await api.post(`/orders/${order.id}/invoices`, invoiceForm)
+        setInvoices((prev) => (prev.some((r) => r.id === row.id) ? prev.map((r) => (r.id === row.id ? row : r)) : [row, ...prev]))
+        toast.success(`Invoice ${row.invoice_number} issued`)
+      }
       setInvoiceDraft(row)
-      toast.success(`Invoice ${row.invoice_number} issued`)
-      await downloadTaxInvoicePdf(row.id, row.invoice_number)
+      setPreview(null)
+    } catch (e) {
+      toast.error(e.message)
+      return
+    } finally {
+      setIsSubmitting(false)
+      setBusy('')
+    }
+    await downloadTaxInvoicePdf(row.id, row.invoice_number)
+  }
+
+  const startEditInvoice = (row) => {
+    setEditingInvoice(row)
+    applyInvoiceToForm(row)
+    if (invoiceCardRef.current) {
+      invoiceCardRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }
+
+  const cancelEditInvoice = () => {
+    setEditingInvoice(null)
+    if (order) {
+      fillInvoiceForm(order, divisions)
+      if (invoices.length) applyInvoiceToForm(invoices[0])
+    }
+  }
+
+  const removeInvoice = async (row) => {
+    if (!window.confirm(`Delete duplicate invoice ${row.invoice_number}? This cannot be undone.`)) return
+    setBusy(`del-inv-${row.id}`)
+    try {
+      await api.del(`/invoices/${row.id}`)
+      setInvoices((prev) => prev.filter((r) => r.id !== row.id))
+      if (editingInvoice && editingInvoice.id === row.id) setEditingInvoice(null)
+      if (invoiceDraft && invoiceDraft.id === row.id) setInvoiceDraft(null)
+      toast.success(`Invoice ${row.invoice_number} deleted`)
+      if (order) await loadInvoices(order.id)
     } catch (e) {
       toast.error(e.message)
     } finally {
@@ -671,26 +768,40 @@ export default function GenerateBill() {
             </div>
           </Card>
 
-          <Card className="mt-16">
+          <Card className="mt-16" ref={invoiceCardRef}>
             <div className="card-head">
               <div style={{ display: 'flex', gap: 9, alignItems: 'center' }}>
                 <Receipt size={17} style={{ color: 'var(--primary-2)' }} />
                 <div>
                   <h3>GST Tax Invoice</h3>
-                  <p>Sequential invoice number, GST-compliant A4, stored permanently after issue</p>
+                  <p>One invoice per order. Updating reissues the same invoice number with the latest details</p>
                 </div>
               </div>
-              {invoiceDraft?.id && invoiceDraft?.invoice_number ? (
-                <span className="small muted">Last issued {invoiceDraft.invoice_number}</span>
+              {invoices.length ? (
+                <span className="small muted">
+                  {invoices.length === 1 ? `Invoice ${invoices[0].invoice_number}` : `${invoices.length} stored`}
+                </span>
               ) : null}
             </div>
             <div className="card-body">
               <p className="small muted" style={{ marginBottom: 12 }}>
-                Receiver, PO, commencement and line items come from this order. Supplier and bank details come from Settings. Invoice numbers are allocated only when issued and are never reused.
+                Receiver, PO, commencement and line items come from this order. Supplier and bank details come from Settings. An order keeps a single invoice number; edits update that invoice in place.
               </p>
+              {editingInvoice ? (
+                <div className="alert alert-info" style={{ marginBottom: 12 }} role="status">
+                  <Pencil size={15} />
+                  <div>
+                    Editing <strong>{editingInvoice.invoice_number}</strong> (changes update this invoice — same invoice number).
+                    {editingInvoice.updated_at ? (
+                      <span className="small muted"> Last updated {fmtDateTime(editingInvoice.updated_at)}</span>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
               <div className="form-grid">
-                <Field label="Invoice date" required>
-                  <input type="date" className="input" value={invoiceForm.invoice_date} onChange={(e) => setInv('invoice_date', e.target.value)} />
+                <Field label="Invoice date" required hint={editingInvoice ? 'Original issue date is preserved on update' : undefined}>
+                  <input type="date" className="input" value={invoiceForm.invoice_date} disabled={!!editingInvoice}
+                    onChange={(e) => setInv('invoice_date', e.target.value)} />
                 </Field>
                 <Field label="LOI No.">
                   <input className="input" value={invoiceForm.loi_number} onChange={(e) => setInv('loi_number', e.target.value)} />
@@ -733,11 +844,19 @@ export default function GenerateBill() {
                 </Field>
               </div>
               <div className="bill-card-actions">
-                <button type="button" className="btn btn-ghost" onClick={previewInvoice} disabled={!!busy}>
-                  {busy === 'preview-invoice' ? <Spinner size={15} /> : <Eye size={15} />} Preview draft
+                <button type="button" className="btn btn-ghost" onClick={previewInvoice} disabled={!!busy || isSubmitting}>
+                  {busy === 'preview-invoice' ? <Spinner size={15} /> : <Eye size={15} />} {editingInvoice || invoices.length ? 'Preview updated draft' : 'Preview draft'}
                 </button>
-                <button type="button" className="btn btn-primary" onClick={issueInvoice} disabled={!!busy}>
-                  {busy === 'issue-invoice' ? <Spinner size={15} /> : <Receipt size={15} />} Issue invoice
+                {editingInvoice ? (
+                  <button type="button" className="btn btn-ghost" onClick={cancelEditInvoice} disabled={!!busy || isSubmitting}>
+                    <X size={15} /> Cancel edit
+                  </button>
+                ) : null}
+                <button type="button" className="btn btn-primary" onClick={issueInvoice} disabled={!!busy || isSubmitting}>
+                  {busy === 'issue-invoice' || isSubmitting
+                    ? <Spinner size={15} />
+                    : (editingInvoice || invoices.length ? <Pencil size={15} /> : <Receipt size={15} />)}
+                  {editingInvoice || invoices.length ? 'Update invoice' : 'Issue invoice'}
                 </button>
               </div>
             </div>
@@ -748,6 +867,14 @@ export default function GenerateBill() {
             <div className="card-body" style={{ padding: invoices.length ? 0 : undefined }}>
               {invoices.length ? (
                 <div className="table-wrap issued-invoices-scroll">
+                  {invoices.length > 1 ? (
+                    <div className="alert alert-warn invoice-dupe-warning" role="alert">
+                      <Pencil size={15} />
+                      <div>
+                        Multiple invoices exist for this order. Keep one invoice using <strong>Delete</strong> on the duplicate row.
+                      </div>
+                    </div>
+                  ) : null}
                   <table className="data compact">
                     <thead>
                       <tr>
@@ -762,7 +889,7 @@ export default function GenerateBill() {
                     </thead>
                     <tbody>
                       {invoices.map((row) => (
-                        <tr key={row.id}>
+                        <tr key={row.id} className={editingInvoice && editingInvoice.id === row.id ? 'invoice-row-editing' : ''}>
                           <td><strong className="mono">{row.invoice_number}</strong></td>
                           <td className="nowrap">{fmtDate(row.invoice_date)}</td>
                           <td className="num">{inr2(row.taxable_amount)}</td>
@@ -771,11 +898,25 @@ export default function GenerateBill() {
                           <td>{row.status || 'issued'}</td>
                           <td>
                             <div className="bill-card-actions" style={{ marginTop: 0 }}>
-                              <button className="btn btn-ghost" onClick={() => previewIssued(row)} disabled={!!busy}>
+                              <button type="button" className="btn btn-ghost btn-icon" title="Preview invoice"
+                                aria-label={`Preview ${row.invoice_number}`}
+                                onClick={() => previewIssued(row)} disabled={!!busy}>
                                 {busy === `preview-inv-${row.id}` ? <Spinner size={15} /> : <Eye size={15} />}
                               </button>
-                              <button className="btn btn-ghost" onClick={() => downloadIssued(row)} disabled={!!busy}>
+                              <button type="button" className="btn btn-ghost btn-icon" title="Download invoice PDF"
+                                aria-label={`Download ${row.invoice_number}`}
+                                onClick={() => downloadIssued(row)} disabled={!!busy}>
                                 {busy === `inv-${row.id}` ? <Spinner size={15} /> : <Download size={15} />}
+                              </button>
+                              <button type="button" className="btn btn-ghost btn-icon" title="Edit invoice"
+                                aria-label={`Edit ${row.invoice_number}`}
+                                onClick={() => startEditInvoice(row)} disabled={!!busy || isSubmitting}>
+                                <Pencil size={15} />
+                              </button>
+                              <button type="button" className="btn btn-ghost btn-icon btn-danger-ghost" title="Delete invoice"
+                                aria-label={`Delete ${row.invoice_number}`}
+                                onClick={() => removeInvoice(row)} disabled={!!busy || isSubmitting}>
+                                {busy === `del-inv-${row.id}` ? <Spinner size={15} /> : <Trash2 size={15} />}
                               </button>
                             </div>
                           </td>
@@ -975,9 +1116,14 @@ export default function GenerateBill() {
                 </button>
               </>
             ) : preview.invoiceRow ? (
-              <button type="button" className="btn btn-primary" onClick={() => downloadIssued(preview.invoiceRow)} disabled={!!busy}>
-                {busy === `inv-${preview.invoiceRow.id}` ? <Spinner size={15} /> : <Download size={15} />} Download PDF
-              </button>
+              <>
+                <button type="button" className="btn btn-ghost" onClick={() => { closePreview(); startEditInvoice(preview.invoiceRow) }} disabled={!!busy || isSubmitting}>
+                  <Pencil size={15} /> Edit invoice
+                </button>
+                <button type="button" className="btn btn-primary" onClick={() => downloadIssued(preview.invoiceRow)} disabled={!!busy}>
+                  {busy === `inv-${preview.invoiceRow.id}` ? <Spinner size={15} /> : <Download size={15} />} Download PDF
+                </button>
+              </>
             ) : preview.invoiceDraft ? (
               <span className="small muted">Draft only. Invoice number is allotted when you click Issue invoice.</span>
             ) : null}

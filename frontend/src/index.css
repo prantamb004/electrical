@@ -3367,3 +3367,10 @@ table.pay-sheet tbody tr.pay-x-row.is-selected td.pay-x-sticky { background: #ee
 .bulk-pay-list table.data th { padding: 6px 10px; font-size: 10px; }
 .bulk-pay-list table.data td { padding: 6px 10px; }
 .payslip-frame { width: 100%; height: min(70vh, 680px); border: 1px solid #dde8e5; border-radius: 9px; background: #fff; }
+
+.btn-icon { padding: 0; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; }
+.btn-danger-ghost { color: var(--danger); }
+.btn-danger-ghost:hover { background: var(--danger-soft); border-color: #f2d4d4; color: var(--danger); }
+.invoice-row-editing { background: var(--info-soft); }
+.invoice-row-editing td { background: transparent; }
+.invoice-dupe-warning { margin: 10px 12px; }

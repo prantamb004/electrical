@@ -1673,7 +1673,7 @@ class TaxInvoice(db.Model):
     financial_year = db.Column(db.String(8), nullable=False)
     month_code = db.Column(db.String(3), nullable=False)
     sequence = db.Column(db.Integer, nullable=False)
-    order_id = db.Column(db.Integer, db.ForeignKey("work_orders.id"), nullable=False)
+    order_id = db.Column(db.Integer, db.ForeignKey("work_orders.id"), nullable=False, unique=True)
     status = db.Column(db.String(20), default="issued")
     subject = db.Column(db.Text, default="")
     place_of_supply = db.Column(db.String(200), default="")
@@ -1729,6 +1729,7 @@ class TaxInvoice(db.Model):
     pdf_path = db.Column(db.String(400), default="")
     created_by = db.Column(db.String(80), default="")
     created_at = db.Column(DateTime, default=datetime.utcnow)
+    updated_at = db.Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     cancelled_at = db.Column(DateTime, nullable=True)
     cancelled_by = db.Column(db.String(80), default="")
     cancel_reason = db.Column(db.Text, default="")
@@ -1805,6 +1806,7 @@ class TaxInvoice(db.Model):
             "amount_in_words": self.amount_in_words or "",
             "created_by": self.created_by or "",
             "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
             "cancelled_at": self.cancelled_at.isoformat() if self.cancelled_at else None,
             "cancelled_by": self.cancelled_by or "",
             "cancel_reason": self.cancel_reason or "",
