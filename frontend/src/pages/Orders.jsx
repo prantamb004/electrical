@@ -616,17 +616,21 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
     const e = {}
     if (initial?.id && !form.order_number.trim()) e.order_number = 'Order number is required'
     if (!form.company_client_id && !form.client_name.trim() && !form.project_name.trim()) e.client_name = 'Select a company / client or enter a project name'
-    if (Number(valueCalcs.labour_value) < 0) e.labour_value = 'Labour value cannot be negative'
-    if (Number(valueCalcs.scheme_value) < 0) e.scheme_value = 'Scheme value cannot be negative'
+    if (!isEdit) {
+      if (Number(valueCalcs.labour_value) < 0) e.labour_value = 'Labour value cannot be negative'
+      if (Number(valueCalcs.scheme_value) < 0) e.scheme_value = 'Scheme value cannot be negative'
+    }
     if (form.start_date && form.expected_end_date && form.expected_end_date < form.start_date) {
       e.expected_end_date = 'End date must be after start date'
     }
     if (form.due_date && form.completion_date && form.completion_date < form.due_date) {
       e.completion_date = 'Date of completion must not be earlier than date of commencement'
     }
-    if (parseSundryPercent(form.sundry_charges_percent) == null) e.sundry_charges_percent = 'Sundry charges cannot be negative'
-    if (parseSundryPercent(form.supervision_charges_percent) == null) e.supervision_charges_percent = 'Supervision charges cannot be negative'
-    if (parseSundryPercent(form.cess_percent) == null) e.cess_percent = 'Cess cannot be negative'
+    if (!isEdit) {
+      if (parseSundryPercent(form.sundry_charges_percent) == null) e.sundry_charges_percent = 'Sundry charges cannot be negative'
+      if (parseSundryPercent(form.supervision_charges_percent) == null) e.supervision_charges_percent = 'Supervision charges cannot be negative'
+      if (parseSundryPercent(form.cess_percent) == null) e.cess_percent = 'Cess cannot be negative'
+    }
     return e
   }
 
@@ -666,7 +670,7 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
       if (target && target !== step) setStep(target)
       return
     }
-    if (needsConfirm) { setConfirmOpen(true); return }
+    if (!isEdit && needsConfirm) { setConfirmOpen(true); return }
     submit()
   }
 
@@ -676,17 +680,22 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
       const payload = {
         ...form,
         ...orgPayload(form),
-        labour_value: valueCalcs.labour_value,
-        scheme_value: valueCalcs.scheme_value,
-        tax_amount: valueCalcs.tax_amount,
         document_total: form.document_total === '' ? 0 : Number(form.document_total) || 0,
-        sundry_charges_percent: parseSundryPercent(form.sundry_charges_percent) ?? 0,
-        supervision_charges_percent: parseSundryPercent(form.supervision_charges_percent) ?? 0,
-        cess_percent: parseSundryPercent(form.cess_percent) ?? 0,
+      }
+      if (!isEdit) {
+        payload.labour_value = valueCalcs.labour_value
+        payload.scheme_value = valueCalcs.scheme_value
+        payload.tax_amount = valueCalcs.tax_amount
+        payload.sundry_charges_percent = parseSundryPercent(form.sundry_charges_percent) ?? 0
+        payload.supervision_charges_percent = parseSundryPercent(form.supervision_charges_percent) ?? 0
+        payload.cess_percent = parseSundryPercent(form.cess_percent) ?? 0
+      } else {
+        ;['labour_value', 'scheme_value', 'tax_amount', 'sundry_charges_percent',
+          'supervision_charges_percent', 'cess_percent'].forEach((key) => { delete payload[key] })
       }
       delete payload.asset_id
       if (!isEdit) EDIT_ONLY_FORM_FIELDS.forEach((key) => { delete payload[key] })
-      if (materialsReady || hasExtract) {
+      if (!isEdit && (materialsReady || hasExtract)) {
         payload.extract_job_ids = [serviceJob?.id, descJob?.id].filter(Boolean)
         const serialize = (rows, kind) => rows.map((r, i) => ({
           ...r,
@@ -747,44 +756,50 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
     <Modal open={open} onClose={onClose} size="xl" className="wizard-modal"
       title={initial ? `Edit ${initial.order_number}` : (hasExtract && !excelOnly ? 'Review extracted order' : 'Create work order')}
       subtitle={initial
-        ? 'Update work order details, material tables and cost summary. Changes are saved together.'
+        ? 'Update work order details only. Material / Service and Description of Material tables are edited from the Order Detail page.'
         : (hasExtract
           ? 'Review extracted fields and tables. Nothing is saved until you click Save order.'
           : 'Follow the steps: details, material / service rows, then description of material and cost summary.')}
       footer={<div className="wizard-foot">
         <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
-        {step > 1 && (
+        {!isEdit && step > 1 && (
           <button type="button" className="btn btn-ghost" onClick={() => setStep((s) => Math.max(1, s - 1))}>
             <ChevronLeft size={15} /> Back
           </button>
         )}
         <span className="wizard-foot-spacer" />
-        <span className="wizard-foot-total">
-          <span className="muted small">Total Scheme Value</span>
-          <strong>{inr2(valueCalcs.scheme_value)}</strong>
-        </span>
-        {step < 3 ? (
+        {!isEdit && (
+          <span className="wizard-foot-total">
+            <span className="muted small">Total Scheme Value</span>
+            <strong>{inr2(valueCalcs.scheme_value)}</strong>
+          </span>
+        )}
+        {isEdit ? (
+          <button type="button" className="btn btn-primary" onClick={requestSave} disabled={busy || !!extractBusy}>
+            {busy ? <Spinner size={15} /> : 'Save changes'}
+          </button>
+        ) : step < 3 ? (
           <button type="button" className="btn btn-primary" onClick={goNext} disabled={!!extractBusy}>
             {step === 1 ? 'Next: Material / Service' : 'Next: Materials & Cost'}
           </button>
         ) : (
           <button type="button" className="btn btn-primary" onClick={requestSave} disabled={busy || !!extractBusy}>
-            {busy ? <Spinner size={15} /> : initial ? 'Save changes' : 'Save order'}
+            {busy ? <Spinner size={15} /> : 'Save order'}
           </button>
         )}
       </div>}>
-      <nav className="wizard-steps" aria-label="Create work order steps">
-        {WIZARD_STEPS.map((s) => {
+      <nav className="wizard-steps" aria-label={isEdit ? 'Edit work order step' : 'Create work order steps'}>
+        {(isEdit ? WIZARD_STEPS.slice(0, 1) : WIZARD_STEPS).map((s) => {
           const done = s.n < step
           const active = s.n === step
           return (
             <button key={s.n} type="button"
               className={`wizard-step${active ? ' active' : ''}${done ? ' done' : ''}${stepError(s.n) ? ' has-error' : ''}`}
-              onClick={() => { if (s.n < step) setStep(s.n); else if (s.n === step + 1) goNext() }}
+              onClick={() => { if (isEdit) return; if (s.n < step) setStep(s.n); else if (s.n === step + 1) goNext() }}
               aria-current={active ? 'step' : undefined}>
               <span className="wizard-step-num">{done ? <CheckCircle2 size={15} /> : s.n}</span>
               <span className="wizard-step-text">
-                <small>Step {s.n}</small>
+                <small>{isEdit ? 'Details' : `Step ${s.n}`}</small>
                 <strong>{s.label}</strong>
               </span>
             </button>
@@ -817,7 +832,9 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
         <div className="order-sheet-head">
           <div>
             <h4>Work Order Details</h4>
-            <p>Order number is generated automatically. Enter the site, values and dates, then continue to the material tables.</p>
+            <p>{isEdit
+              ? 'Update work order details here. Material / Service and Description of Material tables are edited from the Order Detail page.'
+              : 'Order number is generated automatically. Enter the site, values and dates, then continue to the material tables.'}</p>
           </div>
         </div>
         {!isEdit && (
@@ -1040,7 +1057,7 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
       </div>
       </section>
       )}
-      {step === 2 && (
+      {!isEdit && step === 2 && (
       <div className="wizard-panel">
       <ExcelSheetSection
         title="Material / Service Details"
@@ -1074,7 +1091,7 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
       </div>
       </div>
       )}
-      {step === 3 && (
+      {!isEdit && step === 3 && (
       <div className="wizard-panel">
       <ExcelSheetSection
         title="Description of Material & Cost Summary"

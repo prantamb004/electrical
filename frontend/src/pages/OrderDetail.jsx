@@ -17,7 +17,7 @@ import FileUpload from '../components/FileUpload'
 import PersonAvatar from '../components/PersonAvatar'
 import { useSettings } from '../settings'
 import { inr, inr2, fmtDate, todayISO, statusTone, isOverdue, fileSize, siteLabel } from '../utils'
-import { previewExtractJob, emptySheet, SheetGrid, rowsFromGrid, gridFromMappedRows, numericRowsFromGrid, SundryChargesFooter, parseSundryPercent, applyAmountCalcs, assetIdsFromCell, assetIdsIssue, requiredAssetCount } from './OrderExtract'
+import { previewExtractJob, emptySheet, SheetGrid, rowsFromGrid, gridFromMappedRows, numericRowsFromGrid, SundryChargesFooter, parseSundryPercent, applyAmountCalcs, orderValueCalcs, assetIdsFromCell, assetIdsIssue, requiredAssetCount } from './OrderExtract'
 import { useAuth } from '../auth'
 
 const RETURN_CATEGORY_OPTIONS = ['Scrap', 'Damaged Material', 'Recovered Material', 'Unused Material', 'Other']
@@ -1712,9 +1712,30 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn, section =
     } catch (e) { setError(e.message) } finally { setBusy(false) }
   }
 
+  const svcGridForCalc = svcEdit ? applyLineCalcs(svcGrid) : gridFromMappedRows(serviceRows, 'service')
+  const descGridForCalc = descEdit ? applyLineCalcs(descGrid) : gridFromMappedRows(descRows, 'description')
+  const valueCalcs = svcEdit || descEdit
+    ? orderValueCalcs(svcGridForCalc, descGridForCalc, {
+      sundryPercent: order?.sundry_charges_percent,
+      supervisionPercent: order?.supervision_charges_percent,
+      cessPercent: order?.cess_percent,
+    })
+    : (() => {
+      const c = order?.scheme_calc || {}
+      return {
+        labour_value: c.material_service_total ?? order?.labour_value ?? 0,
+        tax_amount: c.tax_amount ?? order?.tax_amount ?? 0,
+        supervision_amount: c.supervision_charges_amount ?? 0,
+        cess_amount: c.cess_amount ?? 0,
+        material_cost: c.material_cost ?? 0,
+        scheme_value: c.scheme_value ?? order?.scheme_value ?? 0,
+      }
+    })()
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginBottom: 16 }}>
       {section !== 'description' && (
+      <>
       <EditableSheetCard
         title="Material / Service Details"
         count={`${serviceRows.length} row${serviceRows.length === 1 ? '' : 's'}`}
@@ -1766,6 +1787,49 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn, section =
           </div>
         )}
       </EditableSheetCard>
+      <Card className="od-scheme-calc-card labour-tax-calc">
+        <div className="card-head">
+          <h3>Labour Value &amp; Tax Calculation</h3>
+          <span className="muted small">Calculated from Material / Service Details</span>
+        </div>
+        <div className="card-body" style={{ paddingTop: 12 }}>
+          <div className="scheme-calc">
+            <div className="form-grid cols-2">
+              <div className="reg-edit-static">
+                <span>Labour Value (₹)</span>
+                <strong>{inr2(valueCalcs.labour_value)}</strong>
+                <em className="reg-edit-preview">Sum of Material / Service Details amounts</em>
+              </div>
+              <div className="reg-edit-static">
+                <span>GST @ 18% on Labour (₹)</span>
+                <strong>{inr2(valueCalcs.tax_amount)}</strong>
+                <em className="reg-edit-preview">Fixed 18% on Labour Value</em>
+              </div>
+              <div className="reg-edit-static">
+                <span>Supervision @ {order?.supervision_charges_percent ?? 0}% (₹)</span>
+                <strong>{inr2(valueCalcs.supervision_amount)}</strong>
+                <em className="reg-edit-preview">On Material + Labour</em>
+              </div>
+              <div className="reg-edit-static">
+                <span>Cess @ {order?.cess_percent ?? 0}% (₹)</span>
+                <strong>{inr2(valueCalcs.cess_amount)}</strong>
+                <em className="reg-edit-preview">On Material + Labour + Supervision</em>
+              </div>
+              <div className="reg-edit-static">
+                <span>Material Cost (₹)</span>
+                <strong>{inr2(valueCalcs.material_cost)}</strong>
+                <em className="reg-edit-preview">Description of Material incl. {order?.sundry_charges_percent ?? 0}% sundry charges</em>
+              </div>
+              <div className="reg-edit-static">
+                <span>Total Scheme Value (₹)</span>
+                <strong>{inr2(valueCalcs.scheme_value)}</strong>
+                <em className="reg-edit-preview">Material + Labour + Supervision + Cess + GST</em>
+              </div>
+            </div>
+          </div>
+        </div>
+      </Card>
+      </>
       )}
       {section !== 'service' && (
       <EditableSheetCard
