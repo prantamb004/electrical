@@ -1299,7 +1299,13 @@ function orderSearchText(o, reg) {
   ].filter(Boolean).join(' ').toLowerCase()
 }
 
+function orderNumberSortValue(value) {
+  const match = String(value || '').match(/(\d+)\s*$/)
+  return match ? Number(match[1]) : -1
+}
+
 function registerSortValue(o, reg, key) {
+  if (key === 'order_number') return orderNumberSortValue(reg.order_number || o.order_number)
   if (key === 'labour') return Number(reg.labour) || 0
   if (COLUMN_BY_KEY[key]) return String(reg[key] || '')
   if (key === 'scheme_value' || key === 'labour_value') return Number(o[key]) || 0
@@ -1551,17 +1557,16 @@ function RegisterGrid({ items, columns, density, sort, onSort, onOpen, onEdit, o
               const active = sort.key === col.key
               const sticky = stickyMeta[col.key]
               const stickyClass = sticky ? `reg-sticky ${sticky.last ? 'reg-sticky-last' : ''}` : ''
-              const sortable = col.key !== 'order_number'
               return (
                 <th key={col.key} style={{ ...groupVars(group), ...(sticky ? { left: sticky.left } : {}) }}
-                  className={`reg-col-th ${stickyClass} ${active && sortable ? 'sorted' : ''} ${sortable ? 'reg-sortable' : ''}`}
+                  className={`reg-col-th ${stickyClass} ${active ? 'sorted' : ''} reg-sortable`}
                   data-col={col.key}
-                  onClick={() => sortable && onSort(col.key)} title={sortable ? `Sort by ${col.label}` : col.label}>
+                  onClick={() => onSort(col.key)} title={`Sort by ${col.label}`}>
                   <span className="reg-col-label">
                     {col.label}
-                    {sortable && (active
+                    {active
                       ? <ChevronUp size={11} className={sort.dir === 'asc' ? 'reg-sort-arrow asc' : 'reg-sort-arrow'} />
-                      : <ArrowUpDown size={10} className="reg-sort-idle" />)}
+                      : <ArrowUpDown size={10} className="reg-sort-idle" />}
                   </span>
                 </th>
               )
@@ -2215,7 +2220,7 @@ export default function Orders() {
   const filterPanelRef = useRef(null)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
-  const [sort, setSort] = useState({ key: 'order_date', dir: 'desc' })
+  const [sort, setSort] = useState({ key: 'order_number', dir: 'desc' })
   const [view, setViewState] = useState(() => (readStored(VIEW_STORAGE_KEY, 'smart') === 'excel' ? 'excel' : 'smart'))
   const [columns, setColumns] = useState(() => normalizeColumns(readStored(COLUMNS_STORAGE_KEY, ALL_COLUMN_KEYS)))
   const [density, setDensityState] = useState(() => (readStored(DENSITY_STORAGE_KEY, 'comfortable') === 'compact' ? 'compact' : 'comfortable'))
