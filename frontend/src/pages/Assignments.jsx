@@ -15,6 +15,7 @@ import {
   inr, fmtDate, statusTone, isOverdue, todayISO, siteLabel, assignmentType,
 } from '../utils'
 import { OrgSiteFilters } from '../components/OrgSiteFields'
+import DateInput from '../components/DateInput'
 
 const STATUSES = ['Not Started', 'In Progress', 'On Hold', 'Completed', 'Cancelled']
 const PAY_METHODS = ['Cash', 'UPI', 'Bank Transfer', 'Cheque']
@@ -92,8 +93,8 @@ export function PaymentModal({ open, onClose, assignment, mode, busy, onSave }) 
             onChange={(e) => setForm({ ...form, amount: e.target.value })} />
         </Field>
         <Field label="Payment date" required>
-          <input type="date" className="input" value={form.payment_date}
-            onChange={(e) => setForm({ ...form, payment_date: e.target.value })} />
+          <DateInput className="input" value={form.payment_date}
+            onChange={(_v) => setForm({ ...form, payment_date: _v })} />
         </Field>
         <Field label="Payment method">
           <select className="select" value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })}>
@@ -317,13 +318,13 @@ export default function Assignments() {
           </select>
           <label className="filter-date">
             <span>From date</span>
-            <input type="date" className="input" value={draft.from_date}
-              onChange={(e) => setDraft({ ...draft, from_date: e.target.value })} />
+            <DateInput className="input" value={draft.from_date}
+              onChange={(_v) => setDraft({ ...draft, from_date: _v })} />
           </label>
           <label className="filter-date">
             <span>To date</span>
-            <input type="date" className="input" value={draft.to_date}
-              onChange={(e) => setDraft({ ...draft, to_date: e.target.value })} />
+            <DateInput className="input" value={draft.to_date}
+              onChange={(_v) => setDraft({ ...draft, to_date: _v })} />
           </label>
           <button className={`btn btn-sm ${draft.overdue === '1' ? 'btn-danger-soft' : 'btn-ghost'}`}
             onClick={() => setDraft({ ...draft, overdue: draft.overdue === '1' ? '' : '1' })}>

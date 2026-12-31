@@ -6,14 +6,83 @@ export const inr2 = (v) =>
 
 export const num = (v) => new Intl.NumberFormat('en-IN').format(Number(v) || 0)
 
-export const fmtDate = (iso) => {
-  if (!iso) return '—'
-  const d = new Date(`${iso}T00:00:00`)
-  if (Number.isNaN(d.getTime())) return iso
-  const dd = String(d.getDate()).padStart(2, '0')
-  const mm = String(d.getMonth() + 1).padStart(2, '0')
-  return `${dd}-${mm}-${d.getFullYear()}`
+const pad2 = (n) => String(n).padStart(2, '0')
+
+const isoFromParts = (year, month, day) => {
+  const y = Number(year)
+  const m = Number(month)
+  const d = Number(day)
+  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return ''
+  const dt = new Date(y, m - 1, d)
+  if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return ''
+  return `${y}-${pad2(m)}-${pad2(d)}`
 }
+
+export const isoFromDate = (date) => (
+  date instanceof Date && !Number.isNaN(date.getTime())
+    ? `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+    : ''
+)
+
+export const formatDateDDMMYYYY = (value) => {
+  if (value === null || value === undefined || value === '') return ''
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return ''
+    return `${pad2(value.getDate())}-${pad2(value.getMonth() + 1)}-${value.getFullYear()}`
+  }
+  const text = String(value).trim()
+  if (!text) return ''
+  let iso = ''
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})(?:[T ].*)?$/.exec(text)
+  if (isoMatch) {
+    iso = isoFromParts(isoMatch[1], isoMatch[2], isoMatch[3])
+  } else {
+    const dmyMatch = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/.exec(text)
+    if (dmyMatch) iso = isoFromParts(dmyMatch[3], dmyMatch[2], dmyMatch[1])
+    else if (/^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$/.test(text)) {
+      const parts = text.split(/[-/.]/)
+      iso = isoFromParts(parts[0], parts[1], parts[2])
+    }
+  }
+  if (!iso) return text
+  const [y, m, d] = iso.split('-')
+  return `${d}-${m}-${y}`
+}
+
+export const parseDDMMYYYYToISO = (str) => {
+  if (str === null || str === undefined) return ''
+  const text = String(str).trim()
+  if (!text) return ''
+  const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(text)
+  if (isoMatch) return isoFromParts(isoMatch[1], isoMatch[2], isoMatch[3])
+  const match = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/.exec(text)
+  if (!match) return ''
+  return isoFromParts(match[3], match[2], match[1])
+}
+
+export const isValidDDMMYYYY = (str) => parseDDMMYYYYToISO(str) !== ''
+
+const dateParts = (value) => {
+  const iso = value instanceof Date ? isoFromDate(value) : parseDDMMYYYYToISO(value)
+  if (!iso) return null
+  const [y, m, d] = iso.split('-').map(Number)
+  return { iso, y, m, d }
+}
+
+export const maskDateInput = (raw) => {
+  const digits = String(raw ?? '').replace(/\D/g, '').slice(0, 8)
+  if (digits.length <= 2) return digits
+  if (digits.length <= 4) return `${digits.slice(0, 2)}-${digits.slice(2)}`
+  return `${digits.slice(0, 2)}-${digits.slice(2, 4)}-${digits.slice(4)}`
+}
+
+export const fmtDate = (iso) => {
+  if (iso === null || iso === undefined || iso === '') return '—'
+  const formatted = formatDateDDMMYYYY(iso)
+  return formatted || '—'
+}
+
+export const formatDateInputValue = (value) => formatDateDDMMYYYY(value)
 
 export const fmtDateTime = (iso) => {
   if (!iso) return '—'

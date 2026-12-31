@@ -20,6 +20,7 @@ import {
   inr, inr2, fmtDate, fmtDateTime, statusTone, isOverdue, fileSize, siteLabel, assignmentType, todayISO,
 } from '../utils'
 import { consolidateLots, findLot, lotValue, matchingLots, remainingOnLot, sourceDisplayName, sourceTone } from '../inventory'
+import DateInput from '../components/DateInput'
 
 const blankMaterial = {
   name: '', material_code: '', category: 'Electrical', specification: '', qty_required: '', unit: 'piece',
@@ -738,7 +739,7 @@ function ExpenseModal({ open, onClose, initial, meta, busy, onSave }) {
       {error && <div className="alert alert-danger mb-16">{error}</div>}
       <div className="form-grid">
         <Field label="Expense date" required>
-          <input type="date" className="input" value={form.expense_date} onChange={(e) => set('expense_date', e.target.value)} />
+          <DateInput className="input" value={form.expense_date} onChange={(_v) => set('expense_date', _v)} />
         </Field>
         <Field label="Category">
           <select className="select" value={form.category} onChange={(e) => set('category', e.target.value)}>

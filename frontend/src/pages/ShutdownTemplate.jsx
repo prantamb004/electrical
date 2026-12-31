@@ -9,6 +9,7 @@ import {
 } from '../api'
 import { useToast } from '../components/Toast'
 import { Badge, Card, Field, Loading, Modal, Spinner, Tabs } from '../components/ui'
+import DateInput from '../components/DateInput'
 
 const DRAFT_KEY = 'sep_shutdown_template_draft_v1'
 
@@ -589,12 +590,9 @@ export default function ShutdownTemplate() {
             <div className="card-body">
               <div className="form-grid shutdown-main-grid">
                 <Field label="Shutdown Date">
-                  <input
-                    type="date"
-                    className="input"
+                  <DateInput className="input"
                     value={document.date_of_works || ''}
-                    onChange={(e) => setField('date_of_works', e.target.value)}
-                  />
+                    onChange={(_v) => setField('date_of_works', _v)} />
                 </Field>
                 <Field label="Start Time">
                   <input

@@ -8,6 +8,7 @@ import {
 } from '../components/ui'
 import { inr, inr2, fmtDate, todayISO } from '../utils'
 import { emptySheet, SheetGrid, rowsFromGrid, gridFromMappedRows } from './OrderExtract'
+import DateInput from '../components/DateInput'
 
 function parseSheetNum(v) {
   if (v == null || v === '') return null
@@ -266,7 +267,7 @@ export default function MaterialUsage() {
             {error && <div className="alert alert-danger mb-16">{error}</div>}
             <div className="form-grid" style={{ marginBottom: 12 }}>
               <Field label="Purchased date" required>
-                <input type="date" className="input" value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} />
+                <DateInput className="input" value={purchaseDate} onChange={(_v) => setPurchaseDate(_v)} />
               </Field>
               <Field label="Purchased Invoice No" hint="Auto-generated if left as suggested">
                 <input className="input" value={refNumber} onChange={(e) => setRefNumber(e.target.value)} placeholder="PUR-0001" />
@@ -319,8 +320,8 @@ export default function MaterialUsage() {
         <div className="toolbar">
           <SearchBox value={search} onChange={setSearch} placeholder="Search code, description, reference..." />
           <input className="input" style={{ width: 180 }} value={purchaseNumber} onChange={(e) => setPurchaseNumber(e.target.value)} placeholder="Purchased Invoice No" title="Purchased Invoice No" />
-          <input type="date" className="input" style={{ width: 148 }} value={fromDate} onChange={(e) => setFromDate(e.target.value)} title="Purchased date from" />
-          <input type="date" className="input" style={{ width: 148 }} value={toDate} onChange={(e) => setToDate(e.target.value)} title="Purchased date to" />
+          <DateInput className="input" style={{ width: 148 }} value={fromDate} onChange={(_v) => setFromDate(_v)} title="Purchased date from" />
+          <DateInput className="input" style={{ width: 148 }} value={toDate} onChange={(_v) => setToDate(_v)} title="Purchased date to" />
           <button className="btn btn-ghost btn-sm" onClick={() => { setSearch(''); setPurchaseNumber(''); setFromDate(''); setToDate('') }}>Clear</button>
         </div>
         {loading ? <Loading label="Loading purchases..." /> : (

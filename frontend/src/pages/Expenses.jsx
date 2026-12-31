@@ -12,6 +12,7 @@ import {
 } from '../components/ui'
 import { inr, fmtDate, todayISO, monthStart, statusTone, siteLabel } from '../utils'
 import { OrgSiteFilters } from '../components/OrgSiteFields'
+import DateInput from '../components/DateInput'
 
 const CATEGORIES = ['Labour', 'Material', 'Transportation', 'Equipment Rental', 'Tools', 'Food & Accommodation', 'Miscellaneous']
 const METHODS = ['Cash', 'UPI', 'Bank Transfer', 'Cheque', 'Credit']
@@ -183,8 +184,8 @@ export default function Expenses() {
             <option value="">All payment methods</option>
             {METHODS.map((m) => <option key={m}>{m}</option>)}
           </select>
-          <input type="date" className="input" style={{ width: 148 }} value={fromDate} onChange={(e) => setFromDate(e.target.value)} title="From date" />
-          <input type="date" className="input" style={{ width: 148 }} value={toDate} onChange={(e) => setToDate(e.target.value)} title="To date" />
+          <DateInput className="input" style={{ width: 148 }} value={fromDate} onChange={(_v) => setFromDate(_v)} title="From date" />
+          <DateInput className="input" style={{ width: 148 }} value={toDate} onChange={(_v) => setToDate(_v)} title="To date" />
           <button className="btn btn-ghost btn-sm" onClick={clearFilters}>Clear</button>
           <button className="btn btn-ghost btn-sm" onClick={() => { setFromDate(monthStart()); setToDate(todayISO()) }}>This month</button>
         </div>
@@ -259,8 +260,8 @@ export default function Expenses() {
         {form && (
           <div className="form-grid cols-3">
             <Field label="Expense date" required error={errors.expense_date}>
-              <input type="date" className={`input ${errors.expense_date ? 'invalid' : ''}`} value={form.expense_date}
-                onChange={(e) => setForm({ ...form, expense_date: e.target.value })} />
+              <DateInput className={`input ${errors.expense_date ? 'invalid' : ''}`} value={form.expense_date}
+                onChange={(_v) => setForm({ ...form, expense_date: _v })} />
             </Field>
             <Field label="Category">
               <select className="select" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>

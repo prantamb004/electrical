@@ -5,6 +5,7 @@ import { useToast } from '../components/Toast'
 import { Card, Badge, Loading, SearchBox, Empty, Spinner, Modal, Field } from '../components/ui'
 import PersonAvatar from '../components/PersonAvatar'
 import { fmtDate, todayISO, salaryTypeLabel, inr } from '../utils'
+import DateInput from '../components/DateInput'
 
 const CATEGORIES = ['Skilled', 'Unskilled', 'Supervisor', 'Other']
 const STANDARD_HOURS = 8
@@ -358,7 +359,7 @@ export default function Attendance() {
         <div className="page-actions">
           <label className="filter-date">
             <span>Work date</span>
-            <input type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} />
+            <DateInput className="input" value={date} onChange={(_v) => setDate(_v)} />
           </label>
           <button className="btn btn-primary" onClick={save} disabled={locked || busy || savingIds.length}>
             {busy ? <Spinner size={15} /> : <Save size={15} />} Save attendance

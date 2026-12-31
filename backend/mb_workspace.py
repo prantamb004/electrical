@@ -184,7 +184,7 @@ def _dot_date(value):
     if value in (None, ""):
         return ""
     if hasattr(value, "strftime"):
-        return value.strftime("%d.%m.%Y")
+        return value.strftime("%d-%m-%Y")
     return str(value)
 
 
@@ -199,7 +199,7 @@ def resolve_header_fields(order, payload, helpers):
         except Exception:  # noqa: BLE001
             resolved["invoice_no"] = ""
     if not resolved.get("invoice_date"):
-        resolved["invoice_date"] = today.strftime("%d.%m.%Y")
+        resolved["invoice_date"] = today.strftime("%d-%m-%Y")
     resolved["invoice_date_iso"] = today.isoformat()
     # Sub-division defaults to the supply/site unit name.
     if not resolved.get("sub_division"):

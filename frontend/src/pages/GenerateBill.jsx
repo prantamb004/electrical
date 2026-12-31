@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import {
   ArrowRight, Building2, CalendarClock, Check, ChevronDown, Copy, Download,
-  AlertTriangle, Eye, FileSpreadsheet, FileText, Hash, Lock, MapPin, Pencil, Receipt, Search, Trash2, User, X,
+  AlertTriangle, Eye, FileSpreadsheet, FileText, Hash, Lock, MapPin, Pencil, Printer, Receipt, Search, Trash2, User, X,
 } from 'lucide-react'
 import {
   api,
@@ -15,6 +15,9 @@ import {
   downloadCertificatePdf,
   downloadDetailsOfMeasurementPdf,
   downloadTaxInvoicePdf,
+  getBillingReadiness,
+  fetchBillPackBlob,
+  downloadBillPack,
 } from '../api'
 import { useToast } from '../components/Toast'
 import { useSettings } from '../settings'
@@ -27,6 +30,7 @@ import AbstractEditorModal from '../components/AbstractEditorModal'
 import DeclarationEditorModal from '../components/DeclarationEditorModal'
 import CertificateEditorModal from '../components/CertificateEditorModal'
 import MeasurementEditorModal from '../components/MeasurementEditorModal'
+import DateInput from '../components/DateInput'
 
 const DOCUMENTS = [
   {
@@ -78,6 +82,17 @@ const DOCUMENTS = [
     path: (id) => `/orders/${id}/download-declaration`,
     run: downloadDeclarationPdf,
   },
+]
+
+const BILL_PACK_DOCS = [
+  { key: 'tax_invoice', label: 'Tax Invoice' },
+  { key: 'mb', label: 'MB Bill' },
+  { key: 'details', label: 'Details of Measurement' },
+  { key: 'mcs', label: 'MCS' },
+  { key: 'smb', label: 'SMB' },
+  { key: 'abstract', label: 'Abstract' },
+  { key: 'certificate', label: 'Certificate' },
+  { key: 'declaration', label: 'Supervisor Declaration' },
 ]
 
 export default function GenerateBill() {
@@ -136,6 +151,13 @@ export default function GenerateBill() {
   const [letterheadWarning, setLetterheadWarning] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const invoiceCardRef = useRef(null)
+  const navigate = useNavigate()
+  const [readiness, setReadiness] = useState(null)
+  const [readinessLoading, setReadinessLoading] = useState(false)
+  const [packOpen, setPackOpen] = useState(false)
+  const [packDocs, setPackDocs] = useState(() => Object.fromEntries(BILL_PACK_DOCS.map((d) => [d.key, true])))
+  const [packBusy, setPackBusy] = useState('')
+  const packRef = useRef(null)
 
   const setInv = (k, v) => setInvoiceForm((s) => ({ ...s, [k]: v }))
 
@@ -209,6 +231,86 @@ export default function GenerateBill() {
   useEffect(() => () => {
     if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
   }, [])
+
+  useEffect(() => {
+    if (!order?.id) {
+      setReadiness(null)
+      return undefined
+    }
+    let cancelled = false
+    setReadinessLoading(true)
+    getBillingReadiness(order.id)
+      .then((data) => { if (!cancelled) setReadiness(data) })
+      .catch(() => { if (!cancelled) setReadiness(null) })
+      .finally(() => { if (!cancelled) setReadinessLoading(false) })
+    return () => { cancelled = true }
+  }, [order?.id])
+
+  useEffect(() => {
+    if (!packOpen) return undefined
+    const onDown = (e) => {
+      if (packRef.current && !packRef.current.contains(e.target)) setPackOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [packOpen])
+
+  const refreshReadiness = async (orderId) => {
+    if (!orderId) return
+    try {
+      setReadiness(await getBillingReadiness(orderId))
+    } catch { /* ignore readiness refresh errors */ }
+  }
+
+  const selectedPackDocs = () => BILL_PACK_DOCS.filter((d) => packDocs[d.key]).map((d) => d.key)
+
+  const downloadPack = async () => {
+    if (!order) return
+    const docs = selectedPackDocs()
+    if (!docs.length) {
+      toast.error('Select at least one document for the bill pack.')
+      return
+    }
+    setPackBusy('download')
+    try {
+      await downloadBillPack(order.id, docs)
+      toast.success('Bill pack downloaded')
+    } catch (e) {
+      toast.error(e.message)
+    } finally {
+      setPackBusy('')
+    }
+  }
+
+  const printPack = async () => {
+    if (!order) return
+    const docs = selectedPackDocs()
+    if (!docs.length) {
+      toast.error('Select at least one document for the bill pack.')
+      return
+    }
+    setPackBusy('print')
+    try {
+      const { blob } = await fetchBillPackBlob(order.id, docs)
+      const url = URL.createObjectURL(blob)
+      const win = window.open(url, '_blank')
+      if (!win) toast.error('Popup blocked. Allow popups to print the bill pack.')
+      setTimeout(() => URL.revokeObjectURL(url), 60000)
+    } catch (e) {
+      toast.error(e.message)
+    } finally {
+      setPackBusy('')
+    }
+  }
+
+  const goReadiness = (pill) => {
+    if (!order) return
+    if (pill.action === 'tax-invoice') {
+      invoiceCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      return
+    }
+    navigate(pill.href || `/orders/${order.id}`)
+  }
 
   const selectedOrder = useMemo(
     () => orders.find((o) => String(o.id) === String(selectedId)) || null,
@@ -372,8 +474,8 @@ export default function GenerateBill() {
     if (!value) return ''
     const text = String(value).trim()
     if (/^\d{4}-\d{2}-\d{2}/.test(text)) return text.slice(0, 10)
-    const m = text.match(/^(\d{2})[.\-/](\d{2})[.\-/](\d{4})$/)
-    return m ? `${m[3]}-${m[2]}-${m[1]}` : ''
+    const m = text.match(/^(\d{1,2})[.\-/](\d{1,2})[.\-/](\d{4})$/)
+    return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : ''
   }
 
   const applyInvoiceToForm = (inv) => {
@@ -554,6 +656,7 @@ export default function GenerateBill() {
       setIsSubmitting(false)
       setBusy('')
     }
+    await refreshReadiness(order.id)
     await downloadTaxInvoicePdf(row.id, row.invoice_number)
   }
 
@@ -582,7 +685,10 @@ export default function GenerateBill() {
       if (editingInvoice && editingInvoice.id === row.id) setEditingInvoice(null)
       if (invoiceDraft && invoiceDraft.id === row.id) setInvoiceDraft(null)
       toast.success(`Invoice ${row.invoice_number} deleted`)
-      if (order) await loadInvoices(order.id)
+      if (order) {
+        await loadInvoices(order.id)
+        await refreshReadiness(order.id)
+      }
     } catch (e) {
       toast.error(e.message)
     } finally {
@@ -783,6 +889,56 @@ export default function GenerateBill() {
             </div>
           </Card>
 
+          <Card className="mt-16 bill-readiness-card">
+            <div className="card-body bill-readiness-body">
+              <div className="bill-readiness-head">
+                <div>
+                  <h3>Pre-Billing Readiness</h3>
+                  <p className="small muted">Quick checks before issuing the bill. These never block downloads.</p>
+                </div>
+                {readiness ? (
+                  <span
+                    className={`readiness-note ${readiness.attention_count ? 'has-attention' : 'all-ready'}`}
+                    title={readiness.attention_count
+                      ? readiness.pills.filter((p) => p.status !== 'ok').map((p) => `${p.label}: ${p.detail}`).join('\n')
+                      : 'All readiness checks passed'}
+                    aria-label={readiness.attention_count
+                      ? `${readiness.attention_count} readiness checks need attention`
+                      : 'All readiness checks passed'}
+                  >
+                    {readiness.attention_count ? <AlertTriangle size={14} /> : <Check size={14} />}
+                    {readiness.attention_count
+                      ? `${readiness.attention_count} readiness check${readiness.attention_count === 1 ? '' : 's'} need${readiness.attention_count === 1 ? 's' : ''} attention`
+                      : 'All checks ready'}
+                  </span>
+                ) : null}
+              </div>
+              <div className="readiness-pills">
+                {readinessLoading && !readiness ? (
+                  <span className="small muted"><Spinner size={14} /> Checking readiness...</span>
+                ) : (readiness?.pills || []).map((pill) => {
+                  const Icon = pill.status === 'ok' ? Check : (pill.status === 'neutral' ? FileText : AlertTriangle)
+                  return (
+                    <button
+                      type="button"
+                      key={pill.key}
+                      className={`readiness-pill ${pill.status}`}
+                      onClick={() => goReadiness(pill)}
+                      title={pill.detail}
+                      aria-label={`${pill.label}: ${pill.detail}`}
+                    >
+                      <span className="readiness-pill-icon"><Icon size={14} /></span>
+                      <span className="readiness-pill-text">
+                        <strong>{pill.label}</strong>
+                        <small>{pill.detail}</small>
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          </Card>
+
           <Card className="mt-16" ref={invoiceCardRef}>
             <div className="card-head">
               <div style={{ display: 'flex', gap: 9, alignItems: 'center' }}>
@@ -821,29 +977,29 @@ export default function GenerateBill() {
               ) : null}
               <div className="form-grid">
                 <Field label="Invoice date" required hint={editingInvoice ? 'Original issue date is preserved on update' : undefined}>
-                  <input type="date" className="input" value={invoiceForm.invoice_date} disabled={!!editingInvoice}
-                    onChange={(e) => setInv('invoice_date', e.target.value)} />
+                  <DateInput className="input" value={invoiceForm.invoice_date} disabled={!!editingInvoice}
+                    onChange={(_v) => setInv('invoice_date', _v)} />
                 </Field>
                 <Field label="LOI No.">
                   <input className="input" value={invoiceForm.loi_number} onChange={(e) => setInv('loi_number', e.target.value)} />
                 </Field>
                 <Field label="LOI Date">
-                  <input type="date" className="input" value={invoiceForm.loi_date} onChange={(e) => setInv('loi_date', e.target.value)} />
+                  <DateInput className="input" value={invoiceForm.loi_date} onChange={(_v) => setInv('loi_date', _v)} />
                 </Field>
                 <Field label="Memo Date">
-                  <input type="date" className="input" value={invoiceForm.memo_date} onChange={(e) => setInv('memo_date', e.target.value)} />
+                  <DateInput className="input" value={invoiceForm.memo_date} onChange={(_v) => setInv('memo_date', _v)} />
                 </Field>
                 <Field label="Way Bill No.">
                   <input className="input" value={invoiceForm.way_bill_no} onChange={(e) => setInv('way_bill_no', e.target.value)} placeholder="Optional" />
                 </Field>
                 <Field label="Way Bill Date">
-                  <input type="date" className="input" value={invoiceForm.way_bill_date} onChange={(e) => setInv('way_bill_date', e.target.value)} />
+                  <DateInput className="input" value={invoiceForm.way_bill_date} onChange={(_v) => setInv('way_bill_date', _v)} />
                 </Field>
                 <Field label="Challan No.">
                   <input className="input" value={invoiceForm.challan_no} onChange={(e) => setInv('challan_no', e.target.value)} placeholder="Optional" />
                 </Field>
                 <Field label="Challan Date">
-                  <input type="date" className="input" value={invoiceForm.challan_date} onChange={(e) => setInv('challan_date', e.target.value)} />
+                  <DateInput className="input" value={invoiceForm.challan_date} onChange={(_v) => setInv('challan_date', _v)} />
                 </Field>
                 <Field label="Subject" className="span-2">
                   <textarea className="textarea" style={{ minHeight: 56 }} value={invoiceForm.subject} onChange={(e) => setInv('subject', e.target.value)} />
@@ -955,6 +1111,47 @@ export default function GenerateBill() {
             </div>
           </Card>
 
+          <div className="bill-pack-bar mt-16" ref={packRef}>
+            <div className="bill-pack-info">
+              <span className="bill-pack-icon"><FileText size={17} /></span>
+              <div>
+                <h3>Bill Pack</h3>
+                <p className="small muted">Merge selected documents into one PDF in official order. All documents are included by default.</p>
+              </div>
+            </div>
+            <div className="bill-pack-controls">
+              <button type="button" className="btn btn-ghost" onClick={() => setPackOpen((v) => !v)}
+                aria-expanded={packOpen} aria-controls="bill-pack-docs">
+                <FileText size={15} /> Documents ({BILL_PACK_DOCS.filter((d) => packDocs[d.key]).length}/{BILL_PACK_DOCS.length}) <ChevronDown size={14} />
+              </button>
+              <button type="button" className="btn btn-primary" onClick={downloadPack} disabled={!!packBusy}>
+                {packBusy === 'download' ? <Spinner size={15} /> : <Download size={15} />} Download Full Bill Pack
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={printPack} disabled={!!packBusy}>
+                {packBusy === 'print' ? <Spinner size={15} /> : <Printer size={15} />} Print Pack
+              </button>
+            </div>
+            {packOpen && (
+              <div className="bill-pack-pop" id="bill-pack-docs" role="dialog" aria-label="Select bill pack documents">
+                <div className="bill-pack-pop-head">
+                  <strong>Documents in pack</strong>
+                  <button type="button" className="bill-pack-link"
+                    onClick={() => setPackDocs(Object.fromEntries(BILL_PACK_DOCS.map((d) => [d.key, true])))}>
+                    Select all
+                  </button>
+                </div>
+                {BILL_PACK_DOCS.map((doc) => (
+                  <label className="bill-pack-check" key={doc.key}>
+                    <input type="checkbox" checked={!!packDocs[doc.key]}
+                      onChange={(e) => setPackDocs((prev) => ({ ...prev, [doc.key]: e.target.checked }))} />
+                    <span>{doc.label}</span>
+                  </label>
+                ))}
+                <p className="bill-pack-pop-foot small muted">Checked documents are merged in the order shown above.</p>
+              </div>
+            )}
+          </div>
+
           <div className="grid-3 mt-16">
             {DOCUMENTS.map((doc) => {
               const isMb = doc.key === 'mb'
@@ -967,7 +1164,7 @@ export default function GenerateBill() {
               return (
                 <Card
                   key={doc.key}
-                  className={isWorkspace ? 'mb-bill-card' : ''}
+                  className={`bill-doc-card${isWorkspace ? ' mb-bill-card' : ''}`}
                   role={isWorkspace ? 'button' : undefined}
                   tabIndex={isWorkspace ? 0 : undefined}
                   onClick={isWorkspace ? openWorkspace : undefined}
@@ -978,15 +1175,12 @@ export default function GenerateBill() {
                     }
                   } : undefined}
                 >
-                  <div className="card-body">
-                    <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
-                      <span className="stat-icon" style={{ width: 38, height: 38, flexBasis: 38 }}>
+                  <div className="card-body bill-doc-card-body">
+                    <div className="bill-doc-card-head">
+                      <span className="stat-icon bill-doc-icon">
                         {doc.key === 'mcs' ? <FileSpreadsheet size={18} /> : <FileText size={18} />}
                       </span>
-                      <div style={{ minWidth: 0 }}>
-                        <h3 style={{ fontSize: 15 }}>{doc.title}</h3>
-                        <p className="small muted" style={{ marginTop: 4, lineHeight: 1.45 }}>{doc.desc}</p>
-                      </div>
+                      <h3 className="bill-doc-title">{doc.title}</h3>
                     </div>
                     <div
                       className="bill-card-actions"
@@ -1076,7 +1270,7 @@ export default function GenerateBill() {
                           ) : null}
                           {doc.key === 'details' ? (
                             <button className="btn btn-ghost" onClick={() => { setMeasurementFromPreview(false); setMeasurementEditorOpen(true) }} disabled={!!busy}>
-                              <Pencil size={15} /> Edit signatures
+                              <Pencil size={15} /> Edit
                             </button>
                           ) : null}
                           <button className="btn btn-primary" onClick={() => downloadDoc(doc)} disabled={!!busy}>
@@ -1129,7 +1323,7 @@ export default function GenerateBill() {
                 ) : null}
                 {preview.doc.key === 'details' ? (
                   <button className="btn btn-ghost" onClick={() => { setMeasurementFromPreview(true); setMeasurementEditorOpen(true) }} disabled={!!busy}>
-                    <Pencil size={15} /> Edit signatures
+                    <Pencil size={15} /> Edit
                   </button>
                 ) : null}
                 <button className="btn btn-primary" onClick={() => downloadDoc(preview.doc)} disabled={!!busy}>

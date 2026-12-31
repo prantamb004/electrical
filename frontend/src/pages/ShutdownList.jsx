@@ -10,6 +10,7 @@ import {
 import { useToast } from '../components/Toast'
 import { Badge, Card, Empty, Loading, Modal, SearchBox, Spinner } from '../components/ui'
 import { fmtDate, statusTone, todayISO } from '../utils'
+import DateInput from '../components/DateInput'
 
 const STATUSES = ['Draft', 'Issued', 'In Progress', 'Completed', 'Cancelled']
 const CHIPS = ['All', ...STATUSES]
@@ -358,12 +359,12 @@ export default function ShutdownList() {
         <div className="sh-filter-row">
           <label className="sh-date-field">
             <span>From</span>
-            <input type="date" className="input" value={filters.from}
+            <DateInput className="input" value={filters.from}
               onChange={(e) => { setPreset(''); setFilters((prev) => ({ ...prev, from: e.target.value })) }} />
           </label>
           <label className="sh-date-field">
             <span>To</span>
-            <input type="date" className="input" value={filters.to}
+            <DateInput className="input" value={filters.to}
               onChange={(e) => { setPreset(''); setFilters((prev) => ({ ...prev, to: e.target.value })) }} />
           </label>
           <select className="select sh-div-select" value={filters.division}

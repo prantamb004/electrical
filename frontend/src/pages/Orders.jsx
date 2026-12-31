@@ -5,7 +5,7 @@ import {
   Plus, Eye, Pencil, Trash2, ClipboardList, ArrowUpDown, IndianRupee, CheckCircle2,
   FileText, AlertTriangle, LayoutList, Table2, Columns3, ChevronDown, ChevronUp, ChevronRight, Copy,
   FileSpreadsheet, X, Download, Lock, ExternalLink, RotateCcw, SlidersHorizontal, MoreVertical,
-  ChevronLeft,
+  ChevronLeft, PackageX, PackageOpen,
 } from 'lucide-react'
 import { api, downloadOrdersRegister } from '../api'
 import { useToast } from '../components/Toast'
@@ -23,6 +23,7 @@ import {
   ExcelSheetSection, emptySheet, gridFromJob, rowsFromGrid, applyAmountCalcs, orderValueCalcs,
   parseSundryPercent, assetIdsIssue, assetIdsFromCell, gridFromMappedRows, poServiceRows, poMaterialRows,
 } from './OrderExtract'
+import DateInput from '../components/DateInput'
 
 const STATUSES = ['Open', 'In Progress', 'On Hold', 'Completed', 'Cancelled', 'Closed']
 
@@ -906,8 +907,8 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
           </div>
         </Field>
         <Field label="Order date" hint={fieldHint('order_date')}>
-          <input type="date" className={`input ${fieldClass('order_date')}`} value={form.order_date}
-            onChange={(e) => set('order_date', e.target.value)} onFocus={() => openSource('order_date')} />
+          <DateInput className={`input ${fieldClass('order_date')}`} value={form.order_date}
+            onChange={(_v) => set('order_date', _v)} onFocus={() => openSource('order_date')} />
         </Field>
         <OrgSiteFields form={form} setForm={(updater) => setForm((f) => (typeof updater === 'function' ? updater(f) : updater))} divisions={divisions} />
         <Field label="Client / Department" error={errors.client_name} hint={fieldHint('client_name') || 'Select from Company / Client master'}>
@@ -940,11 +941,11 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
           </select>
         </Field>
         <Field label="Start date">
-          <input type="date" className="input" value={form.start_date} onChange={(e) => set('start_date', e.target.value)} />
+          <DateInput className="input" value={form.start_date} onChange={(_v) => set('start_date', _v)} />
         </Field>
         <Field label="Expected completion" error={errors.expected_end_date}>
-          <input type="date" className={`input ${errors.expected_end_date ? 'invalid' : ''}`} value={form.expected_end_date}
-            onChange={(e) => set('expected_end_date', e.target.value)} />
+          <DateInput className={`input ${errors.expected_end_date ? 'invalid' : ''}`} value={form.expected_end_date}
+            onChange={(_v) => set('expected_end_date', _v)} />
         </Field>
         <Field label="Work description" className="span-3" hint={fieldHint('description')}>
           <textarea className={`textarea ${fieldClass('description')}`} value={form.description}
@@ -999,30 +1000,30 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
             onChange={(e) => set('reference_number', e.target.value)} onFocus={() => openSource('reference_number')} />
         </Field>
         <Field label="PO date" hint={fieldHint('po_date')}>
-          <input type="date" className={`input ${fieldClass('po_date')}`} value={form.po_date || ''}
-            onChange={(e) => set('po_date', e.target.value)} onFocus={() => openSource('po_date')} />
+          <DateInput className={`input ${fieldClass('po_date')}`} value={form.po_date || ''}
+            onChange={(_v) => set('po_date', _v)} onFocus={() => openSource('po_date')} />
         </Field>
         {isEdit && (
           <>
             <Field label="Memo date" hint={fieldHint('memo_date')}>
-              <input type="date" className={`input ${fieldClass('memo_date')}`} value={form.memo_date || ''}
-                onChange={(e) => set('memo_date', e.target.value)} onFocus={() => openSource('memo_date')} />
+              <DateInput className={`input ${fieldClass('memo_date')}`} value={form.memo_date || ''}
+                onChange={(_v) => set('memo_date', _v)} onFocus={() => openSource('memo_date')} />
             </Field>
             <Field label="L.O.I. No" hint={fieldHint('loi_number')}>
               <input className={`input ${fieldClass('loi_number')}`} value={form.loi_number || ''}
                 onChange={(e) => set('loi_number', e.target.value)} onFocus={() => openSource('loi_number')} />
             </Field>
             <Field label="L.O.I. date" hint={fieldHint('loi_date')}>
-              <input type="date" className={`input ${fieldClass('loi_date')}`} value={form.loi_date || ''}
-                onChange={(e) => set('loi_date', e.target.value)} onFocus={() => openSource('loi_date')} />
+              <DateInput className={`input ${fieldClass('loi_date')}`} value={form.loi_date || ''}
+                onChange={(_v) => set('loi_date', _v)} onFocus={() => openSource('loi_date')} />
             </Field>
             <Field label="Note Sheet No" hint={fieldHint('note_sheet_no')}>
               <input className={`input ${fieldClass('note_sheet_no')}`} value={form.note_sheet_no || ''}
                 onChange={(e) => set('note_sheet_no', e.target.value)} onFocus={() => openSource('note_sheet_no')} />
             </Field>
             <Field label="Note Sheet date" hint={fieldHint('note_sheet_date')}>
-              <input type="date" className={`input ${fieldClass('note_sheet_date')}`} value={form.note_sheet_date || ''}
-                onChange={(e) => set('note_sheet_date', e.target.value)} onFocus={() => openSource('note_sheet_date')} />
+              <DateInput className={`input ${fieldClass('note_sheet_date')}`} value={form.note_sheet_date || ''}
+                onChange={(_v) => set('note_sheet_date', _v)} onFocus={() => openSource('note_sheet_date')} />
             </Field>
             <Field label="Bill Sent Co. Memo" hint={fieldHint('bill_sent_company_memo')}>
               <input className={`input ${fieldClass('bill_sent_company_memo')}`} value={form.bill_sent_company_memo || ''}
@@ -1036,7 +1037,7 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
               <input className={`input ${fieldClass('division_memo_no')}`} value={form.division_memo_no || ''}
                 onChange={(e) => set('division_memo_no', e.target.value)} onFocus={() => openSource('division_memo_no')} />
             </Field>
-            <Field label="M B No." hint={fieldHint('mb_no')}>
+            <Field label="M.B. No." hint={fieldHint('mb_no')}>
               <input className={`input ${fieldClass('mb_no')}`} value={form.mb_no || ''}
                 onChange={(e) => set('mb_no', e.target.value)} onFocus={() => openSource('mb_no')} />
             </Field>
@@ -1047,12 +1048,12 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
           </>
         )}
         <Field label="Date of commencement" hint={fieldHint('due_date')}>
-          <input type="date" className={`input ${fieldClass('due_date')}`} value={form.due_date || ''}
-            onChange={(e) => set('due_date', e.target.value)} onFocus={() => openSource('due_date')} />
+          <DateInput className={`input ${fieldClass('due_date')}`} value={form.due_date || ''}
+            onChange={(_v) => set('due_date', _v)} onFocus={() => openSource('due_date')} />
         </Field>
         <Field label="Date of completion" error={errors.completion_date} hint={fieldHint('completion_date')}>
-          <input type="date" className={`input ${errors.completion_date ? 'invalid' : ''} ${fieldClass('completion_date')}`} value={form.completion_date || ''}
-            onChange={(e) => set('completion_date', e.target.value)} onFocus={() => openSource('completion_date')} />
+          <DateInput className={`input ${errors.completion_date ? 'invalid' : ''} ${fieldClass('completion_date')}`} value={form.completion_date || ''}
+            onChange={(_v) => set('completion_date', _v)} onFocus={() => openSource('completion_date')} />
         </Field>
          <Field label="Document total (₹)" hint={fieldHint('document_total')}>
           <input type="number" min="0" step="0.01" className={`input ${fieldClass('document_total')}`}
@@ -1196,10 +1197,10 @@ const REGISTER_GROUPS = [
 ]
 
 const REGISTER_COLUMNS = [
-  { key: 'order_number', label: 'Order ID', group: 'identity', locked: true, width: 118 },
-  { key: 'ccc', label: 'Name of C.C.C', group: 'identity', locked: true, width: 220 },
-  { key: 'po_number', label: 'P.O No.', group: 'identity', locked: true, width: 112 },
-  { key: 'subject', label: 'Sub', group: 'identity', locked: true, width: 230 },
+  { key: 'order_number', label: 'Order ID', group: 'identity', locked: true, width: 140 },
+  { key: 'ccc', label: 'C.C.C. Name', group: 'identity', locked: true, width: 140, minWidth: 130, maxWidth: 155 },
+  { key: 'po_number', label: 'P.O. No.', group: 'identity', locked: true, width: 112 },
+  { key: 'subject', label: 'Sub', group: 'identity', locked: true, width: 360, minWidth: 320, maxWidth: 400 },
   { key: 'eoffice', label: 'E-Office No', group: 'identity', width: 130 },
   { key: 'asset_id', label: 'Asset ID', group: 'identity', width: 178 },
   { key: 'network', label: 'Network No', group: 'identity', width: 122 },
@@ -1214,7 +1215,7 @@ const REGISTER_COLUMNS = [
   { key: 'bill_sent_co_memo', label: 'Bill Sent Co. Memo', group: 'billing', width: 152 },
   { key: 'bill_sent_memo_no', label: 'Bill Sent & Memo No', group: 'billing', width: 162 },
   { key: 'division_memo_no', label: 'Division Memo No', group: 'billing', width: 142 },
-  { key: 'mb_no', label: 'M B No.', group: 'billing', width: 100 },
+  { key: 'mb_no', label: 'M.B. No.', group: 'billing', width: 100 },
   { key: 'br_no', label: 'BR No.', group: 'billing', width: 100 },
   { key: 'remarks', label: 'Remarks', group: 'billing', width: 220 },
 ]
@@ -1514,6 +1515,54 @@ function RowActionsMenu({ onView, onEdit, onDelete }) {
   )
 }
 
+const MATERIAL_STATUS_ICONS = {
+  unreturned: { Icon: AlertTriangle, color: '#D97706' },
+  not_received: { Icon: PackageX, color: '#64748B' },
+  partially_received: { Icon: PackageOpen, color: '#2563EB' },
+  consumption_pending: { Icon: ClipboardList, color: '#4F46E5' },
+}
+
+function materialQtyText(value) {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return ''
+  return String(Math.round(n * 10000) / 10000)
+}
+
+function MaterialStatusIcons({ status, onOpenTab }) {
+  const list = status?.statuses || []
+  if (!list.length) return null
+  const shown = list.slice(0, 2)
+  const tooltip = list
+    .map((s) => `${s.label}: ${s.count} item${s.count === 1 ? '' : 's'}${s.quantity ? ` (qty ${materialQtyText(s.quantity)})` : ''}`)
+    .join('\n')
+  const ariaLabel = list
+    .map((s) => `${s.label} for ${s.count} item${s.count === 1 ? '' : 's'}`)
+    .join('; ')
+  return (
+    <span className="ms-icons" onClick={(e) => e.stopPropagation()}>
+      {shown.map((s) => {
+        const cfg = MATERIAL_STATUS_ICONS[s.key] || {}
+        const Icon = cfg.Icon || AlertTriangle
+        return (
+          <button
+            type="button"
+            key={s.key}
+            className="ms-icon-btn"
+            title={tooltip}
+            aria-label={ariaLabel}
+            onClick={(e) => {
+              e.stopPropagation()
+              onOpenTab?.(s.tab || 'receipts')
+            }}
+          >
+            <Icon size={15} color={cfg.color || '#64748B'} strokeWidth={2.2} aria-hidden="true" />
+          </button>
+        )
+      })}
+    </span>
+  )
+}
+
 function CccCell({ reg }) {
   const primary = (reg.ccc_client || '').trim()
   const secondary = (reg.ccc_division || '').trim()
@@ -1526,7 +1575,7 @@ function CccCell({ reg }) {
   )
 }
 
-function RegisterGrid({ items, columns, density, sort, onSort, onOpen, onEdit, onDelete }) {
+function RegisterGrid({ items, columns, density, sort, onSort, onOpen, onEdit, onDelete, onMaterialTab }) {
   const visibleCols = columns.map((key) => COLUMN_BY_KEY[key]).filter(Boolean)
   const groups = REGISTER_GROUPS
     .map((group) => {
@@ -1617,12 +1666,25 @@ function RegisterGrid({ items, columns, density, sort, onSort, onOpen, onEdit, o
                   col.key === 'ccc' ? 'reg-wrap-ccc' : '',
                   col.key === 'subject' ? 'reg-wrap-sub' : '',
                 ].filter(Boolean).join(' ')
+                if (col.key === 'order_number') {
+                  return (
+                    <td key={col.key} className={classes}
+                      style={sticky ? { left: sticky.left } : undefined}
+                      title={text ? `${col.label}: ${text}` : `${col.label}: not recorded`}>
+                      <span className="reg-order-cell">
+                        {text ? <span className="reg-clip">{text}</span> : <span className="reg-empty">—</span>}
+                        <MaterialStatusIcons status={o.material_status}
+                          onOpenTab={(tab) => onMaterialTab?.(o, tab)} />
+                      </span>
+                    </td>
+                  )
+                }
                 if (col.key === 'ccc') {
                   const plain = [reg.ccc_client, reg.ccc_division].map((v) => String(v || '').trim()).filter(Boolean).join(' \u00b7 ')
                   return (
                     <td key={col.key} className={classes}
                       style={sticky ? { left: sticky.left } : undefined}
-                      title={plain ? `Name of C.C.C: ${plain}` : 'Name of C.C.C: not recorded'}>
+                      title={plain ? `C.C.C. Name: ${plain}` : 'C.C.C. Name: not recorded'}>
                       <CccCell reg={reg} />
                     </td>
                   )
@@ -1652,7 +1714,7 @@ function RegisterGrid({ items, columns, density, sort, onSort, onOpen, onEdit, o
   )
 }
 
-function SmartRegisterView({ items, expanded, onToggleExpand, onOpen, onEdit, onDelete }) {
+function SmartRegisterView({ items, expanded, onToggleExpand, onOpen, onEdit, onDelete, onMaterialTab }) {
   return (
     <div className="smart-list">
       {items.map(({ o, reg }) => {
@@ -1676,7 +1738,15 @@ function SmartRegisterView({ items, expanded, onToggleExpand, onOpen, onEdit, on
                     <span className="smart-label">{col.label}</span>
                     {key === 'ccc'
                       ? <CccCell reg={reg} />
-                      : <span className={classes} title={text || 'Not recorded'}>{text || '—'}</span>}
+                      : key === 'order_number'
+                        ? (
+                          <span className={`${classes} ms-order-inline`} title={text || 'Not recorded'}>
+                            <span className="ms-order-text">{text || '—'}</span>
+                            <MaterialStatusIcons status={o.material_status}
+                              onOpenTab={(tab) => onMaterialTab?.(o, tab)} />
+                          </span>
+                        )
+                        : <span className={classes} title={text || 'Not recorded'}>{text || '—'}</span>}
                     {key === 'ccc' && (
                       <small className="smart-sub">{o.order_date ? fmtDate(o.order_date) : 'No order date'}</small>
                     )}
@@ -1968,8 +2038,8 @@ function OrderRegisterDrawer({
                 <h4>Overview &amp; Assignment</h4>
                 <div className="reg-edit-grid cols-3">
                   <DrawerField label="Order Date">
-                    <input type="date" className={`input input-sm ${errors.order_date ? 'invalid' : ''}`} value={form.order_date || ''}
-                      onChange={(e) => set('order_date', e.target.value)} />
+                    <DateInput className={`input input-sm ${errors.order_date ? 'invalid' : ''}`} value={form.order_date || ''}
+                      onChange={(_v) => set('order_date', _v)} />
                     {errors.order_date && <em className="reg-edit-error">{errors.order_date}</em>}
                   </DrawerField>
                   <DrawerField label="Division">
@@ -2021,7 +2091,7 @@ function OrderRegisterDrawer({
                     <input type="text" className="input input-sm reg-readonly-input" value={o.order_number || '—'} readOnly
                       aria-label="Order ID" />
                   </DrawerField>
-                  <DrawerField label="Name of C.C.C.">
+                  <DrawerField label="C.C.C. Name">
                     <select className="select input-sm" value={form.company_client_id || ''}
                       onChange={(e) => set('company_client_id', e.target.value)}>
                       <option value="">No company / client</option>
@@ -2092,7 +2162,7 @@ function OrderRegisterDrawer({
                   {editField('bill_sent_co_memo', { placeholder: 'Bill Sent Co. Memo' })}
                   {editField('bill_sent_memo_no', { placeholder: 'Bill Sent & Memo No' })}
                   {editField('division_memo_no', { placeholder: 'Division Memo No' })}
-                  {editField('mb_no', { placeholder: 'M B No.' })}
+                  {editField('mb_no', { placeholder: 'M.B. No.' })}
                   {editField('br_no', { placeholder: 'BR No.' })}
                   <label className="reg-edit-field wide">
                     <span>Remarks</span>
@@ -2138,7 +2208,7 @@ function OrderRegisterDrawer({
                   <div className="reg-view-grid cols-3">
                     <div><span>Order ID</span><strong>{reg.order_number || '—'}</strong></div>
                     <div>
-                      <span>Name of C.C.C.</span>
+                      <span>C.C.C. Name</span>
                       <CccCell reg={reg} />
                     </div>
                     <div><span>P.O. Number</span><strong>{reg.po_number || '—'}</strong></div>
@@ -2306,6 +2376,18 @@ export default function Orders() {
     api.get('/divisions').then(setDivisions).catch(() => {})
     api.get('/company-clients').then(setClients).catch(() => {})
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const editId = params.get('edit')
+    if (!editId || !rows.length) return
+    const target = rows.find((r) => String(r.id) === String(editId))
+    if (target) {
+      setEditing(target)
+      setFormOpen(true)
+      window.history.replaceState({}, '', '/orders')
+    }
+  }, [rows])
 
   const cccOptions = useMemo(() => (
     Array.from(new Set(rows.map((r) => (r.client_name || '').trim()).filter(Boolean)))
@@ -2540,7 +2622,7 @@ export default function Orders() {
               <button type="button" className="btn-link reg-clear-link" onClick={resetFilters}>Clear</button>
             )}
             {view === 'excel' && (
-              <span className="reg-grid-hint">Order ID, C.C.C, P.O No. and Sub stay frozen while scrolling.</span>
+              <span className="reg-grid-hint">Order ID, C.C.C. Name, P.O. No. and Sub stay frozen while scrolling.</span>
             )}
           </div>
           <div className="reg-bar-right">
@@ -2606,11 +2688,11 @@ export default function Orders() {
               <div className="reg-filter-grid">
                 <label className="reg-filter-field">
                   <span>From Date</span>
-                  <input type="date" className="input" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+                  <DateInput className="input" value={fromDate} onChange={(_v) => setFromDate(_v)} />
                 </label>
                 <label className="reg-filter-field">
                   <span>To Date</span>
-                  <input type="date" className="input" value={toDate} onChange={(e) => setToDate(e.target.value)} />
+                  <DateInput className="input" value={toDate} onChange={(_v) => setToDate(_v)} />
                 </label>
                 <label className="reg-filter-field">
                   <span>C.C.C Office</span>
@@ -2674,10 +2756,12 @@ export default function Orders() {
             {view === 'excel' ? (
               <RegisterGrid items={paged} columns={columns} density={density} sort={sort}
                 onSort={toggleSort} onOpen={openDrawer} onEdit={openEdit}
-                onDelete={setDeleting} />
+                onDelete={setDeleting}
+                onMaterialTab={(o, tab) => navigate(`/orders/${o.id}?tab=${tab}`)} />
             ) : (
               <SmartRegisterView items={paged} expanded={expanded} onToggleExpand={toggleExpand}
-                onOpen={openDrawer} onEdit={openEdit} onDelete={setDeleting} />
+                onOpen={openDrawer} onEdit={openEdit} onDelete={setDeleting}
+                onMaterialTab={(o, tab) => navigate(`/orders/${o.id}?tab=${tab}`)} />
             )}
             <Pagination page={page} pageSize={pageSize} total={filtered.length} onPage={setPage} onPageSize={setPageSize} />
           </>

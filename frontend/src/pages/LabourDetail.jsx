@@ -13,6 +13,7 @@ import PersonAvatar from '../components/PersonAvatar'
 import AttendanceCalendar from '../components/AttendanceCalendar'
 import { useSettings } from '../settings'
 import { inr, fmtDate, statusTone, fileSize, isOverdue, salaryTypeLabel, rateLabel, todayISO } from '../utils'
+import DateInput from '../components/DateInput'
 
 const CATEGORIES = ['Skilled', 'Unskilled', 'Supervisor', 'Other']
 
@@ -299,13 +300,13 @@ export default function LabourDetail() {
             <div className="toolbar">
               <label className="filter-date">
                 <span>From date</span>
-                <input type="date" className="input" value={historyDraft.from_date}
-                  onChange={(e) => setHistoryDraft({ ...historyDraft, from_date: e.target.value })} />
+                <DateInput className="input" value={historyDraft.from_date}
+                  onChange={(_v) => setHistoryDraft({ ...historyDraft, from_date: _v })} />
               </label>
               <label className="filter-date">
                 <span>To date</span>
-                <input type="date" className="input" value={historyDraft.to_date}
-                  onChange={(e) => setHistoryDraft({ ...historyDraft, to_date: e.target.value })} />
+                <DateInput className="input" value={historyDraft.to_date}
+                  onChange={(_v) => setHistoryDraft({ ...historyDraft, to_date: _v })} />
               </label>
               <button className="btn btn-primary btn-sm" onClick={() => setHistoryFilters({ ...historyDraft })}>
                 <Search size={13} /> Search
@@ -382,13 +383,13 @@ export default function LabourDetail() {
             <div className="toolbar">
               <label className="filter-date">
                 <span>From date</span>
-                <input type="date" className="input" value={advanceFilters.from_date}
-                  onChange={(e) => setAdvanceFilters({ ...advanceFilters, from_date: e.target.value })} />
+                <DateInput className="input" value={advanceFilters.from_date}
+                  onChange={(_v) => setAdvanceFilters({ ...advanceFilters, from_date: _v })} />
               </label>
               <label className="filter-date">
                 <span>To date</span>
-                <input type="date" className="input" value={advanceFilters.to_date}
-                  onChange={(e) => setAdvanceFilters({ ...advanceFilters, to_date: e.target.value })} />
+                <DateInput className="input" value={advanceFilters.to_date}
+                  onChange={(_v) => setAdvanceFilters({ ...advanceFilters, to_date: _v })} />
               </label>
               <select className="select" value={advanceFilters.status} onChange={(e) => setAdvanceFilters({ ...advanceFilters, status: e.target.value })}>
                 <option value="">All statuses</option>
@@ -518,10 +519,10 @@ export default function LabourDetail() {
               </Field>
             )}
             <Field label="Rate effective from" hint="Earlier months keep the previous rate">
-              <input type="date" className="input" value={form.rate_effective_from} onChange={(e) => setForm({ ...form, rate_effective_from: e.target.value })} />
+              <DateInput className="input" value={form.rate_effective_from} onChange={(_v) => setForm({ ...form, rate_effective_from: _v })} />
             </Field>
             <Field label="Joining date">
-              <input type="date" className="input" value={form.joining_date} onChange={(e) => setForm({ ...form, joining_date: e.target.value })} />
+              <DateInput className="input" value={form.joining_date} onChange={(_v) => setForm({ ...form, joining_date: _v })} />
             </Field>
             <div className="field">
               <span className="field-label">Status</span>
@@ -581,7 +582,7 @@ export default function LabourDetail() {
             <input className="input" value={l.full_name} disabled />
           </Field>
           <Field label="Advance date" required>
-            <input type="date" className="input" value={advanceForm.advance_date} onChange={(e) => setAdvanceForm({ ...advanceForm, advance_date: e.target.value })} />
+            <DateInput className="input" value={advanceForm.advance_date} onChange={(_v) => setAdvanceForm({ ...advanceForm, advance_date: _v })} />
           </Field>
           <Field label="Advance amount (₹)" required>
             <input type="number" min="0" className="input" value={advanceForm.amount} onChange={(e) => setAdvanceForm({ ...advanceForm, amount: e.target.value })} />

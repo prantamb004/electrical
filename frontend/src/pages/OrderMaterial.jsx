@@ -9,6 +9,7 @@ import { OrgSiteFilters } from '../components/OrgSiteFields'
 import { ORDER_MATERIALS_URL, isOrderMaterialLine, matchesOrgFilters } from '../orderMaterials'
 import { assetIdsFromCell, assetIdsIssue, requiredAssetCount } from './OrderExtract'
 import { useAuth } from '../auth'
+import DateInput from '../components/DateInput'
 
 function lineName(m) {
   return m.material_description || m.description || m.material_code || 'Untitled material'
@@ -219,8 +220,8 @@ export default function OrderMaterial() {
           <input className="input" style={{ width: 150 }} value={orderNumber} onChange={(e) => setOrderNumber(e.target.value)} placeholder="Order number" title="Order number" />
           <input className="input" style={{ width: 150 }} value={materialCode} onChange={(e) => setMaterialCode(e.target.value)} placeholder="Material code" title="Material code" />
           <input className="input" style={{ width: 180 }} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Material description" title="Material description" />
-          <input type="date" className="input" style={{ width: 148 }} value={fromDate} onChange={(e) => setFromDate(e.target.value)} title="Order date from" />
-          <input type="date" className="input" style={{ width: 148 }} value={toDate} onChange={(e) => setToDate(e.target.value)} title="Order date to" />
+          <DateInput className="input" style={{ width: 148 }} value={fromDate} onChange={(_v) => setFromDate(_v)} title="Order date from" />
+          <DateInput className="input" style={{ width: 148 }} value={toDate} onChange={(_v) => setToDate(_v)} title="Order date to" />
           <OrgSiteFilters filters={orgFilters} setFilters={setOrgFilters} divisions={divisions} />
           <button className="btn btn-ghost btn-sm" onClick={clearFilters}>Clear</button>
         </div>

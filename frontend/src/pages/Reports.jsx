@@ -8,6 +8,7 @@ import { useToast } from '../components/Toast'
 import { Card, Loading, Empty, Spinner, Pagination } from '../components/ui'
 import { useSettings } from '../settings'
 import { inr, num, todayISO, monthStart, unitsForDivision } from '../utils'
+import DateInput from '../components/DateInput'
 
 const REPORT_CARDS = [
   { key: 'daily-labour', label: 'Daily Labour Allocation', desc: 'Which labourer worked where, per day', icon: CalendarRange },
@@ -126,10 +127,10 @@ export default function Reports() {
           <div className="card-body">
             <div className="form-grid">
               <label className="field"><span className="field-label">From date</span>
-                <input type="date" className="input" value={filters.from_date} onChange={(e) => setFilters({ ...filters, from_date: e.target.value })} />
+                <DateInput className="input" value={filters.from_date} onChange={(_v) => setFilters({ ...filters, from_date: _v })} />
               </label>
               <label className="field"><span className="field-label">To date</span>
-                <input type="date" className="input" value={filters.to_date} onChange={(e) => setFilters({ ...filters, to_date: e.target.value })} />
+                <DateInput className="input" value={filters.to_date} onChange={(_v) => setFilters({ ...filters, to_date: _v })} />
               </label>
               <p className="field-hint" style={{ gridColumn: '1 / -1' }}>
                 Assignment dates use the completion date when available, otherwise the assignment work date. Inclusive of From and To.

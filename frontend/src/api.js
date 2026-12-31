@@ -472,3 +472,34 @@ export function downloadWorkOrderReport(orderId, orderNumber) {
     })
   })
 }
+
+export function getBillingReadiness(orderId) {
+  return api.get(`/orders/${orderId}/billing-readiness`)
+}
+
+export function fetchBillPackBlob(orderId, documents, timeout = 120000) {
+  return api.blob(`/orders/${orderId}/bill-pack`, {
+    method: 'POST',
+    body: { documents },
+    timeout,
+  }).then((res) => {
+    const name = filenameFromDisposition(res.headers.get('Content-Disposition'), `Bill_Pack_${orderId}.pdf`)
+    return res.blob().then((blob) => ({
+      blob: blob.type === 'application/pdf' ? blob : new Blob([blob], { type: 'application/pdf' }),
+      name,
+    }))
+  })
+}
+
+export function downloadBillPack(orderId, documents) {
+  return fetchBillPackBlob(orderId, documents).then(({ blob, name }) => {
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = name
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 4000)
+  })
+}

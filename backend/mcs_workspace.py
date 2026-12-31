@@ -89,7 +89,7 @@ def dot_date(value, two_digit=False):
     dt = _coerce_date(value)
     if dt is None:
         return ""
-    return dt.strftime("%d.%m.%y" if two_digit else "%d.%m.%Y")
+    return dt.strftime("%d-%m-%Y")
 
 
 def normalize_date_input(value):

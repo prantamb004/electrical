@@ -10,6 +10,7 @@ import {
 import PersonAvatar from '../components/PersonAvatar'
 import AttendanceCalendar from '../components/AttendanceCalendar'
 import { inr, fmtDate, todayISO, salaryTypeLabel, rateLabel } from '../utils'
+import DateInput from '../components/DateInput'
 
 const CATEGORIES = ['Skilled', 'Unskilled', 'Supervisor', 'Other']
 const blank = {
@@ -339,13 +340,13 @@ export default function Labourers() {
           )}
           {editing && (
             <Field label="Rate effective from" hint="Earlier months keep the previous rate">
-              <input type="date" className="input" value={form.rate_effective_from || todayISO()}
-                onChange={(e) => setForm({ ...form, rate_effective_from: e.target.value })} />
+              <DateInput className="input" value={form.rate_effective_from || todayISO()}
+                onChange={(_v) => setForm({ ...form, rate_effective_from: _v })} />
             </Field>
           )}
           <Field label="Joining date">
-            <input type="date" className="input" value={form.joining_date}
-              onChange={(e) => setForm({ ...form, joining_date: e.target.value })} />
+            <DateInput className="input" value={form.joining_date}
+              onChange={(_v) => setForm({ ...form, joining_date: _v })} />
           </Field>
           <div className="field">
             <span className="field-label">Status</span>

@@ -15,6 +15,7 @@ import {
 import PersonAvatar from '../components/PersonAvatar'
 import SalarySlip from '../components/SalarySlip'
 import { inr, inr2, fmtDate, statusTone, currentMonth, salaryTypeLabel, todayISO } from '../utils'
+import DateInput from '../components/DateInput'
 
 const METHODS = ['Cash', 'Bank Transfer', 'UPI', 'Other']
 const PAYMENT_STATUSES = ['Unpaid', 'Partially Paid', 'Paid']
@@ -1579,12 +1580,12 @@ export default function Payroll() {
         </>}>
         <div className="form-grid">
           <Field label="From date" required>
-            <input type="date" className="input" value={draft.from_date}
-              onChange={(e) => setDraft({ ...draft, from_date: e.target.value })} />
+            <DateInput className="input" value={draft.from_date}
+              onChange={(_v) => setDraft({ ...draft, from_date: _v })} />
           </Field>
           <Field label="To date" required>
-            <input type="date" className="input" value={draft.to_date}
-              onChange={(e) => setDraft({ ...draft, to_date: e.target.value })} />
+            <DateInput className="input" value={draft.to_date}
+              onChange={(_v) => setDraft({ ...draft, to_date: _v })} />
           </Field>
         </div>
       </Modal>
@@ -1998,8 +1999,8 @@ export default function Payroll() {
                         onChange={(e) => { setAmountTouched(true); setPayForm({ ...payForm, amount: e.target.value }); setConfirm('') }} />
                     </Field>
                     <Field label="Payment date" required>
-                      <input type="date" className="input" value={payForm.payment_date}
-                        onChange={(e) => setPayForm({ ...payForm, payment_date: e.target.value })} />
+                      <DateInput className="input" value={payForm.payment_date}
+                        onChange={(_v) => setPayForm({ ...payForm, payment_date: _v })} />
                     </Field>
                     <Field label="Payment method" required>
                       <select className="select" value={payForm.method}
@@ -2179,7 +2180,7 @@ export default function Payroll() {
         )}
         <div className="form-grid">
           <Field label="Payment date" required>
-            <input type="date" className="input" value={bulkForm.payment_date} disabled={busy === 'bulk'}
+            <DateInput className="input" value={bulkForm.payment_date} disabled={busy === 'bulk'}
               onChange={(e) => { setBulkForm({ ...bulkForm, payment_date: e.target.value }); setBulkConfirm(false) }} />
           </Field>
           <Field label="Payment mode" required>

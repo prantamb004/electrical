@@ -14,6 +14,7 @@ import { Card, StatCard, Badge, Loading, Progress, Empty } from '../components/u
 import PersonAvatar from '../components/PersonAvatar'
 import { useSettings } from '../settings'
 import { inr, fmtDate, statusTone, isOverdue, monthStart, todayISO, unitsForDivision } from '../utils'
+import DateInput from '../components/DateInput'
 
 const STATUS_COLORS = {
   'Not Started': '#899a96',
@@ -41,11 +42,11 @@ function FilterBar({ filters, setFilters, divisions, orders, labourers }) {
             <button className="icon-btn" onClick={() => setOpen(false)}><X size={15} /></button></div>
           <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
             <label className="field"><span className="field-label">From date</span>
-              <input type="date" className="input" value={filters.from_date}
-                onChange={(e) => setFilters({ ...filters, from_date: e.target.value })} /></label>
+              <DateInput className="input" value={filters.from_date}
+                onChange={(_v) => setFilters({ ...filters, from_date: _v })} /></label>
             <label className="field"><span className="field-label">To date</span>
-              <input type="date" className="input" value={filters.to_date}
-                onChange={(e) => setFilters({ ...filters, to_date: e.target.value })} /></label>
+              <DateInput className="input" value={filters.to_date}
+                onChange={(_v) => setFilters({ ...filters, to_date: _v })} /></label>
             <label className="field"><span className="field-label">Division</span>
               <select className="select" value={filters.division_id} onChange={(e) => setFilters({ ...filters, division_id: e.target.value, supply_id: '', substation_id: '' })}>
                 <option value="">All divisions</option>

@@ -1308,6 +1308,27 @@ def build_consolidated_payroll_workbook(payload, meta):
     return buf
 
 
+def _display_date_dmy(value):
+    """Normalize ISO / dot / slash date values to DD-MM-YYYY for documents and exports."""
+    if value in (None, ""):
+        return ""
+    text = str(value).strip()
+    if hasattr(value, "strftime"):
+        return value.strftime("%d-%m-%Y")
+    if not text:
+        return ""
+    if len(text) >= 10 and text[4] == "-" and text[7] == "-":
+        y, m, d = text[:10].split("-")
+        if len(y) == 4:
+            return f"{d}-{m}-{y}"
+    for fmt in ("%d-%m-%Y", "%d/%m/%Y", "%d.%m.%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(text[:10], fmt).strftime("%d-%m-%Y")
+        except ValueError:
+            continue
+    return text
+
+
 def payroll_mod_label(value):
     text = (value or "daily").strip().lower()
     return {"monthly": "Monthly Salary", "other": "Other"}.get(text, "Daily Wage")
@@ -1731,12 +1752,12 @@ def build_work_order_workbook(payload):
         ("Current Order Status", order.get("status")),
     ]
     identity_right = [
-        ("Order Date", order.get("order_date")),
-        ("Date of Commencement", order.get("due_date") or order.get("commencement_date")),
-        ("Date of Completion", order.get("completion_date")),
-        ("Start Date", order.get("start_date")),
-        ("Expected Completion Date", order.get("expected_end_date")),
-        ("Actual Completion Date", order.get("actual_completion_date") or "Not recorded"),
+        ("Order Date", _display_date_dmy(order.get("order_date")) or order.get("order_date")),
+        ("Date of Commencement", _display_date_dmy(order.get("due_date") or order.get("commencement_date")) or "Not recorded"),
+        ("Date of Completion", _display_date_dmy(order.get("completion_date")) or "Not recorded"),
+        ("Start Date", _display_date_dmy(order.get("start_date")) or "Not recorded"),
+        ("Expected Completion Date", _display_date_dmy(order.get("expected_end_date")) or "Not recorded"),
+        ("Actual Completion Date", _display_date_dmy(order.get("actual_completion_date")) or "Not recorded"),
         ("Report Generated", generated),
         ("GST Number", gst or "Not recorded"),
         ("Company Phone", company.get("company_phone") or "Not recorded"),
@@ -2173,11 +2194,11 @@ def _mcs_dot_date(value):
     if not value:
         return ""
     if hasattr(value, "strftime"):
-        return value.strftime("%d.%m.%Y")
+        return value.strftime("%d-%m-%Y")
     text = str(value)
     if len(text) >= 10 and text[4] == "-":
         y, m, d = text[:10].split("-")
-        return f"{d}.{m}.{y}"
+        return f"{d}-{m}-{y}"
     return text
 
 
@@ -2240,11 +2261,7 @@ def _mcs_bal_text(value):
 
 
 def _mcs_short_date(value):
-    text = _mcs_dot_date(value)
-    parts = text.split(".")
-    if len(parts) == 3 and len(parts[2]) == 4:
-        return f"{parts[0]}.{parts[1]}.{parts[2][2:]}"
-    return text
+    return _mcs_dot_date(value)
 
 
 def _mcs_title_party(party):
@@ -6058,12 +6075,12 @@ def build_tax_invoice_pdf(payload):
 def _shutdown_work_date(value):
     text = str(value or "").strip()
     if not text:
-        return "DD.MM.YYYY"
+        return "DD-MM-YYYY"
     if hasattr(value, "strftime"):
-        return value.strftime("%d.%m.%Y")
+        return value.strftime("%d-%m-%Y")
     for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%d/%m/%Y", "%d-%m-%Y"):
         try:
-            return datetime.strptime(text, fmt).strftime("%d.%m.%Y")
+            return datetime.strptime(text, fmt).strftime("%d-%m-%Y")
         except ValueError:
             continue
     return text

@@ -9,6 +9,7 @@ import {
 import { useSettings } from '../settings'
 import { inr, inr2, fmtDate, todayISO } from '../utils'
 import { emptySheet, SheetGrid, numericRowsFromGrid } from './OrderExtract'
+import DateInput from '../components/DateInput'
 
 function parseNum(v) {
   if (v == null || v === '') return 0
@@ -189,7 +190,7 @@ export default function Stock() {
             {pasteError && <div className="alert alert-danger mb-16">{pasteError}</div>}
             <div className="form-grid" style={{ marginBottom: 12 }}>
               <Field label="Stock date" required>
-                <input type="date" className="input" value={pasteDate} onChange={(e) => setPasteDate(e.target.value)} />
+                <DateInput className="input" value={pasteDate} onChange={(_v) => setPasteDate(_v)} />
               </Field>
             </div>
             <SheetGrid

@@ -14,7 +14,7 @@ const INTRO_FIELDS = [
   { key: 'badge_label', label: 'Badge label' },
   { key: 'badge_value', label: 'Badge value' },
   { key: 'subhead', label: 'Certified-that heading' },
-  { key: 'completion_date', label: 'Completion date', placeholder: 'DD.MM.YYYY' },
+  { key: 'completion_date', label: 'Completion date', placeholder: 'DD-MM-YYYY' },
 ]
 
 const KIND_TAGS = {
@@ -293,7 +293,7 @@ export default function CertificateEditorModal({ orderId, orderNumber, onClose, 
                   <input
                     className="input decl-ed-numeric"
                     value={row.date}
-                    placeholder="DD.MM.YYYY"
+                    placeholder="DD-MM-YYYY"
                     onChange={(e) => setNote(setSins, row.id, 'date', e.target.value)}
                   />
                   <button type="button" className="icon-btn smb-ed-del" title="Delete SIRN row" onClick={() => removeNote(setSins, row.id)}>
@@ -330,7 +330,7 @@ export default function CertificateEditorModal({ orderId, orderNumber, onClose, 
                   <input
                     className="input decl-ed-numeric"
                     value={row.date}
-                    placeholder="DD.MM.YYYY"
+                    placeholder="DD-MM-YYYY"
                     onChange={(e) => setNote(setSrns, row.id, 'date', e.target.value)}
                   />
                   <button type="button" className="icon-btn smb-ed-del" title="Delete SRN row" onClick={() => removeNote(setSrns, row.id)}>

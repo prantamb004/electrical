@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 import pymupdf
+from pypdf import PdfReader, PdfWriter
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
@@ -630,8 +631,8 @@ def order_material_asset_ids(order_id):
 
 ORDER_REGISTER_COLUMNS = [
     ("order_number", "Order ID"),
-    ("ccc", "Name of C.C.C"),
-    ("po_number", "P.O No."),
+    ("ccc", "C.C.C. Name"),
+    ("po_number", "P.O. No."),
     ("subject", "Sub"),
     ("eoffice", "E-Office No"),
     ("asset_id", "Asset ID"),
@@ -647,7 +648,7 @@ ORDER_REGISTER_COLUMNS = [
     ("bill_sent_co_memo", "Bill Sent Co. Memo"),
     ("bill_sent_memo_no", "Bill Sent & Memo No"),
     ("division_memo_no", "Division Memo No"),
-    ("mb_no", "M B No."),
+    ("mb_no", "M.B. No."),
     ("br_no", "BR No."),
     ("remarks", "Remarks"),
 ]
@@ -745,7 +746,7 @@ def parse_date(value, field="date"):
     if isinstance(value, date):
         return value
     text = str(value).strip()
-    for fmt, sample in (("%Y-%m-%d", text[:10]), ("%d-%m-%Y", text), ("%d/%m/%Y", text)):
+    for fmt, sample in (("%Y-%m-%d", text[:10]), ("%d-%m-%Y", text), ("%d/%m/%Y", text), ("%d.%m.%Y", text)):
         try:
             return datetime.strptime(sample, fmt).date()
         except ValueError:
@@ -4087,6 +4088,7 @@ def order_register_extra(o):
         **order_invoice_fallback(o),
         "material_asset_ids": asset_ids,
         "register": order_register_values(o, material_asset_ids=asset_ids),
+        "material_status": order_material_balance(o),
     }
 
 
@@ -4165,6 +4167,213 @@ def get_order(oid):
         "extract_jobs": [j.to_dict() for j in OrderExtractJob.query.filter_by(order_id=oid)
                          .order_by(OrderExtractJob.id.desc())],
     }))
+
+
+@app.get("/api/orders/<int:oid>/billing-readiness")
+@auth_required
+def order_billing_readiness(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    balance = order_material_balance(o)
+    settings = load_settings()
+    tol = MATERIAL_BALANCE_TOL
+    pills = []
+
+    po_date = o.po_date.isoformat() if hasattr(o.po_date, "isoformat") else (o.po_date or "")
+    memo_date = o.memo_date.isoformat() if hasattr(o.memo_date, "isoformat") else (o.memo_date or "")
+    missing_dates = []
+    if not po_date:
+        missing_dates.append("PO date")
+    if not memo_date:
+        missing_dates.append("Memo date")
+    pills.append({
+        "key": "po_memo",
+        "label": "PO/Memo Date",
+        "status": "ok" if not missing_dates else "warn",
+        "detail": "PO and Memo dates recorded" if not missing_dates else f"Missing {' and '.join(missing_dates)}",
+        "action": "edit-order",
+        "href": f"/orders?edit={o.id}",
+    })
+
+    status_keys = {s["key"] for s in balance.get("statuses") or []}
+    balanced = (
+        not balance.get("has_items")
+        or (balance.get("unreturned", 0) <= tol and "consumption_pending" not in status_keys)
+    )
+    if not balance.get("has_items"):
+        balance_detail = "No material items"
+    elif balanced:
+        balance_detail = (
+            f"Issued {balance['total_issued']:g} · Consumed {balance['total_consumed']:g}"
+            f" · Returned {balance['total_returned']:g}"
+        )
+    elif "consumption_pending" in status_keys:
+        balance_detail = f"{balance['unreturned']:g} qty pending consumption / return"
+    else:
+        balance_detail = f"{balance['unreturned']:g} qty unreturned"
+    pills.append({
+        "key": "sirn_srn",
+        "label": "SIRN/SRN Balanced",
+        "status": "ok" if balanced else "warn",
+        "detail": balance_detail,
+        "action": "order-tab",
+        "tab": "receipts",
+        "href": f"/orders/{o.id}?tab=receipts",
+    })
+
+    has_mb = bool((o.mb_no or "").strip())
+    pills.append({
+        "key": "mb_no",
+        "label": "M.B. No. Entered",
+        "status": "ok" if has_mb else "warn",
+        "detail": (o.mb_no or "").strip() if has_mb else "M.B. No. not entered",
+        "action": "edit-order",
+        "href": f"/orders?edit={o.id}",
+    })
+
+    pad_name = settings.get("company_pad") or ""
+    pad_url = settings.get("company_pad_url") or ""
+    pad_file = company_pad_file(pad_name) if pad_name else None
+    if pad_name and pad_file and pad_file.exists():
+        letter_status = "ok"
+        letter_detail = pad_name
+    elif pad_name:
+        letter_status = "error"
+        letter_detail = "Letterhead file missing from uploads"
+    else:
+        letter_status = "warn"
+        letter_detail = "No letterhead configured"
+    pills.append({
+        "key": "letterhead",
+        "label": "Letterhead Active",
+        "status": letter_status,
+        "detail": letter_detail,
+        "action": "settings",
+        "href": "/settings",
+    })
+
+    invoice = TaxInvoice.query.filter_by(order_id=o.id).order_by(TaxInvoice.id.desc()).first()
+    if invoice is None:
+        inv_status = "neutral"
+        inv_detail = "Not Created"
+    elif (invoice.status or "").lower() == "draft":
+        inv_status = "warn"
+        inv_detail = f"Draft · {invoice.invoice_number}"
+    else:
+        inv_status = "ok"
+        inv_detail = invoice.invoice_number or "Issued"
+    pills.append({
+        "key": "tax_invoice",
+        "label": "Tax Invoice",
+        "status": inv_status,
+        "detail": inv_detail,
+        "action": "tax-invoice",
+        "href": f"/bills#tax-invoice-{o.id}",
+    })
+
+    attention = sum(1 for p in pills if p["status"] != "ok")
+    return jsonify({
+        "order_id": o.id,
+        "order_number": o.order_number or "",
+        "pills": pills,
+        "attention_count": attention,
+        "ready": attention == 0,
+    })
+
+
+BILL_PACK_DOCUMENTS = (
+    ("tax_invoice", "Tax Invoice"),
+    ("mb", "MB Bill"),
+    ("details", "Details of Measurement"),
+    ("mcs", "MCS"),
+    ("smb", "SMB"),
+    ("abstract", "Abstract"),
+    ("certificate", "Certificate"),
+    ("declaration", "Supervisor Declaration"),
+)
+
+
+def _bill_pack_tax_buffer(o):
+    inv = TaxInvoice.query.filter_by(order_id=o.id).order_by(TaxInvoice.id.desc()).first()
+    if inv is not None:
+        payload = tax_invoice_stored_payload(inv)
+    else:
+        payload = tax_invoice_draft_payload(o, {}, invoice_date=date.today(), draft=True)
+    return build_tax_invoice_pdf(payload)
+
+
+def _bill_pack_mb_buffer(o):
+    overrides = mb_workspace.load_overrides(Setting, o.id)
+    base = mb_bill_payload(o)
+    effective = mb_workspace.resolve_header_fields(
+        o,
+        mb_workspace.apply_overrides(dict(base), overrides),
+        {"preview_invoice_number": preview_tax_invoice_number},
+    )
+    grid = mb_grid.build_grid(effective, {"cell_overrides": overrides.get("cell_overrides") or {}})
+    return mb_excel_pdf.build_pdf(grid, paper="yellow")
+
+
+BILL_PACK_BUILDERS = {
+    "tax_invoice": lambda o: _bill_pack_tax_buffer(o),
+    "mb": lambda o: _bill_pack_mb_buffer(o),
+    "details": lambda o: build_details_of_measurement_pdf(details_of_measurement_payload(o)),
+    "mcs": lambda o: build_mcs_pdf(_mcs_effective_payload(o)),
+    "smb": lambda o: build_smb_pdf(_smb_effective_payload(o)),
+    "abstract": lambda o: build_abstract_pdf(_abstract_effective_payload(o)),
+    "certificate": lambda o: build_certificate_pdf(certificate_payload(o)),
+    "declaration": lambda o: build_declaration_pdf(declaration_payload(o)),
+}
+
+
+@app.post("/api/orders/<int:oid>/bill-pack")
+@auth_required
+def order_bill_pack(oid):
+    o = db.get_or_404(WorkOrder, oid)
+    body = request.get_json(silent=True) or {}
+    raw_docs = body.get("documents")
+    if raw_docs is None:
+        selected = [key for key, _label in BILL_PACK_DOCUMENTS]
+    else:
+        if not isinstance(raw_docs, list):
+            return jsonify({"error": "documents must be a list of document keys"}), 400
+        known = {key for key, _label in BILL_PACK_DOCUMENTS}
+        unknown = [str(k) for k in raw_docs if str(k) not in known]
+        if unknown:
+            return jsonify({"error": f"Unknown bill pack document(s): {', '.join(unknown)}"}), 400
+        wanted = {str(k) for k in raw_docs}
+        selected = [key for key, _label in BILL_PACK_DOCUMENTS if key in wanted]
+        if not selected:
+            return jsonify({"error": "Select at least one document to include in the bill pack"}), 400
+    writer = PdfWriter()
+    for key, label in BILL_PACK_DOCUMENTS:
+        if key not in selected:
+            continue
+        try:
+            buf = BILL_PACK_BUILDERS[key](o)
+            if hasattr(buf, "getvalue"):
+                data = buf.getvalue()
+            elif hasattr(buf, "read"):
+                data = buf.read()
+            else:
+                data = bytes(buf)
+            reader = PdfReader(io.BytesIO(data))
+            if len(reader.pages) == 0:
+                raise ValueError("rendered PDF has no pages")
+            for page in reader.pages:
+                writer.add_page(page)
+        except Exception as exc:  # noqa: BLE001 - surface exact render failure
+            app.logger.exception("Bill pack document %s failed", key)
+            return jsonify({"error": f"Failed to render {label}: {exc}"}), 422
+    out = io.BytesIO()
+    writer.write(out)
+    out.seek(0)
+    safe_number = _safe_filename_part(o.order_number or f"order-{o.id}", f"order-{o.id}")
+    return send_file(
+        out,
+        as_attachment=True,
+        download_name=f"{safe_number}_Bill_Pack.pdf",
+        mimetype="application/pdf",
+    )
 
 
 def _safe_filename_part(value, fallback="order"):
@@ -5063,7 +5272,7 @@ def mb_bill_payload(o):
         TaxInvoice.invoice_date.desc(), TaxInvoice.id.desc()
     ).first()
     invoice_no = latest_invoice.invoice_number if latest_invoice else ""
-    invoice_date = latest_invoice.invoice_date.strftime("%d.%m.%Y") if latest_invoice else ""
+    invoice_date = latest_invoice.invoice_date.strftime("%d-%m-%Y") if latest_invoice else ""
     invoice_subject = (latest_invoice.subject or "").strip() if latest_invoice else ""
     name_of_work = invoice_subject or _invoice_default_subject(o)
     safe_number = (o.order_number or f"order-{o.id}").replace("/", "-").replace("\\", "-")
@@ -5082,8 +5291,8 @@ def mb_bill_payload(o):
         "bill_serial": (o.serial_number or "").strip(),
         "last_bill_ref": "",
         "agreement_ref": agreement,
-        "commencement_date": o.due_date.strftime("%d.%m.%Y") if o.due_date else "",
-        "completion_date": o.completion_date.strftime("%d.%m.%Y") if o.completion_date else "",
+        "commencement_date": o.due_date.strftime("%d-%m-%Y") if o.due_date else "",
+        "completion_date": o.completion_date.strftime("%d-%m-%Y") if o.completion_date else "",
         "items": items,
         "work_total": work_total,
         "cgst_percent": cgst_percent,
@@ -5334,7 +5543,7 @@ def _bill_dot_date(value):
     if not value:
         return ""
     if hasattr(value, "strftime"):
-        return value.strftime("%d.%m.%Y")
+        return value.strftime("%d-%m-%Y")
     return str(value)
 
 
@@ -6327,7 +6536,7 @@ def _invoice_dot_date(value):
     if not value:
         return ""
     if hasattr(value, "strftime"):
-        return value.strftime("%d.%m.%Y")
+        return value.strftime("%d-%m-%Y")
     return str(value)
 
 
@@ -8569,6 +8778,106 @@ def apply_receipt_progress(item, received_map=None, returned_map=None):
     data["available_return_quantity"] = round(max(0.0, received - consumption - returned_qty), 4)
     data["receipt_status"] = receipt_status_for(approved, received)
     return data
+
+
+MATERIAL_BALANCE_TOL = 0.0005
+MATERIAL_STATUS_PRIORITY = ("unreturned", "not_received", "partially_received", "consumption_pending")
+MATERIAL_STATUS_META = {
+    "unreturned": {"label": "Unreturned Store Material", "tab": "receipts"},
+    "not_received": {"label": "Not Received", "tab": "receipts"},
+    "partially_received": {"label": "Partially Received", "tab": "receipts"},
+    "consumption_pending": {"label": "Consumption Pending", "tab": "materials"},
+}
+
+
+def _row_required_qty(row):
+    if getattr(row, "approved_quantity", None) not in (None, ""):
+        return approved_qty(row)
+    return ordered_qty(row)
+
+
+def order_material_balance(o, rows=None):
+    if rows is None:
+        rows = OrderMaterial.query.filter_by(
+            order_id=o.id, kind=ORDER_MATERIAL_REGISTER_KIND
+        ).order_by(OrderMaterial.table_index, OrderMaterial.row_index, OrderMaterial.id).all()
+    ids = [r.id for r in rows if r.id]
+    received_map = receipt_progress_map(ids)
+    returned_map = return_progress_map(ids)
+    tol = MATERIAL_BALANCE_TOL
+    total_required = 0.0
+    total_issued = 0.0
+    total_consumed = 0.0
+    total_returned = 0.0
+    not_received_count = 0
+    not_received_qty = 0.0
+    partial_count = 0
+    partial_qty = 0.0
+    unreturned_count = 0
+    unreturned_qty = 0.0
+    pending_count = 0
+    pending_qty = 0.0
+    for r in rows:
+        required = float(_row_required_qty(r) or 0)
+        issued = float((received_map.get(r.id) or {}).get("qty") or 0)
+        returned = float((returned_map.get(r.id) or {}).get("qty") or 0)
+        consumed = float(r.consumption or 0)
+        total_required += required
+        total_issued += issued
+        total_consumed += consumed
+        total_returned += returned
+        if issued <= tol:
+            if required > tol:
+                not_received_count += 1
+                not_received_qty += required
+        elif required > tol and issued < required - tol:
+            partial_count += 1
+            partial_qty += max(0.0, required - issued)
+        retained = issued - returned
+        gap = retained - consumed
+        if gap > tol:
+            unreturned_count += 1
+            unreturned_qty += gap
+            pending_count += 1
+            pending_qty += gap
+    has_items = bool(rows)
+    active = set()
+    if has_items:
+        if total_issued <= tol:
+            active.add("not_received")
+        if total_issued > tol and total_required > tol and total_issued < total_required - tol:
+            active.add("partially_received")
+        if total_issued > tol and total_consumed + tol < total_issued - total_returned:
+            active.add("consumption_pending")
+        if total_issued - total_consumed - total_returned > tol:
+            active.add("unreturned")
+    counts = {
+        "unreturned": (unreturned_count, unreturned_qty),
+        "not_received": (not_received_count, not_received_qty),
+        "partially_received": (partial_count, partial_qty),
+        "consumption_pending": (pending_count, pending_qty),
+    }
+    statuses = []
+    for key in MATERIAL_STATUS_PRIORITY:
+        if key not in active:
+            continue
+        count, qty = counts.get(key, (0, 0.0))
+        statuses.append({
+            "key": key,
+            "label": MATERIAL_STATUS_META[key]["label"],
+            "count": count,
+            "quantity": round(qty, 4),
+            "tab": MATERIAL_STATUS_META[key]["tab"],
+        })
+    return {
+        "has_items": has_items,
+        "total_required": round(total_required, 4),
+        "total_issued": round(total_issued, 4),
+        "total_consumed": round(total_consumed, 4),
+        "total_returned": round(total_returned, 4),
+        "unreturned": round(total_issued - total_consumed - total_returned, 4),
+        "statuses": statuses,
+    }
 
 
 def _assert_received_covers_returns(order):

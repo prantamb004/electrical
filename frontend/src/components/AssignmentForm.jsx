@@ -5,6 +5,7 @@ import { api, downloadAttachment, openAttachmentPreview } from '../api'
 import { inr, todayISO, addDays, initials, orgPayload, rateLabel, fileSize } from '../utils'
 import { consolidateLots, findLot, lotValue, matchingLots, remainingOnLot, sourceDisplayName } from '../inventory'
 import OrgSiteFields from './OrgSiteFields'
+import DateInput from './DateInput'
 
 const FILE_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'pdf', 'xlsx', 'xls']
 const FILE_ACCEPT = '.png,.jpg,.jpeg,.gif,.webp,.pdf,.xlsx,.xls'
@@ -533,8 +534,8 @@ export default function AssignmentForm({ open, onClose, initial, orders, divisio
       <div className="form-section-title">Work details</div>
       <div className="form-grid cols-3">
         <Field label="Work date" required error={errors.work_date}>
-          <input type="date" className={`input ${errors.work_date ? 'invalid' : ''}`} value={form.work_date}
-            onChange={(e) => set('work_date', e.target.value)} />
+          <DateInput className={`input ${errors.work_date ? 'invalid' : ''}`} value={form.work_date}
+            onChange={(_v) => set('work_date', _v)} />
         </Field>
         <Field label="Order number" hint="Leave empty for non-order work">
           <select className="select" value={form.order_id} onChange={(e) => onOrderChange(e.target.value)}>
@@ -640,11 +641,11 @@ export default function AssignmentForm({ open, onClose, initial, orders, divisio
 
       <div className="form-grid cols-3" style={{ marginTop: 14 }}>
         <Field label="Start date">
-          <input type="date" className="input" value={form.start_date} onChange={(e) => set('start_date', e.target.value)} />
+          <DateInput className="input" value={form.start_date} onChange={(_v) => set('start_date', _v)} />
         </Field>
         <Field label="Expected completion" error={errors.expected_completion}>
-          <input type="date" className={`input ${errors.expected_completion ? 'invalid' : ''}`} value={form.expected_completion}
-            onChange={(e) => set('expected_completion', e.target.value)} />
+          <DateInput className={`input ${errors.expected_completion ? 'invalid' : ''}`} value={form.expected_completion}
+            onChange={(_v) => set('expected_completion', _v)} />
         </Field>
         <Field label="Work status">
           <select className="select" value={form.status} onChange={(e) => set('status', e.target.value)}>

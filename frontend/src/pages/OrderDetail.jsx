@@ -19,6 +19,7 @@ import { useSettings } from '../settings'
 import { inr, inr2, fmtDate, todayISO, statusTone, isOverdue, fileSize, siteLabel } from '../utils'
 import { previewExtractJob, emptySheet, SheetGrid, rowsFromGrid, gridFromMappedRows, numericRowsFromGrid, SundryChargesFooter, parseSundryPercent, applyAmountCalcs, orderValueCalcs, gridAmountTotal, assetIdsFromCell, assetIdsIssue, requiredAssetCount } from './OrderExtract'
 import { useAuth } from '../auth'
+import DateInput from '../components/DateInput'
 
 const RETURN_CATEGORY_OPTIONS = ['Scrap', 'Damaged Material', 'Recovered Material', 'Unused Material', 'Other']
 const RETURN_CONDITION_OPTIONS = ['Good', 'Usable', 'Damaged', 'Scrap', 'Not Specified']
@@ -96,7 +97,11 @@ export default function OrderDetail() {
   const [meta, setMeta] = useState(null)
   const [editOpen, setEditOpen] = useState(false)
   const [assignOpen, setAssignOpen] = useState(false)
-  const [tab, setTab] = useState('overview')
+  const [tab, setTab] = useState(() => {
+    const requested = new URLSearchParams(window.location.search).get('tab')
+    const allowed = ['overview', 'materials', 'description', 'receipts', 'assignments', 'expenses', 'files']
+    return allowed.includes(requested) ? requested : 'overview'
+  })
   const [pdfBusy, setPdfBusy] = useState(false)
   const [returnOpen, setReturnOpen] = useState(false)
   const [returnDate, setReturnDate] = useState(todayISO())
@@ -450,7 +455,7 @@ export default function OrderDetail() {
               {o.bill_sent_company_memo && <div className="kv"><span className="kv-label">Bill Sent Co. Memo</span><span className="kv-value">{o.bill_sent_company_memo}</span></div>}
               {o.bill_sent_memo_no && <div className="kv"><span className="kv-label">Bill Sent &amp; Memo No</span><span className="kv-value">{o.bill_sent_memo_no}</span></div>}
               {o.division_memo_no && <div className="kv"><span className="kv-label">Division Memo No</span><span className="kv-value">{o.division_memo_no}</span></div>}
-              {o.mb_no && <div className="kv"><span className="kv-label">M B No.</span><span className="kv-value">{o.mb_no}</span></div>}
+              {o.mb_no && <div className="kv"><span className="kv-label">M.B. No.</span><span className="kv-value">{o.mb_no}</span></div>}
               {o.br_no && <div className="kv"><span className="kv-label">BR No.</span><span className="kv-value">{o.br_no}</span></div>}
               {o.network_number && <div className="kv"><span className="kv-label">Network</span><span className="kv-value">{o.network_number}</span></div>}
               {o.reservation_number && <div className="kv"><span className="kv-label">Reservation</span><span className="kv-value">{o.reservation_number}</span></div>}
@@ -805,7 +810,7 @@ function RecordReceiptPanel({
         {error && <div className="alert alert-danger mb-16">{error}</div>}
         <div className="form-grid" style={{ marginBottom: 12 }}>
           <Field label="Receipt date" required>
-            <input type="date" className="input" value={receiptDate} onChange={(e) => onDate(e.target.value)} />
+            <DateInput className="input" value={receiptDate} onChange={(_v) => onDate(_v)} />
           </Field>
           <Field label="SIN / Reference" hint="Auto-generated if left as suggested">
             <input className="input" value={receiptNumber} onChange={(e) => onNumber(e.target.value)} placeholder="SIN-0001" />
@@ -1363,7 +1368,7 @@ function ReturnMaterialPanel({
         {shownError && <div className="alert alert-danger mb-16">{shownError}</div>}
         <div className="form-grid" style={{ marginBottom: 12 }}>
           <Field label="Return date" required>
-            <input type="date" className="input" value={returnDate} onChange={(e) => onDate(e.target.value)} />
+            <DateInput className="input" value={returnDate} onChange={(_v) => onDate(_v)} />
           </Field>
           <Field label="SRN / Reference" hint="Auto-generated if left as suggested">
             <input className="input" value={returnNumber} onChange={(e) => onNumber(e.target.value)} placeholder="SRN-0001" />
@@ -1488,7 +1493,7 @@ function ReturnMaterialPanel({
                         </select>
                       </td>
                       <td>
-                        <input type="date" className="input" value={r.return_date || returnDate} onChange={(e) => updateScrap(i, { return_date: e.target.value })} disabled={busy} />
+                        <DateInput className="input" value={r.return_date || returnDate} onChange={(_v) => updateScrap(i, { return_date: _v })} disabled={busy} />
                       </td>
                       <td>
                         <input className="input" value={r.remarks} onChange={(e) => updateScrap(i, { remarks: e.target.value })} placeholder="Optional" disabled={busy} />

@@ -8,7 +8,7 @@ const SUPERVISOR_FIELDS = [
   { key: 'supervisor_name', label: 'Supervisor Name', required: true, placeholder: 'e.g. Papan Sarkar' },
   { key: 'scc_no', label: 'S.C.C. No.', required: true, placeholder: 'e.g. SCC02/2023/01184', numeric: true },
   { key: 'address', label: 'Address', required: true, placeholder: 'e.g. Dhaltitha, 24 Parganas (N)', multiline: true },
-  { key: 'licence_valid', label: 'Licence Valid Up To', required: false, placeholder: 'DD.MM.YYYY (e.g. 28.07.2035)' },
+  { key: 'licence_valid', label: 'Licence Valid Up To', required: false, placeholder: 'DD-MM-YYYY (e.g. 28-07-2035)' },
 ]
 
 const OVERRIDE_FIELDS = [

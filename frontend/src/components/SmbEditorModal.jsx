@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, Plus, RotateCcw, Save, Trash2, X } from 'lucide-rea
 import { api } from '../api'
 import { useToast } from './Toast'
 import { Modal, Spinner } from './ui'
+import DateInput from './DateInput'
 
 const TEXT_FIELDS = [
   ['kicker', 'Header kicker'],
@@ -19,7 +20,7 @@ function newId(prefix) {
 function dotDate(iso) {
   if (!iso) return ''
   const [y, m, d] = String(iso).split('-')
-  return y && m && d ? `${d}.${m}.${y}` : ''
+  return y && m && d && y.length === 4 ? `${d}-${m}-${y}` : String(iso)
 }
 
 export default function SmbEditorModal({ orderId, orderNumber, onClose }) {
@@ -192,12 +193,9 @@ export default function SmbEditorModal({ orderId, orderNumber, onClose }) {
             <div className="smb-ed-grid-2">
               <label className="field">
                 <span className="field-label">Date of Measurement</span>
-                <input
-                  type="date"
-                  className="input"
+                <DateInput className="input"
                   value={measureDate}
-                  onChange={(e) => setMeasureDate(e.target.value)}
-                />
+                  onChange={(_v) => setMeasureDate(_v)} />
               </label>
               <label className="field">
                 <span className="field-label">Measurement Taken By</span>
