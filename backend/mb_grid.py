@@ -582,8 +582,6 @@ PAGE2_HEADER_LAST_ROW = 83
 PAGE2_BODY_FIRST_ROW = 84
 PAGE2_BODY_LAST_ROW = 152
 TOTALS_BLOCK_HEIGHT = 6  # totals rows + table bottom
-PAGE3_FIRST_ROW = 155
-PAGE3_FRAME_LAST_ROW = 212  # bottom table border of the fixed continuation page
 # Column right edges carrying the vertical dividers of the item table.
 CONTINUATION_DIVIDER_COLS = (2, 6, 16, 18, 19, 21, 22, 24, 25)
 
@@ -737,20 +735,18 @@ def _clear_region(grid, start, end):
 
 
 def _continuation_frame_units(grid):
-    """Height of the fixed continuation-page table frame (page 3)."""
-    return sum(
-        float(grid["rows"][r - 1].get("h") or 15.0)
-        for r in range(PAGE3_FIRST_ROW, PAGE3_FRAME_LAST_ROW + 1)
-        if not grid["rows"][r - 1].get("hidden")
-    )
+    """Full printable height of a continuation page (to the bottom margin)."""
+    return _page_budget_units(grid)
 
 
 def _extend_continuation_frame(grid, content_last_row, closing_row):
-    """Extend page-2 column dividers + bottom border to the page-3 frame end.
+    """Extend page-2 column dividers + bottom border to the bottom margin.
 
-    When an overflow continuation ends above the standard frame bottom, blank
-    rows are opened below it so the vertical dividers run continuously to the
-    same full-page bottom border position used by the fixed page 3 frame.
+    Page 2 has no certificate/signature block below it, so when the overflow
+    content ends above the standard bottom margin the remaining rows are opened
+    as blank frame rows.  All item-column dividers then run uninterrupted down
+    to a closing bottom border at the full-page bottom position matching the
+    bottom margin of pages 1, 3 and 4.
     """
     current = sum(
         float(grid["rows"][r - 1].get("h") or 15.0)
@@ -758,7 +754,7 @@ def _extend_continuation_frame(grid, content_last_row, closing_row):
         if not grid["rows"][r - 1].get("hidden")
     )
     remaining = _continuation_frame_units(grid) - current
-    if remaining <= 0.01:
+    if remaining <= 4.0:
         return content_last_row
     row = content_last_row + 1
     while remaining > 0.01 and row <= PAGE2_BODY_LAST_ROW:
@@ -780,6 +776,30 @@ def _extend_continuation_frame(grid, content_last_row, closing_row):
         remaining -= height
         row += 1
     return content_last_row
+
+
+def _add_page2_outer_edges(grid, first_row, last_row):
+    """Close the page-2 table with outer left/right vertical borders."""
+    seen = set()
+    for r in range(first_row, last_row + 1):
+        if grid["rows"][r - 1].get("hidden"):
+            continue
+        for col, side in ((1, "left"), (GRID_COLS, "right")):
+            anchor_row, anchor_col = r, col
+            for m in grid["merges"]:
+                if m[0] <= r <= m[2] and m[1] <= col <= m[3]:
+                    anchor_row, anchor_col = m[0], m[1]
+                    break
+            key = (anchor_row, anchor_col, side)
+            if key in seen:
+                continue
+            seen.add(key)
+            cell_key = f"{anchor_row},{anchor_col}"
+            rec = grid["cells"].get(cell_key)
+            if rec is None:
+                rec = {"s": {"font": "Arial", "size": 10.0, "bold": False}}
+                grid["cells"][cell_key] = rec
+            rec.setdefault("s", {}).setdefault("border", {})[side] = ["medium", [0, 0, 0]]
 
 
 def _write_item(grid, item, idx, sl_row):
@@ -885,7 +905,8 @@ def build_grid(payload, overrides=None):
         _stamp_rows(grid, totals_block, totals_row)
         totals_row_out = totals_row
         content_last_row = totals_row + len(TOTALS_BLOCK_SRC) - 1
-        _extend_continuation_frame(grid, content_last_row, closing_row)
+        page2_last_row = _extend_continuation_frame(grid, content_last_row, closing_row)
+        _add_page2_outer_edges(grid, PAGE2_HEADER_FIRST_ROW + 2, page2_last_row)
     else:
         totals_row_out = PAGE1_TOTALS_FIRST_ROW
 
