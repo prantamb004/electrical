@@ -515,22 +515,37 @@ def _estimate_description_lines(desc, col_widths=None):
     """Estimate wrapped line count for a description cell (grid units).
 
     Uses the rendered description-column width in PDF points at the sheet's
-    native scale; conservative so row growth matches the PDF wrap.
+    native scale and the same greedy word wrap as the PDF renderer so the row
+    growth matches the actual render.  Conservative so rows never clip.
     """
     text = " ".join(str(desc or "").split())
     if not text:
         return 1
     widths = col_widths or _COL_WIDTHS_FOR_WRAP
-    col_units = sum(
-        widths[c - 1] for c in range(DESCRIPTION_COLS[0], DESCRIPTION_COLS[1] + 1)
+    desc_pt = sum(
+        (float(widths[c - 1]) * 7.0 + 5.0) * 0.75
+        for c in range(DESCRIPTION_COLS[0], DESCRIPTION_COLS[1] + 1)
     )
-    # Excel column width unit converts to ~7px per char, 0.75pt per px.
-    max_pt = (col_units * 7.0 + (DESCRIPTION_COLS[1] - DESCRIPTION_COLS[0] + 1) * 5.0) * 0.75
-    max_pt = max(20.0, max_pt - 4.0)
+    max_w = max(20.0, desc_pt - 4.0)
+    size = ITEM_FONT_SIZE * 0.98
     try:
         import pymupdf
-        length = pymupdf.get_text_length(text, fontname="helv", fontsize=ITEM_FONT_SIZE)
-        return max(1, int(length // max_pt) + 1)
+
+        def text_width(s):
+            return pymupdf.get_text_length(s, fontname="helv", fontsize=size)
+
+        lines = 0
+        line = ""
+        for word in text.split(" "):
+            candidate = f"{line} {word}".strip()
+            if not line or text_width(candidate) <= max_w:
+                line = candidate
+            else:
+                lines += 1
+                line = word
+        if line:
+            lines += 1
+        return max(1, lines)
     except Exception:  # noqa: BLE001 - fall back to character estimate
         return max(1, int(len(text) // 45) + 1)
 
@@ -567,6 +582,10 @@ PAGE2_HEADER_LAST_ROW = 83
 PAGE2_BODY_FIRST_ROW = 84
 PAGE2_BODY_LAST_ROW = 152
 TOTALS_BLOCK_HEIGHT = 6  # totals rows + table bottom
+PAGE3_FIRST_ROW = 155
+PAGE3_FRAME_LAST_ROW = 212  # bottom table border of the fixed continuation page
+# Column right edges carrying the vertical dividers of the item table.
+CONTINUATION_DIVIDER_COLS = (2, 6, 16, 18, 19, 21, 22, 24, 25)
 
 
 def _col_points_total(grid):
@@ -717,6 +736,52 @@ def _clear_region(grid, start, end):
     ]
 
 
+def _continuation_frame_units(grid):
+    """Height of the fixed continuation-page table frame (page 3)."""
+    return sum(
+        float(grid["rows"][r - 1].get("h") or 15.0)
+        for r in range(PAGE3_FIRST_ROW, PAGE3_FRAME_LAST_ROW + 1)
+        if not grid["rows"][r - 1].get("hidden")
+    )
+
+
+def _extend_continuation_frame(grid, content_last_row, closing_row):
+    """Extend page-2 column dividers + bottom border to the page-3 frame end.
+
+    When an overflow continuation ends above the standard frame bottom, blank
+    rows are opened below it so the vertical dividers run continuously to the
+    same full-page bottom border position used by the fixed page 3 frame.
+    """
+    current = sum(
+        float(grid["rows"][r - 1].get("h") or 15.0)
+        for r in range(PAGE2_HEADER_FIRST_ROW, content_last_row + 1)
+        if not grid["rows"][r - 1].get("hidden")
+    )
+    remaining = _continuation_frame_units(grid) - current
+    if remaining <= 0.01:
+        return content_last_row
+    row = content_last_row + 1
+    while remaining > 0.01 and row <= PAGE2_BODY_LAST_ROW:
+        height = float(grid["rows"][row - 1].get("h") or 15.0) or 15.0
+        closing_here = height >= remaining - 0.01
+        if closing_here:
+            grid["rows"][row - 1]["h"] = remaining
+        else:
+            grid["rows"][row - 1]["h"] = height
+        grid["rows"][row - 1]["hidden"] = False
+        if closing_here:
+            _stamp_rows(grid, closing_row, row)
+            grid["rows"][row - 1]["h"] = remaining
+            return row
+        for col in CONTINUATION_DIVIDER_COLS:
+            grid["cells"][f"{row},{col}"] = {
+                "s": {"border": {"right": ["medium", [0, 0, 0]]}}
+            }
+        remaining -= height
+        row += 1
+    return content_last_row
+
+
 def _write_item(grid, item, idx, sl_row):
     val_row = sl_row + 1
     qty = item.get("quantity")
@@ -819,6 +884,8 @@ def build_grid(payload, overrides=None):
         totals_row = row
         _stamp_rows(grid, totals_block, totals_row)
         totals_row_out = totals_row
+        content_last_row = totals_row + len(TOTALS_BLOCK_SRC) - 1
+        _extend_continuation_frame(grid, content_last_row, closing_row)
     else:
         totals_row_out = PAGE1_TOTALS_FIRST_ROW
 
@@ -916,6 +983,10 @@ def _apply_totals(grid, totals_row, work_total, cgst_amount, sgst_amount, bill_t
     _set_cell(grid, totals_row, 7, "Grand Total-")
     _set_cell(grid, totals_row + 3, 7, "       Total Bill Value Rs:-")
     _set_cell(grid, totals_row + 4, 7, words)
+    for offset in range(4):
+        rec = grid["cells"].get(f"{totals_row + offset},7")
+        if rec is not None:
+            rec.setdefault("s", {})["pad_right"] = 4.0
 
 
 def _pct(value):

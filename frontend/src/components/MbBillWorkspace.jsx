@@ -108,6 +108,7 @@ function styleToCss(style, opts = {}) {
     lineHeight: 1.12,
     padding: '0 2px',
   }
+  if (s.pad_right) css.paddingRight = `${s.pad_right}px`
   if (s.color) css.color = `rgb(${s.color[0]},${s.color[1]},${s.color[2]})`
   if (s.fill && opts.fill !== false) css.background = `rgb(${s.fill[0]},${s.fill[1]},${s.fill[2]})`
   if (opts.borders !== false && s.border) {

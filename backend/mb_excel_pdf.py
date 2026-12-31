@@ -323,6 +323,7 @@ def _format_numeric(value, fmt):
 def _draw_text(page, style, value, rect, scale, neighbor_width=0.0):
     x0, y0, x1, y1 = rect
     pad = 0.8
+    pad_right = float(style.get("pad_right", pad) or pad)
     base_size = float(style.get("size") or 10.0)
     size = base_size * scale * 0.98
     font, regular = _font_names(style)
@@ -376,19 +377,27 @@ def _draw_text(page, style, value, rect, scale, neighbor_width=0.0):
 
     line_h = size * 1.12
     total_h = line_h * len(lines)
+    # Use the font's real ascender/descender so centred text is measured by its
+    # actual ink box and never lands on (or crosses) a cell border.
+    face = pymupdf.Font(fontname=font)
+    asc = face.ascender
+    desc = -face.descender
+    ink_h = (len(lines) - 1) * line_h + (asc + desc) * size
     if v_align == "top":
-        baseline = y0 + pad + size * 0.82
+        first_baseline = y0 + pad + asc * size
     elif v_align == "center":
-        baseline = y0 + (y1 - y0 - total_h) / 2.0 + size * 0.82
+        top = y0 + (y1 - y0 - ink_h) / 2.0
+        first_baseline = top + asc * size
     else:  # bottom
-        baseline = y1 - pad - total_h + size * 0.82
+        first_baseline = y1 - pad - ink_h + asc * size
 
+    baseline = first_baseline
     for line in lines:
         width = pymupdf.get_text_length(line, fontname=font, fontsize=size)
         if h_align == "center":
             tx = x0 + (x1 - x0 - width) / 2.0
         elif h_align == "right":
-            tx = x1 - pad - width
+            tx = x1 - max(pad, pad_right) - width
         else:
             tx = x0 + pad
         page.insert_text((tx, baseline), line, fontname=font, fontsize=size, color=(0, 0, 0))
