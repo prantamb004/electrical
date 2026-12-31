@@ -5411,7 +5411,9 @@ def build_tax_invoice_pdf(payload):
     party_lead_b, party_lead_n = 8.4, 8.2
     party_gap_y = 0.4
     party_bottom_pad = 1.8
-    meta_step = 8.4
+    body_top_gap = 5.0
+    body_bottom_pad = 5.0
+    meta_step = 9.4
     subject_fs, subject_lead = 7.4, 8.4
     total_h = 18
     panel_h = 90
@@ -5555,6 +5557,55 @@ def build_tax_invoice_pdf(payload):
 
     party_pad_x = 8
 
+    def _clean_optional(value):
+        text_value = "" if value is None else str(value).strip()
+        if text_value in ("", "-", "—", "–"):
+            return ""
+        return text_value
+
+    def _optional_pair(label, left_val, right_val):
+        left_val = _clean_optional(left_val)
+        right_val = _clean_optional(right_val)
+        if not left_val and not right_val:
+            return None
+        if left_val and right_val:
+            return (f"{label} No. / Date", f"{left_val} / {right_val}")
+        if left_val:
+            return (f"{label} No.", left_val)
+        return (f"{label} Date", right_val)
+
+    def _build_meta_rows():
+        rows = []
+        inv_no = _clean_optional(payload.get("invoice_number")) or ("DRAFT" if payload.get("draft") else "")
+        rows.append(("Invoice No.", inv_no or "—"))
+        for label, key in (
+            ("Invoice Date", "invoice_date"),
+            ("PO No.", "po_number"),
+            ("PO Date", "po_date"),
+        ):
+            rows.append((label, _clean_optional(payload.get(key)) or "—"))
+        pair = _optional_pair("LOI", payload.get("loi_number"), payload.get("loi_date"))
+        if pair:
+            rows.append(pair)
+        memo_no = _clean_optional(payload.get("memo_number"))
+        if memo_no:
+            rows.append(("Memo No.", memo_no))
+        memo_date = _clean_optional(payload.get("memo_date"))
+        if memo_date:
+            rows.append(("Memo Date", memo_date))
+        for label, key in (
+            ("Commencement", "commencement_date"),
+            ("Completion", "completion_date"),
+        ):
+            rows.append((label, _clean_optional(payload.get(key)) or "—"))
+        pair = _optional_pair("Way Bill", payload.get("way_bill_no"), payload.get("way_bill_date"))
+        if pair:
+            rows.append(pair)
+        pair = _optional_pair("Challan", payload.get("challan_no"), payload.get("challan_date"))
+        if pair:
+            rows.append(pair)
+        return rows
+
     def party_entries(prefix):
         org = payload.get(prefix + "_org") or ""
         short = payload.get(prefix + "_short") or ""
@@ -5580,45 +5631,88 @@ def build_tax_invoice_pdf(payload):
                 entries.append((content, bold))
         return entries
 
+    def _font_ascent(font, size):
+        try:
+            return pdfmetrics.getAscent(font, size)
+        except Exception:  # noqa: BLE001
+            return size * 0.72
+
+    def _font_descent(font, size):
+        try:
+            return abs(pdfmetrics.getDescent(font, size))
+        except Exception:  # noqa: BLE001
+            return size * 0.22
+
+    meta_label_font = "Times-Roman"
+    meta_label_size = 7.4
+    meta_value_font = _inv_font(True)
+    meta_value_size = 7.6
+    meta_ascent = max(
+        _font_ascent(meta_label_font, meta_label_size),
+        _font_ascent(meta_value_font, meta_value_size),
+    )
+    meta_descent = max(
+        _font_descent(meta_label_font, meta_label_size),
+        _font_descent(meta_value_font, meta_value_size),
+    )
+
     def party_entries_height(entries, width):
-        height = 0.0
+        if not entries:
+            return party_head_h + body_top_gap + body_bottom_pad
+        first_bold = bool(entries[0][1])
+        first_font = _inv_font(True) if first_bold else "Times-Roman"
+        first_size = 8.5 if first_bold else 7.9
+        baseline = body_top_gap + _font_ascent(first_font, first_size)
+        last_font = first_font
+        last_size = first_size
         for content, bold in entries:
             font = _inv_font(True) if bold else "Times-Roman"
             size = 8.5 if bold else 7.9
             lead = party_lead_b if bold else party_lead_n
             lines = wrapped(content, font, size, width)
-            height += len(lines) * lead + party_gap_y
-        return height
+            n = max(1, len(lines))
+            last_baseline = baseline + (n - 1) * lead
+            baseline = last_baseline + lead + party_gap_y
+            last_font, last_size = font, size
+        reach = (last_baseline + _font_descent(last_font, last_size))
+        return party_head_h + reach + body_bottom_pad
 
     def draw_party_box(x, y, width, title, entries, bottom_y):
         stroke_box(x, bottom_y, x + width, y, INVOICE_TEAL, width=0.8, radius=4)
         fill_rect(x, y - party_head_h, x + width, y, INVOICE_TINT, radius=4)
         fill_rect(x, y - party_head_h, x + width, y - party_head_h + 5, INVOICE_TINT)
-        line(x + 2, y - party_head_h, x + width - 2, y - party_head_h, INVOICE_AMBER, width=1.4)
-        ty = y - 12.4
-        title_size = 8.1 if len(title) > 30 else 8.3
-        text(x + party_pad_x, ty, title, font=_inv_font(True), size=title_size, color=INVOICE_DEEP)
-        cursor = y - (party_head_h + 6.0)
+        divider = y - party_head_h
+        line(x + 2, divider, x + width - 2, divider, INVOICE_AMBER, width=1.4)
+        text(x + party_pad_x, y - 12.4, title, font=_inv_font(True), size=8.1 if len(title) > 30 else 8.3, color=INVOICE_DEEP)
+        baseline = divider - body_top_gap
+        if entries:
+            first_bold = bool(entries[0][1])
+            first_font = _inv_font(True) if first_bold else "Times-Roman"
+            first_size = 8.5 if first_bold else 7.9
+            baseline -= _font_ascent(first_font, first_size)
         for content, bold in entries:
             font = _inv_font(True) if bold else "Times-Roman"
             size = 8.5 if bold else 7.9
             lead = party_lead_b if bold else party_lead_n
-            cursor -= draw_wrapped(x + party_pad_x, cursor, content, font, size, width - 16, lead)
-            cursor -= party_gap_y
-        return cursor
+            lines = wrapped(content, font, size, width - 16)
+            n = max(1, len(lines))
+            draw_wrapped(x + party_pad_x, baseline, content, font, size, width - 16, lead)
+            baseline -= (n - 1) * lead + lead + party_gap_y
+        return baseline
 
     def draw_meta_box(x, y, width, rows, bottom_y):
         stroke_box(x, bottom_y, x + width, y, INVOICE_TEAL, width=0.8, radius=4)
         fill_rect(x, y - party_head_h, x + width, y, INVOICE_TINT, radius=4)
         fill_rect(x, y - party_head_h, x + width, y - party_head_h + 5, INVOICE_TINT)
-        line(x + 2, y - party_head_h, x + width - 2, y - party_head_h, INVOICE_AMBER, width=1.4)
+        divider = y - party_head_h
+        line(x + 2, divider, x + width - 2, divider, INVOICE_AMBER, width=1.4)
         text(x + party_pad_x, y - 12.4, "INVOICE & ORDER DETAILS", font=_inv_font(True), size=7.9, color=INVOICE_DEEP)
-        cursor = y - (party_head_h + 7.6)
+        baseline = divider - body_top_gap - meta_ascent
         for label, value in rows:
-            text(x + party_pad_x, cursor, label, font="Times-Roman", size=7.4, color=INVOICE_MUTED)
-            text(x + width - party_pad_x, cursor, value or "—", font=_inv_font(True), size=7.6, align="right", color=INVOICE_DEEP)
-            cursor -= meta_step
-        return cursor
+            text(x + party_pad_x, baseline, label, font=meta_label_font, size=meta_label_size, color=INVOICE_MUTED)
+            text(x + width - party_pad_x, baseline, value, font=meta_value_font, size=meta_value_size, align="right", color=INVOICE_DEEP)
+            baseline -= meta_step
+        return baseline
 
     def draw_subject(y):
         subject = (payload.get("subject") or "").strip()
@@ -5740,35 +5834,24 @@ def build_tax_invoice_pdf(payload):
     party_y = y
     bill_lines = party_entries("bill_to")
     ship_lines = party_entries("ship_to")
-    meta = [
-        ("Invoice No.", payload.get("invoice_number") or ("DRAFT" if payload.get("draft") else "")),
-        ("Invoice Date", payload.get("invoice_date") or ""),
-        ("PO No.", payload.get("po_number") or ""),
-        ("PO Date", payload.get("po_date") or ""),
-        ("LOI No. / Date", payload.get("loi_number") or "—"),
-        ("Memo No.", payload.get("memo_number") or ""),
-        ("Memo Date", payload.get("memo_date") or "—"),
-        ("Commencement", payload.get("commencement_date") or ""),
-        ("Completion", payload.get("completion_date") or ""),
-    ]
-    for extra_label, extra_key in [
-        ("Way Bill No.", "way_bill_no"), ("Way Bill Date", "way_bill_date"),
-        ("Challan No.", "challan_no"), ("Challan Date", "challan_date"),
-    ]:
-        if str(payload.get(extra_key) or "").strip():
-            meta.append((extra_label, payload.get(extra_key) or ""))
+    meta = _build_meta_rows()
 
     party_gap = 10
     col_w = (usable - 2 * party_gap) / 3
     x1 = left
     x2 = left + col_w + party_gap
     x3 = left + 2 * (col_w + party_gap)
-    meta_rows_cap = 11
-    if len(meta) > meta_rows_cap:
-        meta = meta[:meta_rows_cap]
-    bill_h = party_head_h + 7.0 + party_entries_height(bill_lines, col_w - 16) + party_bottom_pad
-    ship_h = party_head_h + 7.0 + party_entries_height(ship_lines, col_w - 16) + party_bottom_pad
-    meta_h = party_head_h + 8.8 + len(meta) * meta_step + party_bottom_pad
+    bill_h = party_entries_height(bill_lines, col_w - 16)
+    ship_h = party_entries_height(ship_lines, col_w - 16)
+    meta_rows_h = (len(meta) - 1) * meta_step if meta else 0.0
+    meta_h = (
+        party_head_h
+        + body_top_gap
+        + meta_ascent
+        + max(0.0, meta_rows_h)
+        + (meta_descent if meta else 0.0)
+        + body_bottom_pad
+    )
     party_h = max(bill_h, ship_h, meta_h, 86.0)
     party_bottom = party_y - party_h
     b1 = draw_party_box(x1, party_y, col_w, "DETAILS OF RECEIVER (BILL TO)", bill_lines, party_bottom)

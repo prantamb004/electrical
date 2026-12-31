@@ -6480,8 +6480,19 @@ def pad_payload_fields(settings):
     }
 
 
+def _optional_invoice_text(value):
+    cleaned = "" if value is None else str(value).strip()
+    if cleaned in ("", "-", "—", "–"):
+        return ""
+    return cleaned
+
+
 def tax_invoice_draft_payload(o, data=None, invoice_date=None, invoice_number=None, draft=False):
-    data = data or {}
+    data = dict(data or {})
+    for optional_key in ("loi_number", "loi_date", "memo_date", "way_bill_no", "way_bill_date", "challan_no", "challan_date"):
+        if optional_key in data:
+            cleaned = _optional_invoice_text(data.get(optional_key))
+            data[optional_key] = cleaned if cleaned else ""
     settings = load_settings()
     invoice_date = invoice_date or parse_date(data.get("invoice_date"), "Invoice date") or date.today()
     if draft:
