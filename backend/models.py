@@ -1702,6 +1702,8 @@ class TaxInvoice(db.Model):
     ship_to_pan = db.Column(db.String(20), default="")
     ship_to_email = db.Column(db.String(160), default="")
     ship_to_phone = db.Column(db.String(80), default="")
+    ship_to_type = db.Column(db.String(20), default="")
+    ship_to_entity_id = db.Column(db.Integer, nullable=True)
     way_bill_no = db.Column(db.String(80), default="")
     way_bill_date = db.Column(db.Date, nullable=True)
     challan_no = db.Column(db.String(80), default="")
@@ -1781,6 +1783,8 @@ class TaxInvoice(db.Model):
             "ship_to_pan": self.ship_to_pan or "",
             "ship_to_email": self.ship_to_email or "",
             "ship_to_phone": self.ship_to_phone or "",
+            "ship_to_type": self.ship_to_type or "",
+            "ship_to_entity_id": self.ship_to_entity_id,
             "way_bill_no": self.way_bill_no or "",
             "way_bill_date": self.way_bill_date.isoformat() if self.way_bill_date else None,
             "challan_no": self.challan_no or "",

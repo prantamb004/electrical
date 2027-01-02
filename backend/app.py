@@ -412,6 +412,8 @@ def ensure_schema():
             "challan_date": "ALTER TABLE tax_invoices ADD COLUMN challan_date DATE",
             "bill_to_org": "ALTER TABLE tax_invoices ADD COLUMN bill_to_org VARCHAR(200) DEFAULT ''",
             "ship_to_org": "ALTER TABLE tax_invoices ADD COLUMN ship_to_org VARCHAR(200) DEFAULT ''",
+            "ship_to_type": "ALTER TABLE tax_invoices ADD COLUMN ship_to_type VARCHAR(20) DEFAULT ''",
+            "ship_to_entity_id": "ALTER TABLE tax_invoices ADD COLUMN ship_to_entity_id INTEGER NULL",
             "bill_to_email": "ALTER TABLE tax_invoices ADD COLUMN bill_to_email VARCHAR(160) DEFAULT ''",
             "bill_to_phone": "ALTER TABLE tax_invoices ADD COLUMN bill_to_phone VARCHAR(80) DEFAULT ''",
             "updated_at": "ALTER TABLE tax_invoices ADD COLUMN updated_at DATETIME NULL",
@@ -6834,6 +6836,92 @@ def _invoice_site_contact(o, field):
     return _invoice_division_value(o, field)
 
 
+def _invoice_ship_type(value):
+    text = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if text in ("division", "div"):
+        return "division"
+    if text in ("supply", "store"):
+        return "supply"
+    if text in ("sub_station", "substation", "ss"):
+        return "sub_station"
+    return ""
+
+
+def _invoice_ship_ref(data):
+    data = data or {}
+    ship_type = _invoice_ship_type(data.get("ship_to_type"))
+    raw_id = data.get("ship_to_entity_id")
+    if raw_id in (None, ""):
+        raw_id = data.get("ship_to_id")
+    try:
+        entity_id = int(str(raw_id).strip())
+    except (TypeError, ValueError):
+        entity_id = None
+    if not ship_type or entity_id is None:
+        return "", None
+    return ship_type, entity_id
+
+
+def _invoice_ship_entity(data, o):
+    ship_type, entity_id = _invoice_ship_ref(data)
+    if not ship_type:
+        return None
+    order_division = getattr(o, "division", None)
+
+    def pick(primary, parent, field):
+        value = str(getattr(primary, field, "") or "").strip() if primary is not None else ""
+        if not value and parent is not None and parent is not primary:
+            value = str(getattr(parent, field, "") or "").strip()
+        return value
+
+    if ship_type == "division":
+        entity = db.session.get(Division, entity_id)
+        if entity is None:
+            return None
+        parent = order_division if order_division is not None and order_division.id != entity.id else None
+        return {
+            "type": ship_type,
+            "id": entity.id,
+            "org": (entity.name or "").strip(),
+            "address": (entity.location or "").strip() or pick(entity, parent, "location"),
+            "email": pick(entity, parent, "email"),
+            "phone": pick(entity, parent, "phone"),
+            "gstin": pick(entity, parent, "gstin"),
+            "pan": pick(entity, parent, "pan"),
+        }
+
+    if ship_type == "supply":
+        entity = db.session.get(Supply, entity_id)
+        if entity is None:
+            return None
+        parent = entity.division or order_division
+        return {
+            "type": ship_type,
+            "id": entity.id,
+            "org": (entity.name or "").strip(),
+            "address": pick(entity, parent, "address") or pick(entity, parent, "location"),
+            "email": pick(entity, parent, "email"),
+            "phone": pick(entity, parent, "phone"),
+            "gstin": pick(entity, parent, "gstin"),
+            "pan": pick(entity, parent, "pan"),
+        }
+
+    entity = db.session.get(Substation, entity_id)
+    if entity is None:
+        return None
+    parent = entity.division or order_division
+    return {
+        "type": ship_type,
+        "id": entity.id,
+        "org": (entity.name or "").strip(),
+        "address": pick(entity, parent, "address") or pick(entity, parent, "location"),
+        "email": pick(entity, parent, "email"),
+        "phone": pick(entity, parent, "phone"),
+        "gstin": pick(entity, parent, "gstin"),
+        "pan": pick(entity, parent, "pan"),
+    }
+
+
 def _invoice_default_subject(o):
     work = (o.description or o.project_name or "").strip()
     if not work:
@@ -6944,17 +7032,27 @@ def tax_invoice_draft_payload(o, data=None, invoice_date=None, invoice_number=No
     bill_to_name = _invoice_party_value(data, "bill_to_name", client_name)
     ship_to_name = _invoice_party_value(data, "ship_to_name", client_name)
     bill_to_org = _invoice_party_value(data, "bill_to_org", o.division.name if o.division else "")
-    ship_to_org = _invoice_party_value(data, "ship_to_org", _invoice_site_org(o))
+    ship_type, ship_entity_id = _invoice_ship_ref(data)
+    ship_entity = _invoice_ship_entity(data, o)
     bill_to_address = _invoice_party_value(data, "bill_to_address", _invoice_party_address(o, site=False))
-    ship_to_address = _invoice_party_value(data, "ship_to_address", _invoice_party_address(o, site=True))
     bill_to_gstin = _invoice_party_value(data, "bill_to_gstin", _invoice_division_value(o, "gstin")).upper()
-    ship_to_gstin = _invoice_party_value(data, "ship_to_gstin", _invoice_division_value(o, "gstin")).upper()
     bill_to_pan = _invoice_party_value(data, "bill_to_pan", _invoice_division_value(o, "pan")).upper()
-    ship_to_pan = _invoice_party_value(data, "ship_to_pan", _invoice_division_value(o, "pan")).upper()
     bill_to_email = _invoice_party_value(data, "bill_to_email", _invoice_division_value(o, "email"))
-    ship_to_email = _invoice_party_value(data, "ship_to_email", _invoice_site_contact(o, "email"))
     bill_to_phone = _invoice_party_value(data, "bill_to_phone", _invoice_division_value(o, "phone"))
-    ship_to_phone = _invoice_party_value(data, "ship_to_phone", _invoice_site_contact(o, "phone"))
+    if ship_entity:
+        ship_to_org = ship_entity["org"]
+        ship_to_address = ship_entity["address"]
+        ship_to_gstin = ship_entity["gstin"].upper()
+        ship_to_pan = ship_entity["pan"].upper()
+        ship_to_email = ship_entity["email"]
+        ship_to_phone = ship_entity["phone"]
+    else:
+        ship_to_org = _invoice_party_value(data, "ship_to_org", _invoice_site_org(o))
+        ship_to_address = _invoice_party_value(data, "ship_to_address", _invoice_party_address(o, site=True))
+        ship_to_gstin = _invoice_party_value(data, "ship_to_gstin", _invoice_division_value(o, "gstin")).upper()
+        ship_to_pan = _invoice_party_value(data, "ship_to_pan", _invoice_division_value(o, "pan")).upper()
+        ship_to_email = _invoice_party_value(data, "ship_to_email", _invoice_site_contact(o, "email"))
+        ship_to_phone = _invoice_party_value(data, "ship_to_phone", _invoice_site_contact(o, "phone"))
     subject = (data.get("subject") if "subject" in data else _invoice_default_subject(o)) or ""
     generated_dt = datetime.now()
     safe_number = (invoice_number or f"invoice-{o.id}").replace("/", "-").replace("\\", "-")
@@ -6990,6 +7088,8 @@ def tax_invoice_draft_payload(o, data=None, invoice_date=None, invoice_number=No
         "ship_to_pan": ship_to_pan,
         "ship_to_email": ship_to_email,
         "ship_to_phone": ship_to_phone,
+        "ship_to_type": ship_type,
+        "ship_to_entity_id": ship_entity_id,
         "way_bill_no": (data.get("way_bill_no") or "").strip(),
         "way_bill_date": _invoice_dot_date(parse_date(data.get("way_bill_date"), "Way bill date") if data.get("way_bill_date") else None),
         "challan_no": (data.get("challan_no") or "").strip(),
@@ -7058,6 +7158,8 @@ def tax_invoice_stored_payload(inv):
         "ship_to_pan": inv.ship_to_pan or "",
         "ship_to_email": inv.ship_to_email or "",
         "ship_to_phone": inv.ship_to_phone or "",
+        "ship_to_type": inv.ship_to_type or "",
+        "ship_to_entity_id": inv.ship_to_entity_id,
         "way_bill_no": inv.way_bill_no or "",
         "way_bill_date": _invoice_dot_date(inv.way_bill_date),
         "challan_no": inv.challan_no or "",
@@ -7137,6 +7239,8 @@ def apply_tax_invoice_payload(inv, o, payload):
     inv.ship_to_pan = payload.get("ship_to_pan") or ""
     inv.ship_to_email = payload.get("ship_to_email") or ""
     inv.ship_to_phone = payload.get("ship_to_phone") or ""
+    inv.ship_to_type = payload.get("ship_to_type") or ""
+    inv.ship_to_entity_id = payload.get("ship_to_entity_id") or None
     inv.way_bill_no = payload.get("way_bill_no") or ""
     inv.way_bill_date = _parse_invoice_dot_or_iso(payload.get("way_bill_date"), "Way bill date") if payload.get("way_bill_date") else None
     inv.challan_no = payload.get("challan_no") or ""
@@ -7288,6 +7392,8 @@ def preview_order_invoice_pdf(oid):
         "ship_to_org": request.args.get("ship_to_org") or "",
         "ship_to_email": request.args.get("ship_to_email") or "",
         "ship_to_phone": request.args.get("ship_to_phone") or "",
+        "ship_to_type": request.args.get("ship_to_type") or "",
+        "ship_to_entity_id": request.args.get("ship_to_entity_id") or "",
         "way_bill_no": request.args.get("way_bill_no") or "",
         "way_bill_date": request.args.get("way_bill_date") or "",
         "challan_no": request.args.get("challan_no") or "",

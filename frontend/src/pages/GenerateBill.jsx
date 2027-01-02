@@ -141,12 +141,52 @@ function autoGrowTextarea(el) {
   el.style.height = `${el.scrollHeight + 4}px`
 }
 
+function shipKeyOf(type, id) {
+  return type && id != null && id !== '' ? `${type}:${id}` : ''
+}
+
+function parseShipKey(key) {
+  const [type, id] = String(key || '').split(':')
+  if (!type || !id) return null
+  return { type, id }
+}
+
+function findShipEntity(division, type, id) {
+  if (!division || !type || id == null || id === '') return null
+  if (type === 'division') return String(division.id) === String(id) ? division : null
+  if (type === 'supply') return (division.supplies || []).find((row) => String(row.id) === String(id)) || null
+  if (type === 'sub_station') return (division.substations || []).find((row) => String(row.id) === String(id)) || null
+  return null
+}
+
+function shipFormFields(type, entity, division) {
+  if (!type || !entity) {
+    return {
+      ship_to_type: '',
+      ship_to_entity_id: '',
+      ship_to_org: '',
+      ship_to_address: '',
+      ship_to_email: '',
+      ship_to_phone: '',
+    }
+  }
+  const pick = (a, b) => (a || b || '')
+  return {
+    ship_to_type: type,
+    ship_to_entity_id: String(entity.id),
+    ship_to_org: entity.name || '',
+    ship_to_address: pick(entity.address, type === 'division' ? entity.location : (division?.location || '')),
+    ship_to_email: pick(entity.email, division?.email || ''),
+    ship_to_phone: pick(entity.phone, division?.phone || ''),
+  }
+}
+
 export default function GenerateBill() {
   const toast = useToast()
   const [orders, setOrders] = useState([])
   const [divisions, setDivisions] = useState([])
   const [billDivisionId, setBillDivisionId] = useState('')
-  const [shipSupplyId, setShipSupplyId] = useState('')
+  const [shipToKey, setShipToKey] = useState('')
   const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState('')
@@ -188,6 +228,8 @@ export default function GenerateBill() {
     ship_to_address: '',
     ship_to_email: '',
     ship_to_phone: '',
+    ship_to_type: '',
+    ship_to_entity_id: '',
     way_bill_no: '',
     way_bill_date: '',
     challan_no: '',
@@ -238,30 +280,24 @@ export default function GenerateBill() {
   const applyBillDivision = (id) => {
     setBillDivisionId(id)
     const div = divisions.find((d) => String(d.id) === String(id)) || null
-    setShipSupplyId('')
+    setShipToKey(div ? shipKeyOf('division', div.id) : '')
+    const shipFields = shipFormFields(div ? 'division' : '', div, div)
     setInvoiceForm((s) => ({
       ...s,
       bill_to_org: div ? (div.name || '') : '',
       bill_to_address: div ? (div.location || '') : '',
       bill_to_email: div ? (div.email || '') : '',
       bill_to_phone: div ? (div.phone || '') : '',
-      ship_to_org: '',
-      ship_to_address: '',
-      ship_to_email: div ? (div.email || '') : '',
-      ship_to_phone: div ? (div.phone || '') : '',
+      ...shipFields,
     }))
   }
 
-  const applyShipSupply = (id) => {
-    setShipSupplyId(id)
-    const supply = (billDivision?.supplies || []).find((s) => String(s.id) === String(id))
-    setInvoiceForm((s) => ({
-      ...s,
-      ship_to_org: supply ? (supply.name || '') : '',
-      ship_to_address: supply ? (supply.address || '') : '',
-      ship_to_email: supply?.email || billDivision?.email || '',
-      ship_to_phone: supply?.phone || billDivision?.phone || '',
-    }))
+  const applyShipTo = (key, div = billDivision) => {
+    setShipToKey(key)
+    const parsed = parseShipKey(key)
+    const entity = parsed ? findShipEntity(div, parsed.type, parsed.id) : null
+    const shipFields = shipFormFields(parsed?.type || '', entity, div)
+    setInvoiceForm((s) => ({ ...s, ...shipFields }))
   }
 
   useEffect(() => {
@@ -505,9 +541,20 @@ export default function GenerateBill() {
     const div = (divs || []).find((d) => String(d.id) === String(row.division_id)) || null
     const supply = div?.supplies?.find((s) => String(s.id) === String(row.supply_id)) || null
     const substation = div?.substations?.find((s) => String(s.id) === String(row.substation_id)) || null
-    const site = supply || substation
+    const shipType = supply ? 'supply' : (substation ? 'sub_station' : (div ? 'division' : ''))
+    const shipEntity = supply || substation || div
     setBillDivisionId(row.division_id ? String(row.division_id) : '')
-    setShipSupplyId(row.supply_id ? String(row.supply_id) : '')
+    setShipToKey(shipKeyOf(shipType, shipEntity?.id))
+    const shipFields = shipEntity
+      ? shipFormFields(shipType, shipEntity, div)
+      : {
+        ship_to_type: '',
+        ship_to_entity_id: '',
+        ship_to_org: row.supply_name || row.substation_name || '',
+        ship_to_address: siteBits,
+        ship_to_email: '',
+        ship_to_phone: '',
+      }
     setInvoiceForm({
       invoice_date: todayISO(),
       subject,
@@ -518,10 +565,7 @@ export default function GenerateBill() {
       bill_to_address: div ? (div.location || '') : divisionBits,
       bill_to_email: div ? (div.email || '') : '',
       bill_to_phone: div ? (div.phone || '') : '',
-      ship_to_org: site ? (site.name || '') : (row.supply_name || row.substation_name || ''),
-      ship_to_address: site ? (site.address || '') : siteBits,
-      ship_to_email: site?.email || '',
-      ship_to_phone: site?.phone || '',
+      ...shipFields,
       way_bill_no: '',
       way_bill_date: '',
       challan_no: '',
@@ -543,10 +587,22 @@ export default function GenerateBill() {
     const shipOrg = String(inv.ship_to_org || '').trim().toLowerCase()
     const div = (divisions || []).find((d) => String(d.name || '').trim().toLowerCase() === billOrg)
     setBillDivisionId(div ? String(div.id) : '')
-    const supply = div
-      ? (div.supplies || []).find((x) => String(x.name || '').trim().toLowerCase() === shipOrg)
-      : null
-    setShipSupplyId(supply ? String(supply.id) : '')
+    let shipType = String(inv.ship_to_type || '').trim().toLowerCase()
+    if (shipType === 'substation') shipType = 'sub_station'
+    const shipEntityId = inv.ship_to_entity_id
+    let shipEntity = div ? findShipEntity(div, shipType, shipEntityId) : null
+    if (!shipEntity && div) {
+      if (String(div.name || '').trim().toLowerCase() === shipOrg) {
+        shipType = 'division'
+        shipEntity = div
+      } else {
+        const supply = (div.supplies || []).find((x) => String(x.name || '').trim().toLowerCase() === shipOrg)
+        const substation = supply ? null : (div.substations || []).find((x) => String(x.name || '').trim().toLowerCase() === shipOrg)
+        if (supply) { shipType = 'supply'; shipEntity = supply }
+        else if (substation) { shipType = 'sub_station'; shipEntity = substation }
+      }
+    }
+    setShipToKey(shipEntity ? shipKeyOf(shipType, shipEntity.id) : '')
     setInvoiceForm({
       invoice_date: dotToIsoDate(inv.invoice_date) || todayISO(),
       subject: inv.subject || '',
@@ -561,6 +617,8 @@ export default function GenerateBill() {
       ship_to_address: inv.ship_to_address || '',
       ship_to_email: inv.ship_to_email || '',
       ship_to_phone: inv.ship_to_phone || '',
+      ship_to_type: shipEntity ? shipType : '',
+      ship_to_entity_id: shipEntity ? String(shipEntity.id) : '',
       way_bill_no: inv.way_bill_no || '',
       way_bill_date: dotToIsoDate(inv.way_bill_date),
       challan_no: inv.challan_no || '',
@@ -576,6 +634,7 @@ export default function GenerateBill() {
 
   const clearOrder = () => {
     setOrder(null)
+    setShipToKey('')
     setInvoices([])
     setInvoiceDraft(null)
     setEditingInvoice(null)
@@ -1078,12 +1137,35 @@ export default function GenerateBill() {
                     {divisions.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                   </select>
                 </Field>
-                <Field label="Ship to supply" hint="Auto-fills Ship To address from the supply's saved address">
-                  <select className="select" value={shipSupplyId}
-                    disabled={!billDivision || !(billDivision.supplies || []).length}
-                    onChange={(e) => applyShipSupply(e.target.value)}>
-                    <option value="">{(billDivision?.supplies || []).length ? 'Select supply' : 'Select a division with supplies'}</option>
-                    {(billDivision?.supplies || []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                <Field
+                  label="Ship To"
+                  hint="Auto-fills Ship To address and corresponding details on the invoice from the selected entry"
+                >
+                  <select className="select" value={shipToKey}
+                    disabled={!billDivision}
+                    onChange={(e) => applyShipTo(e.target.value)}>
+                    <option value="">Select division, supply, or sub-station</option>
+                    {billDivision ? (
+                      <>
+                        <optgroup label="Division">
+                          <option value={shipKeyOf('division', billDivision.id)}>{billDivision.name}</option>
+                        </optgroup>
+                        {(billDivision.supplies || []).length ? (
+                          <optgroup label="Supply">
+                            {(billDivision.supplies || []).map((s) => (
+                              <option key={`supply-${s.id}`} value={shipKeyOf('supply', s.id)}>{s.name}</option>
+                            ))}
+                          </optgroup>
+                        ) : null}
+                        {(billDivision.substations || []).length ? (
+                          <optgroup label="Sub-Station">
+                            {(billDivision.substations || []).map((s) => (
+                              <option key={`substation-${s.id}`} value={shipKeyOf('sub_station', s.id)}>{s.name}</option>
+                            ))}
+                          </optgroup>
+                        ) : null}
+                      </>
+                    ) : null}
                   </select>
                 </Field>
               </div>
