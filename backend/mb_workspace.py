@@ -19,12 +19,12 @@ GST_RATE = 0.18
 
 # Field metadata used by the review badge: key -> (label, source hint)
 AUTO_FIELD_SOURCES = {
-    "invoice_no": "Order invoice / next tax invoice number",
+    "invoice_no": "Issued tax invoice number / DRAFT",
     "invoice_date": "Bill date",
     "po_number": "Order PO number",
     "vendor_code": "Company client vendor code",
     "division": "Work order division",
-    "sub_division": "Work order sub-division / supply",
+    "sub_division": "Manual Sub-Division entry",
     "contractor_name": "Work order contractor name",
     "name_of_work": "Invoice subject / order description",
     "bill_serial": "Serial number of this bill",
@@ -193,24 +193,13 @@ def resolve_header_fields(order, payload, helpers):
     resolved = dict(payload)
     today = date.today()
     if not resolved.get("invoice_no"):
-        try:
-            number, _, _, _ = helpers["preview_invoice_number"](today)
-            resolved["invoice_no"] = number
-        except Exception:  # noqa: BLE001
-            resolved["invoice_no"] = ""
+        resolved["invoice_no"] = "DRAFT"
     if not resolved.get("invoice_date"):
         resolved["invoice_date"] = today.strftime("%d-%m-%Y")
     resolved["invoice_date_iso"] = today.isoformat()
-    # Sub-division defaults to the supply/site unit name.
-    if not resolved.get("sub_division"):
-        site = ""
-        for unit in (order.supply, order.substation):
-            if unit and getattr(unit, "name", ""):
-                site = unit.name.strip()
-                break
-        if not site:
-            site = (order.division.name if order.division else "") or ""
-        resolved["sub_division"] = site
+    # Sub-Division is left blank on auto-fill; the operator may still enter it
+    # manually (manual values arrive through field overrides).
+    resolved["sub_division"] = resolved.get("sub_division") or ""
     # Memo / agreement line shown under Reference to agreement No.
     memo_no = (order.memo_number or order.reference_number or order.loi_number or "").strip()
     memo_dt = _dot_date(order.memo_date or order.loi_date)

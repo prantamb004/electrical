@@ -424,36 +424,39 @@ ITEM_PAIR_MERGES = (
     (1, 1, 2), (1, 3, 6), (1, 7, 16), (1, 17, 18), (1, 20, 21), (1, 23, 24), (1, 26, 28),
 )
 
-def _slot_pair_height(desc_lines):
+def _slot_pair_height(desc_lines, scale=1.0):
     """Height of one SL/value pair, growing with wrapped description lines."""
-    base_sl = ITEM_SL_HEIGHT
-    extra = 0.0
-    if desc_lines > 1:
-        extra = (desc_lines - 1) * ITEM_VALUE_HEIGHT
-    return base_sl, ITEM_VALUE_HEIGHT + extra
+    base_sl = ITEM_SL_HEIGHT * scale
+    lines = max(1, int(desc_lines or 1))
+    return base_sl, ITEM_VALUE_HEIGHT * scale * lines
 
 
-def _canonical_pair_style(grid, role_row):
+def _canonical_pair_style(grid, role_row, font_size=None):
     """Build canonical cell styles for an item SL row or value row.
 
     All item pairs share the same style so spacing and borders stay uniform.
-    Missing cells are cloned from canonical template rows (39/40).
+    Missing cells are cloned from canonical template rows (39/40).  Template
+    sample values are stripped so blank/padded slots never leak sample data.
     """
     role = 0 if role_row == "sl" else 1
     template_row = 39 + role
+    size = float(font_size if font_size is not None else ITEM_FONT_SIZE)
     styles = {}
     for col in range(1, GRID_COLS + 1):
         rec = grid["cells"].get(f"{template_row},{col}")
         if rec:
-            styles[col] = _clone_record(rec)
+            cloned = _clone_record(rec)
+            cloned.pop("v", None)
+            cloned.setdefault("s", {})
+            styles[col] = cloned
         else:
             styles[col] = {
-                "s": {"font": "Arial", "size": ITEM_FONT_SIZE, "bold": False},
+                "s": {"font": "Arial", "size": size, "bold": False},
             }
     # Ensure vertical padding is explicit and equal on every text cell.
     for col in (1, 3, 7, 17, 19, 20, 22, 23, 26):
         style = styles[col]["s"]
-        style["size"] = ITEM_FONT_SIZE
+        style["size"] = size
         style.setdefault("v", "center")
         if col == 7:
             style["h"] = "left"
@@ -478,10 +481,12 @@ def _canonical_pair_style(grid, role_row):
             style["v"] = "center"
         if col == 17 and role == 0:
             style["v"] = "center"
+    for rec in styles.values():
+        rec.setdefault("s", {})["size"] = size
     return styles
 
 
-def _apply_canonical_pair(grid, sl_row, desc_lines=1, sl_style=None, val_style=None):
+def _apply_canonical_pair(grid, sl_row, desc_lines=1, sl_style=None, val_style=None, scale=1.0):
     """Write the canonical styles + merges for one item pair at ``sl_row``."""
     sl_style = sl_style or _canonical_pair_style(grid, "sl")
     val_style = val_style or _canonical_pair_style(grid, "value")
@@ -504,7 +509,7 @@ def _apply_canonical_pair(grid, sl_row, desc_lines=1, sl_style=None, val_style=N
     for rel, c1, c2 in ITEM_PAIR_MERGES:
         grid["merges"].append([sl_row + rel, c1, sl_row + rel, c2])
     grid["merges"].sort(key=lambda m: (m[0], m[1]))
-    sl_h, val_h = _slot_pair_height(desc_lines)
+    sl_h, val_h = _slot_pair_height(desc_lines, scale)
     grid["rows"][sl_row - 1]["h"] = sl_h
     grid["rows"][sl_row - 1]["hidden"] = False
     grid["rows"][sl_row]["h"] = val_h
@@ -1008,6 +1013,33 @@ def _apply_totals(grid, totals_row, work_total, cgst_amount, sgst_amount, bill_t
         rec = grid["cells"].get(f"{totals_row + offset},7")
         if rec is not None:
             rec.setdefault("s", {})["pad_right"] = 4.0
+    _strip_totals_inner_lines(grid, totals_row)
+
+
+def _strip_totals_inner_lines(grid, totals_row):
+    """Drop horizontal rules inside the totals block, keeping verticals.
+
+    Only the top edge of the Grand Total row and the closing frame below the
+    amount-in-words row stay; the label and amount columns keep their vertical
+    dividers.
+    """
+    for offset in range(5):
+        row = totals_row + offset
+        for col in range(7, 23):
+            rec = grid["cells"].get(f"{row},{col}")
+            if not rec:
+                continue
+            style = rec.get("s")
+            if not isinstance(style, dict):
+                continue
+            border = style.get("border")
+            if not isinstance(border, dict):
+                continue
+            if offset > 0:
+                border.pop("top", None)
+            border.pop("bottom", None)
+            if not border:
+                style.pop("border", None)
 
 
 def _pct(value):

@@ -342,8 +342,8 @@ export const DESC_SHEET_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate
 export const DESC_SHEET_KEYS = ['material_code', 'material_description', 'unit', 'unit_rate', 'quantity', 'total_quantity', 'total_amount', 'consumption', 'asset_ids', 'net_quantity']
 export const DESC_REF_HEADERS = ['Req No', 'Project Id', 'Order No', 'Network No', 'PO No', 'Reservation No']
 export const DESC_REF_KEYS = ['req_no', 'project_id', 'order_no', 'network_number', 'po_number', 'reservation_number']
-export const DESC_ORDER_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Amount', ...DESC_REF_HEADERS, 'Approved Quantity', 'Issue Qty', 'Consumption', 'Asset IDs', 'Returned', 'Available Return Qty', 'Status']
-export const DESC_ORDER_KEYS = ['material_code', 'material_description', 'unit', 'unit_rate', 'quantity', 'total_amount', ...DESC_REF_KEYS, 'approved_quantity', 'received_quantity', 'consumption', 'asset_ids', 'returned_quantity', 'available_return_quantity', 'receipt_status']
+export const DESC_ORDER_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Amount', ...DESC_REF_HEADERS, 'Approved Quantity', 'Issue Qty', 'RECEIVE PENDING', 'Consumption', 'Asset IDs', 'Returned', 'Available Return Qty', 'Status']
+export const DESC_ORDER_KEYS = ['material_code', 'material_description', 'unit', 'unit_rate', 'quantity', 'total_amount', ...DESC_REF_KEYS, 'approved_quantity', 'received_quantity', 'receive_pending', 'consumption', 'asset_ids', 'returned_quantity', 'available_return_quantity', 'receipt_status']
 export const RECEIPT_SHEET_HEADERS = ['SIN / Ref', 'Date', 'Material Code', 'Description', 'Unit', 'Rate', 'Issue Qty', 'Amount', 'Recorded By', 'Remarks']
 export const RECEIPT_SHEET_KEYS = ['receipt_number', 'receipt_date', 'material_code', 'description', 'unit', 'unit_rate', 'quantity', 'total_amount', 'recorded_by', 'note_remarks']
 export const RETURN_SHEET_HEADERS = ['Sl No', 'SRN / Ref', 'Return Date', 'Material Code', 'Description', 'Unit', 'Returned Quantity', 'Total Quantity', 'Recorded By', 'Return Note']
@@ -1620,7 +1620,7 @@ function colLetter(index) {
   return s
 }
 
-const NUM_SHEET_HEADERS = new Set(['Rate', 'Quantity', 'Total Quantity', 'Amount', 'Qty', 'Qnty', 'Total Qnty', 'Rate (₹)', 'Basic (₹)', 'Total (₹)', 'Issue Qty', 'Returned Quantity', 'Returned', 'Available', 'Reorder Level', 'Unit Price', 'Approved Quantity', 'Consumption', 'Net Quantity', 'Net'])
+const NUM_SHEET_HEADERS = new Set(['Rate', 'Quantity', 'Total Quantity', 'Amount', 'Qty', 'Qnty', 'Total Qnty', 'Rate (₹)', 'Basic (₹)', 'Total (₹)', 'Issue Qty', 'RECEIVE PENDING', 'Returned Quantity', 'Returned', 'Available', 'Reorder Level', 'Unit Price', 'Approved Quantity', 'Consumption', 'Net Quantity', 'Net'])
 
 function parseClipboardText(text) {
   const normalized = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n')
@@ -1720,6 +1720,8 @@ export function SheetGrid({ grid, onChange, emptyTitle, emptyMessage, readOnlyCo
   }
   const consumptionCol = colOf('consumption')
   const assetCol = colOf('asset_ids')
+  const pendingCol = colOf('receive_pending')
+  if (pendingCol >= 0) locked.add(pendingCol)
   const patchCell = (r, c, value) => {
     onChange({
       ...grid,
@@ -1836,10 +1838,16 @@ export function SheetGrid({ grid, onChange, emptyTitle, emptyMessage, readOnlyCo
                     </td>
                   )
                 }
+                const isPending = fieldAt(c) === 'receive_pending'
+                const pendingText = String(row[c] ?? '').replace(/,/g, '')
+                const pendingNum = isPending && pendingText !== '' ? Number(pendingText) : NaN
+                const pendingTone = isPending && !Number.isNaN(pendingNum)
+                  ? (pendingNum === 0 ? 'receive-pending-zero' : (pendingNum > 0 ? 'receive-pending-positive' : 'receive-pending-negative'))
+                  : ''
                 return (
                 <td key={c} className={err ? 'sheet-cell-error' : undefined} title={typeof err === 'string' ? err : undefined}>
                   <input
-                    className={`sheet-cell${NUM_SHEET_HEADERS.has(h) ? ' sheet-num-cell' : ''}${err ? ' sheet-cell-invalid' : ''}${locked.has(c) ? ' sheet-cell-readonly' : ''}`}
+                    className={`sheet-cell${NUM_SHEET_HEADERS.has(h) ? ' sheet-num-cell' : ''}${err ? ' sheet-cell-invalid' : ''}${locked.has(c) ? ' sheet-cell-readonly' : ''}${pendingTone ? ` ${pendingTone}` : ''}`}
                     value={row[c] ?? ''}
                     readOnly={locked.has(c)}
                     data-sheet-cell={cellName(r, c)}

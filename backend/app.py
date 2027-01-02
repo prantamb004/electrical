@@ -5271,7 +5271,9 @@ def mb_bill_payload(o):
     latest_invoice = TaxInvoice.query.filter_by(order_id=o.id).order_by(
         TaxInvoice.invoice_date.desc(), TaxInvoice.id.desc()
     ).first()
-    invoice_no = latest_invoice.invoice_number if latest_invoice else ""
+    if latest_invoice is not None and (latest_invoice.status or "").strip().lower() == "draft":
+        latest_invoice = None
+    invoice_no = latest_invoice.invoice_number if latest_invoice else "DRAFT"
     invoice_date = latest_invoice.invoice_date.strftime("%d-%m-%Y") if latest_invoice else ""
     invoice_subject = (latest_invoice.subject or "").strip() if latest_invoice else ""
     name_of_work = invoice_subject or _invoice_default_subject(o)
@@ -5317,7 +5319,7 @@ def mb_bill_payload(o):
 
 
 MB_WORKSPACE_FIELDS = [
-    ("invoice_no", "Invoice No.", "Next available tax invoice number", False),
+    ("invoice_no", "Invoice No.", "Issued tax invoice / DRAFT", False),
     ("invoice_date", "Bill Date", "Bill date", False),
     ("po_number", "PO No.", "Work order PO number", False),
     ("vendor_code", "Vendor Code", "Client vendor code", False),

@@ -372,6 +372,10 @@ table.data .num { text-align: right; font-variant-numeric: tabular-nums; }
 }
 .select:focus, .input:focus, .textarea:focus { border-color: #a9c7c2; box-shadow: 0 0 0 3px rgba(15,61,62,0.07); }
 .textarea { height: auto; padding: 9px 10px; resize: vertical; min-height: 74px; line-height: 1.5; }
+.bill-subject-textarea {
+  min-height: 88px; padding: 10px 12px; line-height: 1.5; box-sizing: border-box;
+  overflow-y: hidden; resize: vertical;
+}
 .select { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%237e908c' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; padding-right: 30px; }
 .toolbar .select { width: auto; min-width: 132px; }
 .wo-search-bar {
@@ -928,6 +932,12 @@ table.data.compact td { padding: 8px 12px; }
 }
 .sheet-cell:focus { outline: 2px solid var(--primary); outline-offset: -2px; background: #fff; }
 .sheet-cell-readonly { background: #f4f7f6; color: var(--ink-3); cursor: default; }
+.sheet-cell-readonly.receive-pending-zero,
+table.data td.receive-pending-zero { color: var(--ink-3); font-weight: 500; }
+.sheet-cell-readonly.receive-pending-positive,
+table.data td.receive-pending-positive { color: #b45309; font-weight: 700; }
+.sheet-cell-readonly.receive-pending-negative,
+table.data td.receive-pending-negative { color: var(--danger); font-weight: 700; }
 .sheet-cell-invalid { background: #fff4f2; }
 .sheet-cell-error { background: #fff4f2; }
 .sheet-actions-col {

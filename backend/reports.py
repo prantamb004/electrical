@@ -2534,6 +2534,20 @@ def build_mcs_pdf(payload):
 
     # ---- Table B: store returns (original order + scrap) ----
     if rows_b or notes_b:
+        if rows_b:
+            elements.append(Spacer(1, 6))
+            elements.append(Paragraph(
+                "Returned Materials",
+                ParagraphStyle(
+                    "McsReturnedTitle",
+                    fontName=OFFICIAL_BOLD,
+                    fontSize=10.5,
+                    leading=13,
+                    alignment=0,
+                    textColor=pt.TEAL,
+                ),
+            ))
+            elements.append(Spacer(1, 4))
         b_sl_w, b_unit_w, b_eo_w, b_bal_w = 28, 40, 48, 62
         b_total = min(usable, 430)
         b_note_w = 92 if n_notes_b <= 2 else max(52, (b_total - (b_sl_w + b_unit_w + b_eo_w + b_bal_w + 120)) / n_notes_b)
@@ -2960,7 +2974,7 @@ def build_mb_bill_pdf(payload):
             _mb_text(c, xs[7] + 3, top_y - 12 - i * 10, line, "Times-Roman", 7.5)
         return y
 
-    def draw_total_row(y, label, amount, bold=False):
+    def draw_total_row(y, label, amount, bold=False, rule=True):
         row_h = 16
         if y - row_h < bottom:
             close_table(y)
@@ -2968,7 +2982,8 @@ def build_mb_bill_pdf(payload):
             y = draw_table_header(y)
         top_y = y
         y -= row_h
-        _mb_draw_hline(c, left, right, y)
+        if rule:
+            _mb_draw_hline(c, left, right, y)
         font = "Times-Bold" if bold else "Times-Roman"
         _mb_text(c, xs[3] + 4, top_y - 11, label, font, 8)
         rs, p = _mb_rs_p(amount)
@@ -2988,14 +3003,14 @@ def build_mb_bill_pdf(payload):
             running = round(running + float(amt), 2)
         y = draw_item_row(y, item)
 
-    y = draw_total_row(y, "Grand Total", work_total, bold=True)
+    y = draw_total_row(y, "Grand Total", work_total, bold=True, rule=False)
     if cgst_pct not in (None, "") and float(cgst_pct or 0) > 0:
         pct = f"{float(cgst_pct):g}"
-        y = draw_total_row(y, f"Add:- CGST @ {pct}%", cgst_amount, bold=False)
+        y = draw_total_row(y, f"Add:- CGST @ {pct}%", cgst_amount, bold=False, rule=False)
     if sgst_pct not in (None, "") and float(sgst_pct or 0) > 0:
         pct = f"{float(sgst_pct):g}"
-        y = draw_total_row(y, f"SGST @ {pct}%", sgst_amount, bold=False)
-    y = draw_total_row(y, "Total Bill Value Rs:-", bill_total, bold=True)
+        y = draw_total_row(y, f"SGST @ {pct}%", sgst_amount, bold=False, rule=False)
+    y = draw_total_row(y, "Total Bill Value Rs:-", bill_total, bold=True, rule=False)
     words_h = 28
     if y - words_h < bottom:
         close_table(y)

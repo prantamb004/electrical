@@ -505,11 +505,19 @@ export function OrderForm({ open, onClose, initial, divisions, clients, onSaved,
       const fd = new FormData()
       fd.append('file', file)
       const result = await api.upload('/orders/parse-po-pdf', fd, { timeout: 120000 })
+      const warnings = result.warnings || []
       setPoFile(file)
       applyPoResult(result)
+      if (warnings.length) setPoWarnOpen(true)
       const n = (result.services || []).length
       const m = (result.materials || []).length
-      toast.success(`PO read: ${n} service row${n === 1 ? '' : 's'} and ${m} material row${m === 1 ? '' : 's'}`)
+      if (!n && !m) {
+        const msg = warnings[0] || 'No purchase-order rows could be extracted from this PDF'
+        setPoError(msg)
+        toast.error(msg)
+      } else {
+        toast.success(`PO read: ${n} service row${n === 1 ? '' : 's'} and ${m} material row${m === 1 ? '' : 's'}`)
+      }
     } catch (e) {
       setPoError(e.message)
       toast.error(e.message)

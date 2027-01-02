@@ -306,6 +306,11 @@ def _clean_qty_text(text):
     shaped = [tok for tok in tokens if re.fullmatch(r"\d{1,4}[.,]\d{3}", tok)]
     if shaped:
         return shaped[0]
+    # A space can split the printed decimal point ("9 000" for "9.000").
+    for i in range(len(tokens) - 1):
+        left, right = tokens[i], tokens[i + 1]
+        if re.fullmatch(r"\d{1,4}", left) and re.fullmatch(r"\d{3}", right):
+            return f"{left}.{right}"
     decimals = [tok for tok in tokens if re.search(r"[.,]\d{2,3}$", tok)]
     if decimals:
         return decimals[0]
@@ -362,16 +367,29 @@ def _normalize_unit(text):
 # ---------------------------------------------------------------------------
 
 def _render_pages(data, dpi=300):
+    images = []
+    try:
+        from pdf2image import convert_from_bytes
+        from PIL import Image
+        try:
+            rendered = convert_from_bytes(data, dpi=dpi)
+            for img in rendered:
+                images.append(img.convert("L"))
+            if images:
+                return images
+        except Exception:
+            images = []
+    except ImportError:
+        pass
     try:
         import pymupdf
         from PIL import Image
     except ImportError:
-        return []
-    images = []
+        return images
     try:
         doc = pymupdf.open(stream=data, filetype="pdf")
     except Exception:
-        return []
+        return images
     try:
         for page in doc:
             try:
@@ -386,6 +404,60 @@ def _render_pages(data, dpi=300):
         except Exception:
             pass
     return images
+
+
+def _ocr_engine_available():
+    import shutil
+    return bool(shutil.which("tesseract"))
+
+
+def _adaptive_binarize(image, block_frac=0.05, offset=10):
+    """Binarize a grayscale page using a local mean threshold (no OpenCV)."""
+    try:
+        import numpy as np
+        from PIL import Image
+    except ImportError:
+        return image.convert("L")
+    arr = np.asarray(image.convert("L"), dtype=np.uint8)
+    h, w = arr.shape
+    if h < 8 or w < 8:
+        return image.convert("L")
+    win = max(15, int(round(min(h, w) * block_frac)))
+    if win % 2 == 0:
+        win += 1
+    half = win // 2
+    padded = np.pad(arr.astype(np.int32), half, mode="edge")
+    integral = padded.cumsum(0).cumsum(1)
+    integral = np.pad(integral, ((1, 0), (1, 0)), mode="constant")
+    ys = np.arange(h)
+    xs = np.arange(w)
+    y2 = ys + win
+    x2 = xs + win
+    total = (integral[np.ix_(y2, x2)] - integral[np.ix_(ys, x2)]
+             - integral[np.ix_(y2, xs)] + integral[np.ix_(ys, xs)])
+    mean = total / float(win * win)
+    binary = arr < (mean - offset)
+    return Image.fromarray(np.where(binary, 0, 255).astype(np.uint8))
+
+
+def _preprocess_page(image):
+    """Grayscale, deskew small tilt, then adaptive-binarize a rendered page.
+
+    Returns ``(deskewed_gray, binary, angle)`` so geometry detection can use
+    the continuous-tone image while OCR runs on the contrast-normalised copy.
+    """
+    gray = image.convert("L")
+    angle = _detect_skew(gray, 160, max_angle=4.0, step=0.25)
+    # Tiny angle estimates are usually noise on scans that are already square;
+    # rotating by them breaks table rule/row detection, so only deskew when
+    # the measured tilt is meaningful.
+    if abs(angle) >= 0.75:
+        gray = _deskew(gray, angle)
+        skew = angle
+    else:
+        skew = 0.0
+    binary = _adaptive_binarize(gray)
+    return gray, binary, skew
 
 
 def _detect_rotation(image):
@@ -461,8 +533,46 @@ def _ocr_words(image, config="--psm 6"):
             "width": int(data["width"][i]),
             "height": int(data["height"][i]),
             "text": token,
+            "conf": float(data["conf"][i]),
         })
     return words
+
+
+def _ocr_lines(image, config="--psm 6"):
+    """OCR an image and group words into lines with average confidence."""
+    try:
+        import pytesseract
+    except ImportError:
+        return []
+    try:
+        data = pytesseract.image_to_data(image, lang="eng", config=config,
+                                         output_type=pytesseract.Output.DICT)
+    except Exception:
+        return []
+    grouped = {}
+    for i, text in enumerate(data.get("text") or []):
+        token = _clean_text(text)
+        if not token:
+            continue
+        key = (data["block_num"][i], data["par_num"][i], data["line_num"][i])
+        grouped.setdefault(key, []).append({
+            "left": int(data["left"][i]),
+            "top": int(data["top"][i]),
+            "text": token,
+            "conf": float(data["conf"][i]),
+        })
+    lines = []
+    for items in grouped.values():
+        items.sort(key=lambda w: w["left"])
+        confs = [w["conf"] for w in items if w["conf"] >= 0]
+        lines.append({
+            "text": " ".join(w["text"] for w in items),
+            "top": min(w["top"] for w in items),
+            "left": min(w["left"] for w in items),
+            "conf": (sum(confs) / len(confs)) if confs else 0.0,
+        })
+    lines.sort(key=lambda l: (l["top"], l["left"]))
+    return lines
 
 
 # ---------------------------------------------------------------------------
@@ -471,14 +581,109 @@ def _ocr_words(image, config="--psm 6"):
 
 def _classify_page(text):
     low = (text or "").lower()
-    if "issue note" in low or "stores issue" in low:
+    if "issue note" in low or "stores issue" in low or "item code no" in low or "reservation no" in low:
         return "issue_note"
     if ("purchase order" in low or "memo" in low and "po" in low
-            or "po dated" in low or "po no" in low or "supplier's code" in low):
+            or "po dated" in low or "po no" in low or "supplier's code" in low
+            or "material/service" in low or "eoffice" in low or "e-office" in low):
         return "po"
     if "wbsedcl" in low or "baduria division" in low or "material/service" in low:
         return "po"
     return "unknown"
+
+
+def _classify_region(text):
+    """Classify a vertical slice of a page by keyword content."""
+    low = (text or "").lower()
+    has_issue = any(k in low for k in ("stores issue note", "issue note", "item code no", "reservation no", "hash total"))
+    has_po = any(k in low for k in ("material/service description", "material / service description",
+                                    "purchase order", "po no", "po dated", "eoffice", "e-office",
+                                    "supplier's code", "memo no"))
+    if has_issue and not has_po:
+        return "issue_note"
+    if has_po and not has_issue:
+        return "po"
+    if has_po and has_issue:
+        return "mixed"
+    return "unknown"
+
+
+def _split_stacked_regions(image):
+    """Detect two logical pages stacked vertically inside one PDF page.
+
+    Scans (e.g. OKEN scanner exports) often place two document pages one above
+    the other. We look for blank horizontal gutters separating content bands
+    and map each band to its content type by keyword, never by page number.
+    """
+    import numpy as np
+    gray = image.convert("L")
+    arr = np.asarray(gray, dtype=np.uint8)
+    h, w = arr.shape
+    if h < 200 or w < 200:
+        return [{"image": image, "type": None}]
+    ink = arr < 200
+    row_ink = ink.sum(axis=1)
+    blank = row_ink < max(2, int(w * 0.004))
+    # Find the widest blank band in the middle 35%..65% of the page.
+    lo, hi = int(h * 0.33), int(h * 0.67)
+    best = None
+    start = None
+    for y in range(lo, hi):
+        if blank[y]:
+            if start is None:
+                start = y
+        else:
+            if start is not None:
+                gap = y - start
+                if best is None or gap > best[0]:
+                    best = (gap, start, y)
+                start = None
+    if start is not None:
+        gap = hi - start
+        if best is None or gap > best[0]:
+            best = (gap, start, hi)
+    if not best or best[0] < max(24, int(h * 0.012)):
+        return [{"image": image, "type": None}]
+    _gap, cut_start, cut_end = best
+    top_img = image.crop((0, 0, w, cut_start))
+    bottom_img = image.crop((0, cut_end, w, h))
+    return [{"image": top_img, "type": None}, {"image": bottom_img, "type": None}]
+
+
+def _region_type(image):
+    """OCR a narrow text sample of a region and classify by keywords."""
+    try:
+        width, height = image.size
+        band = image.crop((0, 0, width, max(1, int(height * 0.22))))
+        text = _ocr(band, "--psm 6")
+        kind = _classify_region(text)
+        if kind != "unknown":
+            return kind, text
+        full = _ocr(image, "--psm 6")
+        return _classify_region(full), full
+    except Exception:
+        return "unknown", ""
+
+
+def _split_issue_pages(image):
+    """Split an upright scanned page that stacks two 'STORES ISSUE NOTE' blocks."""
+    regions = _split_stacked_regions(image)
+    if len(regions) <= 1:
+        return [{"image": image}]
+    kinds = []
+    for region in regions:
+        kind, _text = _region_type(region["image"])
+        kinds.append(kind)
+    issue_count = sum(1 for k in kinds if k == "issue_note")
+    if issue_count < 1:
+        return [{"image": image}]
+    if issue_count >= 1 and len(regions) >= 2:
+        out = []
+        for region, kind in zip(regions, kinds):
+            if kind in ("issue_note", "unknown"):
+                out.append({"image": region["image"], "rows": []})
+        return out or [{"image": image}]
+    return [{"image": image}]
 
 
 # ---------------------------------------------------------------------------
@@ -798,8 +1003,14 @@ def _clean_cell_text(text):
 # PO header
 # ---------------------------------------------------------------------------
 
+def _looks_like_req(value):
+    digits = re.sub(r"[^0-9]", "", str(value or ""))
+    return 6 <= len(digits) <= 8 and digits.isdigit()
+
+
 def _parse_po_header(ocr_text, full_text):
     blob = "\n".join(x for x in (ocr_text, full_text) if x)
+    blob = blob.replace("\u2019", "'").replace("\u2018", "'")
     fields = {}
 
     m = re.search(r"P\s*O\.?\s*No\.?\s*[:\-;.]?\s*(\d{6,})", blob, re.I)
@@ -870,6 +1081,76 @@ def _parse_po_header(ocr_text, full_text):
         fields["vendor_gstin"] = m.group(1)
 
     return fields
+
+
+def _fuzzy_parse_header(ocr_text, full_text):
+    """Second-pass header extraction using relaxed regexes on OCR noise."""
+    blob = "\n".join(x for x in (ocr_text, full_text) if x)
+    fields = {}
+
+    def _near(label_pattern, value_pattern, flags=re.I):
+        return re.search(label_pattern + r"[^\n]{0,24}?" + value_pattern, blob, flags)
+
+    m = _near(r"P\s*O\.?\s*N[o0]", r"(\d{8,12})")
+    if m:
+        fields.setdefault("po_number", m.group(1))
+
+    m = _near(r"P\s*O\s*Dat(?:e|ed)", r"(\d{1,2}\s*[./-]\s*\d{1,2}\s*[./-]\s*\d{2,4})", re.I)
+    if m:
+        parsed = parse_date_value(re.sub(r"\s+", "", m.group(1)))
+        if parsed:
+            fields.setdefault("po_date", parsed)
+
+    m = _near(r"Memo\s*N[o0]", r"([A-Z]{2,6}\s*/\s*[A-Z0-9/\-]{3,})", re.I)
+    if m:
+        fields.setdefault("memo_number", re.sub(r"\s+", "", m.group(1)).strip("/-."))
+
+    m = _near(r"Dated", r"(\d{1,2}\s*[./-]\s*\d{1,2}\s*[./-]\s*\d{2,4})", re.I)
+    if m:
+        parsed = parse_date_value(re.sub(r"\s+", "", m.group(1)))
+        if parsed:
+            fields.setdefault("memo_date", parsed)
+
+    m = _near(r"Supplier'?s?\s*C[o0]de\s*N[o0]", r"(\d{5,8})")
+    if m:
+        fields.setdefault("vendor_code", m.group(1))
+
+    m = _near(r"E[\s-]*[oO][fF]{2}ice\s*N[o0]", r"(\d{5,10})")
+    if m:
+        fields.setdefault("wbs_number", m.group(1))
+
+    m = _near(r"Scheme\s*N[o0][^\n]{0,20}?ID", r"([A-Za-z0-9][A-Za-z0-9/.\-]{5,})")
+    if m:
+        fields.setdefault("project_id", _fix_scheme_code(m.group(1).strip("/-.")))
+
+    m = _near(r"WBS\s*[:;]", r"([A-Za-z0-9][A-Za-z0-9/.\-]{5,})")
+    if m:
+        fields.setdefault("wbs_code", m.group(1).strip("/-."))
+
+    m = _near(r"Vendor\s*GSTIN", r"([0-9A-Z]{10,15})")
+    if m:
+        fields.setdefault("vendor_gstin", m.group(1))
+
+    return fields
+
+
+def _header_confidence(lines):
+    """Flag low-confidence / handwritten header values for manual review."""
+    flagged = []
+    for line in lines or []:
+        text = line.get("text") or ""
+        conf = line.get("conf", 100.0)
+        low = text.lower()
+        if conf < 0:
+            continue
+        if ("req" in low and re.search(r"\d", text)) or ("dated" in low) or ("memo" in low):
+            if conf < 65:
+                flagged.append({"text": text, "conf": round(conf, 1)})
+    return flagged
+
+
+def _is_handwritten_region(line):
+    return False
 
 
 def _clean_po_description(text):
@@ -1516,8 +1797,8 @@ def _parse_issue_table(image):
             else:
                 # Digits sit slightly below the row anchor; a small asymmetric
                 # band avoids the faint rule above and the next row below.
-                top = cy - pitch * 0.24
-                bottom = cy + pitch * 0.46
+                top = cy - pitch * 0.30
+                bottom = cy + pitch * 0.55
                 psm = "--psm 7"
             jobs.append((ai, field, (width * fx0, top, width * fx1, bottom), psm))
 
@@ -1842,65 +2123,115 @@ def parse_po_pdf(data: bytes):
         return result
 
     native_texts, method = _native_pages(data)
-    images = _render_pages(data, dpi=300) if method == "ocr" or not native_texts else []
-    if method == "ocr" and not images:
-        warnings.append("The PDF pages could not be rendered for OCR.")
-        result["confidence"] = "low"
-        return result
+    if method == "pdf-text" and native_texts and sum(len(t.strip()) for t in native_texts) >= 100:
+        images = []
+    else:
+        if not _ocr_engine_available():
+            warnings.append(
+                "Tesseract OCR is not installed on the server, so scanned pages cannot be read. "
+                "Install Tesseract (with English language data) and try again, or upload a digital PDF."
+            )
+            result["confidence"] = "low"
+            return result
+        images = _render_pages(data, dpi=300)
+        if not images:
+            warnings.append(
+                "The PDF pages could not be rendered for OCR. The file may be damaged or password-protected."
+            )
+            result["confidence"] = "low"
+            return result
+        method = "ocr"
 
+    ocr_texts = []
     page_records = []
     for idx, image in enumerate(images):
         if image is None:
-            page_records.append({"index": idx + 1, "type": "unknown",
+            page_records.append({"index": idx + 1, "type": "unknown", "region": "unknown",
                                  "text": "", "image": None, "rotation": 0})
             continue
-        upright, rotation = _upright(image)
-        # Classification only needs the masthead/title band; OCRing the full
-        # page here would double the cost of the whole pipeline.
-        head_crop = upright.crop((0, 0, upright.width,
-                                  max(1, int(upright.height * 0.25))))
-        text = _ocr(head_crop, "--psm 6")
-        page_records.append({
-            "index": idx + 1,
-            "type": _classify_page(text),
-            "text": text,
-            "image": upright,
-            "rotation": rotation,
-        })
+        gray = image.convert("L")
+        upright, rotation = _upright(gray)
+        stacked = _split_stacked_regions(upright)
+        regions = []
+        if len(stacked) > 1:
+            kinds = []
+            for region in stacked:
+                kind, _text = _region_type(region["image"])
+                kinds.append(kind)
+            known = [k for k in kinds if k in ("po", "issue_note")]
+            if len(known) == len(stacked):
+                regions = [(r["image"], k) for r, k in zip(stacked, kinds)]
+        if not regions:
+            regions = [(upright, None)]
+        for region_image, region_kind in regions:
+            processed, binary, skew = _preprocess_page(region_image)
+            head_crop = binary.crop((0, 0, binary.width, max(1, int(binary.height * 0.25))))
+            head_text = _ocr(head_crop, "--psm 6")
+            kind = region_kind or _classify_region(head_text) or _classify_page(head_text)
+            if kind == "unknown":
+                full_text = _ocr(binary, "--psm 6")
+                kind = _classify_page(full_text) or _classify_region(full_text)
+                ocr_texts.append(full_text)
+            else:
+                ocr_texts.append(head_text)
+            page_records.append({
+                "index": idx + 1,
+                "region": idx + 1,
+                "type": kind or "unknown",
+                "text": head_text,
+                "image": processed,
+                "binary": binary,
+                "rotation": rotation,
+                "skew": round(skew, 2),
+            })
     if not page_records and native_texts:
         for idx, text in enumerate(native_texts):
             page_records.append({
                 "index": idx + 1,
+                "region": idx + 1,
                 "type": _classify_page(text),
                 "text": text,
                 "image": None,
                 "rotation": 0,
+                "skew": 0,
             })
 
     if not page_records:
-        warnings.append("No pages could be read from the PDF.")
+        warnings.append("No pages could be read from the PDF. The file may be empty or use an unsupported encoding.")
         result["confidence"] = "low"
         return result
 
-    result["pages"] = [{"index": p["index"], "type": p["type"],
-                        "rotation": p.get("rotation", 0)} for p in page_records]
+    result["pages"] = [{"index": p["index"], "region": p.get("region", p["index"]),
+                        "type": p["type"], "rotation": p.get("rotation", 0)} for p in page_records]
+
+    combined_text = "\n".join(x for x in (ocr_texts + [p.get("text", "") for p in page_records]) if x)
+    if method == "ocr" and not (combined_text or "").strip():
+        warnings.append(
+            "OCR could not read any text from this PDF. The scan may be blank, too blurry, "
+            "or missing the English language data for Tesseract."
+        )
+        result["confidence"] = "low"
+        return result
 
     po_pages = [p for p in page_records if p["type"] == "po"]
     issue_pages = [p for p in page_records if p["type"] == "issue_note"]
 
-    combined_text = "\n".join(p.get("text", "") for p in page_records)
     po_text = "\n".join(p.get("text", "") for p in po_pages) or combined_text
 
     header = {}
     services = []
     printed = {}
+    low_conf_fields = []
 
     if po_pages:
         first = po_pages[0]
         image = first.get("image")
         if image is not None:
-            angle = _detect_skew(image, 160, max_angle=2.0, step=0.25)
-            deskewed = _deskew(image, angle)
+            # `image` is the deskewed grayscale page: table rule detection needs
+            # continuous tone (binarisation thickens rules and merges them).
+            deskewed = image
+            binary = first.get("binary")
+            ocr_image = binary if binary is not None else deskewed
             layout = _locate_service_table(deskewed)
             # The scanned sheet can stack two logical pages (PO on top, terms
             # below), so restrict header OCR to the region above the table.
@@ -1909,14 +2240,25 @@ def parse_po_pdf(data: bytes):
                 limit = min(deskewed.height, max(int(limit) + 2, int(deskewed.height * 0.12)))
             else:
                 limit = int(deskewed.height * 0.42)
+            # Use the continuous-tone (deskewed) scan for header OCR: adaptive
+            # binarisation thickens glyphs enough to shift digits in PO / memo
+            # text, while the binary copy works well for coarse classification.
             header_crop = deskewed.crop((0, 0, deskewed.width, limit))
             # psm 4 keeps the flanking prose (Sub/Ref) in reading order, which
             # yields a much cleaner work description than psm 6.
             header_text = _ocr(header_crop, "--psm 4")
             header = _parse_po_header(header_text, po_text)
+            fuzzy = _fuzzy_parse_header(header_text, po_text)
+            for key, value in fuzzy.items():
+                header.setdefault(key, value)
+            header_lines = _ocr_lines(header_crop, "--psm 4")
+            for item in _header_confidence(header_lines):
+                low_conf_fields.append(item)
             extras = _po_header_extras(deskewed)
             for key, value in extras.items():
                 header.setdefault(key, value)
+            if header.get("req_no") and not _looks_like_req(header.get("req_no")):
+                low_conf_fields.append({"text": f"Req No {header['req_no']}", "conf": 40.0})
             if header.get("description"):
                 header["description"] = _clean_po_description(header["description"])
             if header.get("project_id"):
@@ -1927,6 +2269,15 @@ def parse_po_pdf(data: bytes):
             header = _parse_po_header(po_text, po_text)
     else:
         header = _parse_po_header(po_text, po_text)
+
+    for item in low_conf_fields:
+        warnings.append(
+            f"Low-confidence handwritten text on the PO header: \"{item['text']}\" "
+            f"(OCR confidence {item['conf']}%). Please review this value."
+        )
+    for field_label, field_key in (("Memo No.", "memo_number"), ("Dated", "memo_date"), ("Req No.", "req_no")):
+        if not header.get(field_key):
+            warnings.append(f"{field_label} was not recognised on the PO header. Enter it manually if needed.")
 
     materials = []
     issue_header = {}
@@ -1960,7 +2311,8 @@ def parse_po_pdf(data: bytes):
     result["header"] = merged_header
     result["services"] = services
     result["materials"] = materials
-    result["totals"] = _reconcile(services, materials, printed, hash_qty, warnings)
+    totals = _reconcile(services, materials, printed, hash_qty, warnings)
+    result["totals"] = totals
 
     score = 0
     if services:
@@ -1973,6 +2325,11 @@ def parse_po_pdf(data: bytes):
         score += 1
     result["confidence"] = "high" if score >= 5 else ("medium" if score >= 3 else "low")
 
+    if not merged_header and not services and not materials:
+        warnings.append(
+            "No purchase-order fields could be extracted. The scan may be blurry, rotated, "
+            "or missing Tesseract English data; try a clearer 300 DPI scan or a digital PDF."
+        )
     if not services:
         warnings.append("No service rows were recognised on the PO page. "
                         "Review the material / service table manually.")

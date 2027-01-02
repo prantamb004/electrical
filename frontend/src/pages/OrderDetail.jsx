@@ -997,6 +997,26 @@ function approvedQty(row) {
   return n == null ? 0 : n
 }
 
+function receivePending(row) {
+  const approved = parseSheetNum(row?.approved_quantity)
+  if (approved == null) return null
+  const issued = parseSheetNum(row?.received_quantity) || 0
+  const diff = Math.round((approved - issued) * 1000) / 1000
+  return Object.is(diff, -0) ? 0 : diff
+}
+
+function pendingToneClass(value) {
+  if (value == null) return ''
+  if (value === 0) return 'receive-pending-zero'
+  return value > 0 ? 'receive-pending-positive' : 'receive-pending-negative'
+}
+
+function formatPending(value) {
+  if (value == null) return '—'
+  if (value === 0) return '0'
+  return String(value)
+}
+
 function remainingFromApproved(row, extraReceived = 0) {
   const received = (parseSheetNum(row?.received_quantity) || 0) - extraReceived
   return Math.round((approvedQty(row) - received) * 10000) / 10000
@@ -1082,6 +1102,7 @@ function applyLineCalcs(grid) {
   const consumptionIdx = gridFieldIndex(grid, 'consumption')
   const netQtyIdx = gridFieldIndex(grid, 'net_quantity')
   const receivedIdx = gridFieldIndex(grid, 'received_quantity')
+  const pendingIdx = gridFieldIndex(grid, 'receive_pending')
   const returnedIdx = gridFieldIndex(grid, 'returned_quantity')
   const availableIdx = gridFieldIndex(grid, 'available_return_quantity')
   const qtyIdx = gridFieldIndex(grid, 'quantity')
@@ -1098,6 +1119,16 @@ function applyLineCalcs(grid) {
       let approved = approvedIdx >= 0 ? parseSheetNum(next[approvedIdx]) : null
       if (approved == null && qtyIdx >= 0) approved = parseSheetNum(next[qtyIdx])
       if (approved != null) next[netQtyIdx] = Math.round((approved - consumption) * 10000) / 10000
+    }
+    if (pendingIdx >= 0) {
+      const approved = approvedIdx >= 0 ? parseSheetNum(next[approvedIdx]) : null
+      if (approved == null) {
+        next[pendingIdx] = ''
+      } else {
+        const issued = receivedIdx >= 0 ? (parseSheetNum(next[receivedIdx]) || 0) : 0
+        const pending = Math.round((approved - issued) * 1000) / 1000
+        next[pendingIdx] = Object.is(pending, -0) || pending === 0 ? '0' : String(pending)
+      }
     }
     return next
   })
@@ -1910,7 +1941,7 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn, section =
         }}
         onCancel={() => { setDescEdit(false); setDescError('') }}
         onSave={() => saveKind('material_description', descGrid, setDescBusy, setDescError, setDescEdit)}
-        readOnlyCols={isAdmin ? [5, 16, 17, 18] : [5, 13, 14, 15, 16, 17, 18]}
+        readOnlyCols={isAdmin ? [5, 14, 17, 18, 19] : [5, 13, 14, 15, 16, 17, 18, 19]}
         onCellInvalid={(msg) => setDescError(msg || '')}
         showSundry
         sundryPercent={sundryPercent}
@@ -1938,6 +1969,7 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn, section =
                    <th>Network No</th><th>PO No</th><th>Reservation No</th>
                    <th className="num">Approved Quantity</th>
                    <th className="num">Issue Qty</th>
+                   <th className="num">RECEIVE PENDING</th>
                    <th className="num">Consumption</th>
                    <th>Asset IDs</th>
                    <th className="num">Returned</th>
@@ -1961,6 +1993,7 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn, section =
                        <td className="mono">{m.reservation_number || '—'}</td>
                        <td className="num">{qty(m.approved_quantity)}</td>
                        <td className="num">{qty(m.received_quantity)}</td>
+                       <td className={`num ${pendingToneClass(receivePending(m))}`}>{formatPending(receivePending(m))}</td>
                        <td className="num">{qty(m.consumption)}</td>
                        <td className="asset-view-cell"><AssetIdsView material={m} /></td>
                        <td className="num">{qty(m.returned_quantity)}</td>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   ArrowRight, Building2, CalendarClock, Check, ChevronDown, Copy, Download,
@@ -95,6 +95,12 @@ const BILL_PACK_DOCS = [
   { key: 'declaration', label: 'Supervisor Declaration' },
 ]
 
+function autoGrowTextarea(el) {
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = `${el.scrollHeight + 4}px`
+}
+
 export default function GenerateBill() {
   const toast = useToast()
   const [orders, setOrders] = useState([])
@@ -158,8 +164,19 @@ export default function GenerateBill() {
   const [packDocs, setPackDocs] = useState(() => Object.fromEntries(BILL_PACK_DOCS.map((d) => [d.key, true])))
   const [packBusy, setPackBusy] = useState('')
   const packRef = useRef(null)
+  const subjectRef = useRef(null)
 
   const setInv = (k, v) => setInvoiceForm((s) => ({ ...s, [k]: v }))
+
+  useLayoutEffect(() => {
+    autoGrowTextarea(subjectRef.current)
+  }, [invoiceForm.subject])
+
+  useEffect(() => {
+    const onResize = () => autoGrowTextarea(subjectRef.current)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
 
   const fetchBillPdfWithWarning = async (path, options = {}) => {
     const res = await api.blob(path, { ...options, raw: true })
@@ -1002,7 +1019,15 @@ export default function GenerateBill() {
                   <DateInput className="input" value={invoiceForm.challan_date} onChange={(_v) => setInv('challan_date', _v)} />
                 </Field>
                 <Field label="Subject" className="span-2">
-                  <textarea className="textarea" style={{ minHeight: 56 }} value={invoiceForm.subject} onChange={(e) => setInv('subject', e.target.value)} />
+                  <textarea
+                    ref={subjectRef}
+                    className="textarea bill-subject-textarea"
+                    value={invoiceForm.subject}
+                    onChange={(e) => {
+                      setInv('subject', e.target.value)
+                      autoGrowTextarea(e.target)
+                    }}
+                  />
                 </Field>
                 <Field label="Bill to division" hint="Auto-fills Bill To address from the division's saved location">
                   <select className="select" value={billDivisionId}
