@@ -14,6 +14,10 @@ import {
   downloadDeclarationPdf,
   downloadCertificatePdf,
   downloadDetailsOfMeasurementPdf,
+  downloadGuaranteePdf,
+  downloadLabourDeclarationPdf,
+  downloadCompletionReportPdf,
+  downloadHandoverLetterPdf,
   downloadTaxInvoicePdf,
   getBillingReadiness,
   fetchBillPackBlob,
@@ -30,6 +34,7 @@ import AbstractEditorModal from '../components/AbstractEditorModal'
 import DeclarationEditorModal from '../components/DeclarationEditorModal'
 import CertificateEditorModal from '../components/CertificateEditorModal'
 import MeasurementEditorModal from '../components/MeasurementEditorModal'
+import LetterEditorModal from '../components/LetterEditorModal'
 import DateInput from '../components/DateInput'
 
 const DOCUMENTS = [
@@ -82,6 +87,34 @@ const DOCUMENTS = [
     path: (id) => `/orders/${id}/download-declaration`,
     run: downloadDeclarationPdf,
   },
+  {
+    key: 'guarantee',
+    title: 'Guarantee Certificate',
+    desc: 'Defect liability guarantee certificate with order reference and signature block.',
+    path: (id) => `/orders/${id}/download-guarantee`,
+    run: downloadGuaranteePdf,
+  },
+  {
+    key: 'labour',
+    title: 'Labour Declaration',
+    desc: 'Declaration of maximum labourers engaged against the work order.',
+    path: (id) => `/orders/${id}/download-labour-declaration`,
+    run: downloadLabourDeclarationPdf,
+  },
+  {
+    key: 'completion',
+    title: 'Completion Report',
+    desc: 'Work completion report addressed to the DE (Tech) with reference details.',
+    path: (id) => `/orders/${id}/download-completion-report`,
+    run: downloadCompletionReportPdf,
+  },
+  {
+    key: 'handover',
+    title: 'Handover Letter',
+    desc: 'Two-page completion and handover report for the executed work.',
+    path: (id) => `/orders/${id}/download-handover-letter`,
+    run: downloadHandoverLetterPdf,
+  },
 ]
 
 const BILL_PACK_DOCS = [
@@ -93,7 +126,14 @@ const BILL_PACK_DOCS = [
   { key: 'abstract', label: 'Abstract' },
   { key: 'certificate', label: 'Certificate' },
   { key: 'declaration', label: 'Supervisor Declaration' },
+  { key: 'guarantee', label: 'Guarantee Certificate' },
+  { key: 'labour_declaration', label: 'Labour Declaration' },
+  { key: 'completion_report', label: 'Completion Report' },
+  { key: 'handover_letter', label: 'Handover Letter' },
 ]
+
+const LETTER_DOC_KEYS = ['guarantee', 'labour', 'completion', 'handover']
+const LETTER_PREVIEW_KEYS = ['declaration', 'certificate', 'details', ...LETTER_DOC_KEYS]
 
 function autoGrowTextarea(el) {
   if (!el) return
@@ -130,6 +170,8 @@ export default function GenerateBill() {
   const [certificateFromPreview, setCertificateFromPreview] = useState(false)
   const [measurementEditorOpen, setMeasurementEditorOpen] = useState(false)
   const [measurementFromPreview, setMeasurementFromPreview] = useState(false)
+  const [letterEditorDoc, setLetterEditorDoc] = useState('')
+  const [letterFromPreview, setLetterFromPreview] = useState(false)
   const previewUrlRef = useRef('')
   const [invoices, setInvoices] = useState([])
   const [invoiceForm, setInvoiceForm] = useState({
@@ -1298,6 +1340,11 @@ export default function GenerateBill() {
                               <Pencil size={15} /> Edit
                             </button>
                           ) : null}
+                          {LETTER_DOC_KEYS.includes(doc.key) ? (
+                            <button className="btn btn-ghost" onClick={() => { setLetterFromPreview(false); setLetterEditorDoc(doc.key) }} disabled={!!busy}>
+                              <Pencil size={15} /> Edit
+                            </button>
+                          ) : null}
                           <button className="btn btn-primary" onClick={() => downloadDoc(doc)} disabled={!!busy}>
                             {busy === doc.key ? <Spinner size={15} /> : <Download size={15} />} Download PDF
                           </button>
@@ -1320,7 +1367,7 @@ export default function GenerateBill() {
         title={preview ? `${preview.title} preview` : 'Preview'}
         subtitle={order?.order_number || ''}
         size="xl"
-        className={`bill-preview-modal ${preview?.doc?.key === 'mcs' ? 'mcs-preview-modal' : ''} ${preview?.doc?.key === 'smb' ? 'smb-preview-modal' : ''} ${preview?.doc?.key === 'abstract' ? 'abstract-preview-modal' : ''} ${['declaration', 'certificate', 'details'].includes(preview?.doc?.key) ? 'smb-preview-modal' : ''}`.trim()}
+        className={`bill-preview-modal ${preview?.doc?.key === 'mcs' ? 'mcs-preview-modal' : ''} ${preview?.doc?.key === 'smb' ? 'smb-preview-modal' : ''} ${preview?.doc?.key === 'abstract' ? 'abstract-preview-modal' : ''} ${LETTER_PREVIEW_KEYS.includes(preview?.doc?.key) ? 'smb-preview-modal' : ''}`.trim()}
         footer={preview ? (
           <>
             <button className="btn btn-ghost" onClick={closePreview}>Close</button>
@@ -1351,6 +1398,11 @@ export default function GenerateBill() {
                     <Pencil size={15} /> Edit
                   </button>
                 ) : null}
+                {LETTER_DOC_KEYS.includes(preview.doc.key) ? (
+                  <button className="btn btn-ghost" onClick={() => { setLetterFromPreview(true); setLetterEditorDoc(preview.doc.key) }} disabled={!!busy}>
+                    <Pencil size={15} /> Edit
+                  </button>
+                ) : null}
                 <button className="btn btn-primary" onClick={() => downloadDoc(preview.doc)} disabled={!!busy}>
                   {busy === preview.doc.key ? <Spinner size={15} /> : <Download size={15} />} Download PDF
                 </button>
@@ -1371,7 +1423,7 @@ export default function GenerateBill() {
         ) : null}
       >
         {preview?.url ? (
-          <iframe className={`bill-preview-frame ${preview?.doc?.key === 'mcs' ? 'mcs-preview-frame' : ''} ${preview?.doc?.key === 'smb' ? 'smb-preview-frame' : ''} ${preview?.doc?.key === 'abstract' ? 'abstract-preview-frame' : ''} ${['declaration', 'certificate', 'details'].includes(preview?.doc?.key) ? 'smb-preview-frame' : ''}`.trim()} title={`${preview.title} preview`} src={preview.url} />
+          <iframe className={`bill-preview-frame ${preview?.doc?.key === 'mcs' ? 'mcs-preview-frame' : ''} ${preview?.doc?.key === 'smb' ? 'smb-preview-frame' : ''} ${preview?.doc?.key === 'abstract' ? 'abstract-preview-frame' : ''} ${LETTER_PREVIEW_KEYS.includes(preview?.doc?.key) ? 'smb-preview-frame' : ''}`.trim()} title={`${preview.title} preview`} src={preview.url} />
         ) : null}
       </Modal>
 
@@ -1480,6 +1532,28 @@ export default function GenerateBill() {
             }
           }}
           onClose={() => { setMeasurementEditorOpen(false); setMeasurementFromPreview(false) }}
+        />
+      ) : null}
+
+      {letterEditorDoc && order ? (
+        <LetterEditorModal
+          doc={letterEditorDoc}
+          orderId={order.id}
+          orderNumber={order.order_number}
+          resumePreview={letterFromPreview}
+          onSaved={async () => {
+            if (!letterFromPreview || !preview?.doc) return
+            try {
+              const blob = await fetchBillPdf(preview.doc.path(order.id))
+              const url = URL.createObjectURL(blob)
+              if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
+              previewUrlRef.current = url
+              setPreview((prev) => (prev ? { ...prev, url } : prev))
+            } catch (e) {
+              toast.error(e.message)
+            }
+          }}
+          onClose={() => { setLetterEditorDoc(''); setLetterFromPreview(false) }}
         />
       ) : null}
     </>

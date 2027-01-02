@@ -286,6 +286,27 @@ export function downloadMaterialMovementReport(filters) {
   })
 }
 
+export function downloadOrderMaterialExcel(filters) {
+  const params = new URLSearchParams()
+  Object.entries(filters || {}).forEach(([k, v]) => { if (v !== '' && v != null) params.set(k, v) })
+  const qs = params.toString()
+  const stamp = new Date().toISOString().slice(0, 10)
+  const fallback = `Order_Material_${stamp}.xlsx`
+  return api.blob(`/order-materials/export${qs ? `?${qs}` : ''}`).then((res) => {
+    const name = filenameFromDisposition(res.headers.get('Content-Disposition'), fallback)
+    return res.blob().then((blob) => {
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = name
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 4000)
+    })
+  })
+}
+
 export function downloadMcsPdf(orderId, orderNumber) {
   const fallback = `MCS_${(orderNumber || `order-${orderId}`).replace(/[^\w.-]+/g, '-')}.pdf`
   return api.blob(`/orders/${orderId}/download-mcs`).then((res) => {
@@ -439,6 +460,22 @@ export function downloadDeclarationPdf(orderId, orderNumber) {
 
 export function downloadCertificatePdf(orderId, orderNumber) {
   return downloadBillPdf(`/orders/${orderId}/download-certificate`, orderPdfName('Certificate', orderId, orderNumber))
+}
+
+export function downloadGuaranteePdf(orderId, orderNumber) {
+  return downloadBillPdf(`/orders/${orderId}/download-guarantee`, orderPdfName('Guarantee_Certificate', orderId, orderNumber))
+}
+
+export function downloadLabourDeclarationPdf(orderId, orderNumber) {
+  return downloadBillPdf(`/orders/${orderId}/download-labour-declaration`, orderPdfName('Labour_Declaration', orderId, orderNumber))
+}
+
+export function downloadCompletionReportPdf(orderId, orderNumber) {
+  return downloadBillPdf(`/orders/${orderId}/download-completion-report`, orderPdfName('Completion_Report', orderId, orderNumber))
+}
+
+export function downloadHandoverLetterPdf(orderId, orderNumber) {
+  return downloadBillPdf(`/orders/${orderId}/download-handover-letter`, orderPdfName('Handover_Letter', orderId, orderNumber))
 }
 
 export function downloadDetailsOfMeasurementPdf(orderId, orderNumber) {

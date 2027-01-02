@@ -1969,7 +1969,7 @@ function OrderMaterialsView({ order, orderId, rows, onSaved, onReturn, section =
                    <th>Network No</th><th>PO No</th><th>Reservation No</th>
                    <th className="num">Approved Quantity</th>
                    <th className="num">Issue Qty</th>
-                   <th className="num">RECEIVE PENDING</th>
+                   <th className="num">PENDING TO RECEIVE</th>
                    <th className="num">Consumption</th>
                    <th>Asset IDs</th>
                    <th className="num">Returned</th>

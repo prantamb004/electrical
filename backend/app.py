@@ -50,8 +50,9 @@ import abstract_workspace
 import declaration_workspace
 import certificate_workspace
 import measurement_workspace
+import letter_workspace
 import shutdown_workspace
-from reports import build_excel_report, build_pdf_report, build_assignment_workbook, build_payroll_workbook, build_labour_wise_salary_workbook, build_consolidated_payroll_workbook, build_work_order_workbook, build_material_movement_workbook, build_mcs_pdf, build_mb_bill_pdf, build_smb_pdf, build_abstract_pdf, build_declaration_pdf, build_certificate_pdf, build_details_of_measurement_pdf, build_tax_invoice_pdf, build_material_return_pdf, build_shutdown_form_pdf, build_shutdown_summary_workbook, build_shutdown_summary_pdf, amount_in_words_inr, official_styles, official_table_style, official_canvasmaker, _mcs_xml
+from reports import build_excel_report, build_pdf_report, build_assignment_workbook, build_payroll_workbook, build_labour_wise_salary_workbook, build_consolidated_payroll_workbook, build_work_order_workbook, build_material_movement_workbook, build_order_material_workbook, build_mcs_pdf, build_mb_bill_pdf, build_smb_pdf, build_abstract_pdf, build_declaration_pdf, build_certificate_pdf, build_details_of_measurement_pdf, build_tax_invoice_pdf, build_material_return_pdf, build_shutdown_form_pdf, build_shutdown_summary_workbook, build_shutdown_summary_pdf, build_guarantee_pdf, build_labour_declaration_pdf, build_completion_report_pdf, build_handover_letter_pdf, amount_in_words_inr, official_styles, official_table_style, official_canvasmaker, _mcs_xml
 
 BASE_DIR = Path(__file__).resolve().parent
 UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR") or (BASE_DIR / "uploads")).resolve()
@@ -4289,6 +4290,10 @@ BILL_PACK_DOCUMENTS = (
     ("abstract", "Abstract"),
     ("certificate", "Certificate"),
     ("declaration", "Supervisor Declaration"),
+    ("guarantee", "Guarantee Certificate"),
+    ("labour_declaration", "Labour Declaration"),
+    ("completion_report", "Completion Report"),
+    ("handover_letter", "Handover Letter"),
 )
 
 
@@ -4322,6 +4327,10 @@ BILL_PACK_BUILDERS = {
     "abstract": lambda o: build_abstract_pdf(_abstract_effective_payload(o)),
     "certificate": lambda o: build_certificate_pdf(certificate_payload(o)),
     "declaration": lambda o: build_declaration_pdf(declaration_payload(o)),
+    "guarantee": lambda o: build_guarantee_pdf(guarantee_payload(o)),
+    "labour_declaration": lambda o: build_labour_declaration_pdf(labour_declaration_payload(o)),
+    "completion_report": lambda o: build_completion_report_pdf(completion_report_payload(o)),
+    "handover_letter": lambda o: build_handover_letter_pdf(handover_letter_payload(o)),
 }
 
 
@@ -6520,6 +6529,226 @@ def download_declaration(oid):
     return _send_bill_pdf(declaration_payload(o), build_declaration_pdf)
 
 
+def _letter_division_name(o):
+    return (o.division.name or "").strip() if o.division else ""
+
+
+def _letter_location(o, clean_office=False):
+    if not o.division:
+        return ""
+    raw = (o.division.location or "").strip()
+    if not raw:
+        return ""
+    if clean_office:
+        return _declaration_clean_office(raw)
+    return " ".join(raw.split())
+
+
+def _letter_work_name(o):
+    return " ".join(
+        str(o.description or o.project_name or o.work_location or "").split()
+    ).strip().rstrip(".")
+
+
+def _letter_base_auto(o, designation, include_schedule=False, with_dates=False):
+    division = _letter_division_name(o)
+    auto = {
+        "recipient_designation": designation,
+        "recipient_division": division,
+        "recipient_location": _letter_location(o, clean_office=True) if not with_dates else _letter_location(o),
+        "through_line": "",
+        "memo_no": (o.memo_number or "").strip(),
+        "memo_date": _bill_dot_date(o.memo_date),
+        "po_no": (o.po_number or "").strip(),
+        "po_date": _bill_dot_date(o.po_date),
+        "signatory_name": "M/S I. S. Enterprise",
+    }
+    if include_schedule:
+        auto["commencement_date"] = _bill_dot_date(o.start_date or o.due_date)
+        auto["completion_date"] = _bill_dot_date(o.completion_date)
+    return auto
+
+
+def _letter_auto(o, doc):
+    if doc == "guarantee":
+        auto = _letter_base_auto(o, "The Divisional Manager")
+        auto["through_line"] = (
+            f"(Through the D.E (TECH) {_letter_division_name(o)})"
+            if _letter_division_name(o) else ""
+        )
+        return auto
+    if doc == "labour":
+        auto = _letter_base_auto(o, "The Divisional Manager")
+        auto["through_line"] = (
+            f"(Through the D.E (TECH) {_letter_division_name(o)})"
+            if _letter_division_name(o) else ""
+        )
+        auto["max_labourers"] = "8"
+        return auto
+    if doc == "completion":
+        auto = _letter_base_auto(o, "The DE (TECH)", include_schedule=True)
+        auto["work_name"] = _letter_work_name(o)
+        return auto
+    if doc == "handover":
+        auto = _letter_base_auto(o, "The Divisional Manager", include_schedule=True)
+        auto["work_name"] = _letter_work_name(o)
+        auto["p1_designation"] = "The Client"
+        auto["p1_division"] = _letter_division_name(o)
+        auto["p1_location"] = _letter_location(o)
+        auto["through_line"] = (
+            f"(Through the D.E (TECH) {_letter_division_name(o)})"
+            if _letter_division_name(o) else ""
+        )
+        return auto
+    raise KeyError(doc)
+
+
+def _letter_context(o, doc):
+    auto = _letter_auto(o, doc)
+    overrides = letter_workspace.load_overrides(doc, Setting, o.id)
+    effective = letter_workspace.apply_overrides(doc, auto, overrides)
+    return auto, overrides, effective
+
+
+def _letter_payload(o, doc, context=None, filename_prefix="", download_name=None):
+    generated_dt = datetime.now()
+    auto, _overrides, effective = context or _letter_context(o, doc)
+    settings = load_settings()
+    payload = dict(effective)
+    payload["order_number"] = o.order_number or ""
+    payload["po_number"] = o.po_number or ""
+    payload["generated"] = generated_dt
+    payload["filename"] = f"{filename_prefix}_{_bill_order_filename(o)}.pdf"
+    payload.update(pad_payload_fields(settings))
+    return payload
+
+
+def guarantee_payload(o, context=None):
+    return _letter_payload(o, "guarantee", context, "Guarantee_Certificate")
+
+
+def labour_declaration_payload(o, context=None):
+    return _letter_payload(o, "labour", context, "Labour_Declaration")
+
+
+def completion_report_payload(o, context=None):
+    return _letter_payload(o, "completion", context, "Completion_Report")
+
+
+def handover_letter_payload(o, context=None):
+    return _letter_payload(o, "handover", context, "Handover_Letter")
+
+
+LETTER_DOC_SLUGS = {
+    "guarantee": "guarantee",
+    "labour": "labour-declaration",
+    "completion": "completion-report",
+    "handover": "handover-letter",
+}
+
+
+def _letter_workspace_response(o, doc):
+    auto, overrides, effective = _letter_context(o, doc)
+    defaults = letter_workspace.default_content(doc, effective)
+    return {
+        "order": {
+            "id": o.id,
+            "order_number": o.order_number or f"order-{o.id}",
+        },
+        "auto": auto,
+        "overrides": overrides,
+        "effective": effective,
+        "defaults": defaults,
+        "saved": bool(overrides),
+        "download": {"pdf": f"/api/orders/{o.id}/download-{LETTER_DOC_SLUGS[doc]}"},
+    }
+
+
+LETTER_DOC_ROUTES = (
+    ("guarantee", "guarantee", "Guarantee_Certificate", build_guarantee_pdf),
+    ("labour", "labour-declaration", "Labour_Declaration", build_labour_declaration_pdf),
+    ("completion", "completion-report", "Completion_Report", build_completion_report_pdf),
+    ("handover", "handover-letter", "Handover_Letter", build_handover_letter_pdf),
+)
+
+LETTER_PAYLOAD_BUILDERS = {
+    "guarantee": guarantee_payload,
+    "labour": labour_declaration_payload,
+    "completion": completion_report_payload,
+    "handover": handover_letter_payload,
+}
+
+
+def _register_letter_routes():
+    for doc, slug, label, builder in LETTER_DOC_ROUTES:
+        anchor = doc
+
+        def make_get(doc_key=doc):
+            def get_workspace(oid):
+                o = db.get_or_404(WorkOrder, oid)
+                return jsonify(_letter_workspace_response(o, doc_key))
+            return auth_required(get_workspace)
+
+        def make_put(doc_key=doc):
+            def put_workspace(oid):
+                o = db.get_or_404(WorkOrder, oid)
+                body = request.get_json(silent=True) or {}
+                auto = _letter_auto(o, doc_key)
+                existing = letter_workspace.load_overrides(doc_key, Setting, o.id)
+                overrides = letter_workspace.build_overrides_from_body(doc_key, body, auto, existing)
+                letter_workspace.save_overrides(doc_key, db.session, Setting, o.id, overrides)
+                audit("order", o.id, f"{doc_key}-save", f"{len(overrides)} saved field(s)")
+                db.session.commit()
+                return jsonify(_letter_workspace_response(o, doc_key))
+            return auth_required(put_workspace)
+
+        def make_delete(doc_key=doc):
+            def delete_workspace(oid):
+                o = db.get_or_404(WorkOrder, oid)
+                key = f"{letter_workspace.spec(doc_key)['prefix']}{o.id}"
+                row = Setting.query.filter_by(key=key).first()
+                if row is not None:
+                    row.value = "{}"
+                audit("order", o.id, f"{doc_key}-reset", "")
+                db.session.commit()
+                return jsonify(_letter_workspace_response(o, doc_key))
+            return auth_required(delete_workspace)
+
+        def make_download(doc_key=doc, pdf_builder=builder):
+            def download(oid):
+                o = db.get_or_404(WorkOrder, oid)
+                return _send_bill_pdf(LETTER_PAYLOAD_BUILDERS[doc_key](o), pdf_builder)
+            return auth_required(download)
+
+        app.add_url_rule(
+            f"/api/orders/<int:oid>/{slug}",
+            endpoint=f"{doc}_workspace_get",
+            view_func=make_get(),
+            methods=["GET"],
+        )
+        app.add_url_rule(
+            f"/api/orders/<int:oid>/{slug}",
+            endpoint=f"{doc}_workspace_put",
+            view_func=make_put(),
+            methods=["PUT"],
+        )
+        app.add_url_rule(
+            f"/api/orders/<int:oid>/{slug}",
+            endpoint=f"{doc}_workspace_delete",
+            view_func=make_delete(),
+            methods=["DELETE"],
+        )
+        app.add_url_rule(
+            f"/api/orders/<int:oid>/download-{slug}",
+            endpoint=f"{doc}_download",
+            view_func=make_download(),
+            methods=["GET"],
+        )
+
+
+_register_letter_routes()
+
+
 @app.get("/api/orders/<int:oid>/download-certificate")
 @auth_required
 def download_certificate(oid):
@@ -8393,6 +8622,7 @@ def serialize_order_material_row(row):
         item["site_label"] = org_site_label(o)
         item["order_date"] = o.order_date.isoformat() if o.order_date else None
         item["order_status"] = o.status
+        item["store_name"] = o.store_name or ""
     else:
         item["order_number"] = ""
         item["project_name"] = ""
@@ -8404,6 +8634,7 @@ def serialize_order_material_row(row):
         item["site_label"] = "Not Applicable"
         item["order_date"] = None
         item["order_status"] = ""
+        item["store_name"] = ""
     return item
 
 
@@ -8436,6 +8667,10 @@ def query_order_material_register(args=None):
         ))
     if args.get("division_id"):
         q = q.filter(WorkOrder.division_id == int(args["division_id"]))
+    if args.get("supply_id"):
+        q = q.filter(WorkOrder.supply_id == int(args["supply_id"]))
+    if args.get("substation_id"):
+        q = q.filter(WorkOrder.substation_id == int(args["substation_id"]))
     if args.get("from_date"):
         q = q.filter(WorkOrder.order_date >= parse_date(args["from_date"], "From date"))
     if args.get("to_date"):
@@ -8461,6 +8696,125 @@ def serialize_order_material_register(rows):
 def list_all_order_materials():
     rows = query_order_material_register(request.args)
     return jsonify(serialize_order_material_register(rows))
+
+
+def _order_material_line_name(item):
+    return (
+        item.get("material_description")
+        or item.get("description")
+        or item.get("material_code")
+        or "Untitled material"
+    )
+
+
+def filter_order_material_register_items(items, args):
+    """Mirror the Order Material page filters exactly so the Excel export matches the view."""
+    args = args or {}
+    order_number = (args.get("order_number") or "").strip().lower()
+    material_code = (args.get("material_code") or "").strip().lower()
+    description = (args.get("description") or "").strip().lower()
+    search = (args.get("search") or "").strip().lower()
+    from_date = (args.get("from_date") or "").strip()
+    to_date = (args.get("to_date") or "").strip()
+    division_id = (args.get("division_id") or "").strip()
+    supply_id = (args.get("supply_id") or "").strip()
+    substation_id = (args.get("substation_id") or "").strip()
+    out = []
+    for item in items or []:
+        if division_id and str(item.get("division_id") or "") != division_id:
+            continue
+        if supply_id and str(item.get("supply_id") or "") != supply_id:
+            continue
+        if substation_id and str(item.get("substation_id") or "") != substation_id:
+            continue
+        if order_number and order_number not in str(item.get("order_number") or "").lower():
+            continue
+        if material_code and material_code not in str(item.get("material_code") or "").lower():
+            continue
+        if description:
+            desc_text = f"{item.get('material_description') or ''} {item.get('description') or ''}".lower()
+            if description not in desc_text:
+                continue
+        order_date = item.get("order_date")
+        if from_date and (not order_date or order_date < from_date):
+            continue
+        if to_date and (not order_date or order_date > to_date):
+            continue
+        if search:
+            hay = " ".join(str(x or "") for x in (
+                _order_material_line_name(item),
+                item.get("material_code"),
+                item.get("unit"),
+                item.get("order_number"),
+                item.get("project_name"),
+                item.get("client_name"),
+                item.get("division_name"),
+                item.get("site_label"),
+            )).lower()
+            if search not in hay:
+                continue
+        out.append(item)
+    return out
+
+
+def _order_material_num(value):
+    if value in (None, ""):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _order_material_round(value, digits=3):
+    if value is None:
+        return None
+    rounded = round(float(value), digits)
+    return 0.0 if rounded == 0 else rounded
+
+
+def _order_material_pending(item):
+    approved = _order_material_num(item.get("approved_quantity"))
+    if approved is None:
+        return None
+    issued = _order_material_num(item.get("received_quantity")) or 0.0
+    return _order_material_round(approved - issued, 3)
+
+
+@app.get("/api/order-materials/export")
+@auth_required
+def export_order_materials():
+    rows = query_order_material_register(request.args)
+    items = filter_order_material_register_items(
+        serialize_order_material_register(rows), request.args
+    )
+    data = []
+    for idx, item in enumerate(items, start=1):
+        approved = _order_material_num(item.get("approved_quantity"))
+        issued = _order_material_num(item.get("received_quantity"))
+        pending = _order_material_pending(item)
+        data.append([
+            str(item.get("serial_no") or idx),
+            str(item.get("po_number") or ""),
+            str(item.get("project_id") or item.get("order_no") or item.get("order_number") or ""),
+            str(item.get("req_no") or ""),
+            str(item.get("material_code") or ""),
+            str(_order_material_line_name(item)),
+            _order_material_round(item.get("quantity"), 3),
+            _order_material_round(approved, 3),
+            _order_material_round(issued, 3),
+            pending,
+            str(item.get("unit") or ""),
+            str(item.get("store_name") or item.get("division_name") or ""),
+        ])
+    buf = build_order_material_workbook(data)
+    filename = f"Order_Material_{date.today().isoformat()}.xlsx"
+    return send_file(
+        buf,
+        as_attachment=True,
+        download_name=filename,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
 
 
 @app.get("/api/inventory-lots")

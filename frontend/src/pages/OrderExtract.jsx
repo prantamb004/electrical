@@ -342,7 +342,7 @@ export const DESC_SHEET_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate
 export const DESC_SHEET_KEYS = ['material_code', 'material_description', 'unit', 'unit_rate', 'quantity', 'total_quantity', 'total_amount', 'consumption', 'asset_ids', 'net_quantity']
 export const DESC_REF_HEADERS = ['Req No', 'Project Id', 'Order No', 'Network No', 'PO No', 'Reservation No']
 export const DESC_REF_KEYS = ['req_no', 'project_id', 'order_no', 'network_number', 'po_number', 'reservation_number']
-export const DESC_ORDER_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Amount', ...DESC_REF_HEADERS, 'Approved Quantity', 'Issue Qty', 'RECEIVE PENDING', 'Consumption', 'Asset IDs', 'Returned', 'Available Return Qty', 'Status']
+export const DESC_ORDER_HEADERS = ['Material Code', 'Description', 'Unit', 'Rate', 'Quantity', 'Amount', ...DESC_REF_HEADERS, 'Approved Quantity', 'Issue Qty', 'PENDING TO RECEIVE', 'Consumption', 'Asset IDs', 'Returned', 'Available Return Qty', 'Status']
 export const DESC_ORDER_KEYS = ['material_code', 'material_description', 'unit', 'unit_rate', 'quantity', 'total_amount', ...DESC_REF_KEYS, 'approved_quantity', 'received_quantity', 'receive_pending', 'consumption', 'asset_ids', 'returned_quantity', 'available_return_quantity', 'receipt_status']
 export const RECEIPT_SHEET_HEADERS = ['SIN / Ref', 'Date', 'Material Code', 'Description', 'Unit', 'Rate', 'Issue Qty', 'Amount', 'Recorded By', 'Remarks']
 export const RECEIPT_SHEET_KEYS = ['receipt_number', 'receipt_date', 'material_code', 'description', 'unit', 'unit_rate', 'quantity', 'total_amount', 'recorded_by', 'note_remarks']
@@ -1620,7 +1620,7 @@ function colLetter(index) {
   return s
 }
 
-const NUM_SHEET_HEADERS = new Set(['Rate', 'Quantity', 'Total Quantity', 'Amount', 'Qty', 'Qnty', 'Total Qnty', 'Rate (₹)', 'Basic (₹)', 'Total (₹)', 'Issue Qty', 'RECEIVE PENDING', 'Returned Quantity', 'Returned', 'Available', 'Reorder Level', 'Unit Price', 'Approved Quantity', 'Consumption', 'Net Quantity', 'Net'])
+const NUM_SHEET_HEADERS = new Set(['Rate', 'Quantity', 'Total Quantity', 'Amount', 'Qty', 'Qnty', 'Total Qnty', 'Rate (₹)', 'Basic (₹)', 'Total (₹)', 'Issue Qty', 'PENDING TO RECEIVE', 'Returned Quantity', 'Returned', 'Available', 'Reorder Level', 'Unit Price', 'Approved Quantity', 'Consumption', 'Net Quantity', 'Net'])
 
 function parseClipboardText(text) {
   const normalized = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n')

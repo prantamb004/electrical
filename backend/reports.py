@@ -392,6 +392,83 @@ def _write_table(ws, headers, rows, start=4, money_cols=None, date_cols=None, to
     ws.print_title_rows = f"{start}:{start}"
 
 
+ORDER_MATERIAL_HEADERS = (
+    "Sl No.",
+    "PO Number",
+    "Project ID / Work Order",
+    "Requisition No",
+    "Mat Code",
+    "Mat Description",
+    "Req. Qty.",
+    "Approved Qty.",
+    "Issued Qty.",
+    "Receive Pending",
+    "Unit",
+    "Store / Division Name",
+)
+ORDER_MATERIAL_TEXT_COLS = {2, 4, 5}  # 1-based: PO Number, Requisition No, Mat Code
+ORDER_MATERIAL_NUM_COLS = {7, 8, 9, 10}  # 1-based: Req., Approved, Issued, Pending
+
+
+def build_order_material_workbook(rows):
+    wb = Workbook()
+    wb.properties.title = "Order Material"
+    wb.properties.creator = "M/S I. S. Enterprise"
+    wb.properties.subject = "Order Material Register"
+    ws = wb.active
+    ws.title = "Order Material"
+    for col, header in enumerate(ORDER_MATERIAL_HEADERS, start=1):
+        cell = ws.cell(row=1, column=col, value=header)
+        cell.fill = HEADER_FILL
+        cell.font = HEADER_FONT
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = THIN
+    ws.row_dimensions[1].height = 30
+    for r_idx, row in enumerate(rows or [], start=2):
+        for c_idx, value in enumerate(row, start=1):
+            if c_idx in ORDER_MATERIAL_TEXT_COLS:
+                value = "" if value is None else str(value)
+            cell = ws.cell(row=r_idx, column=c_idx, value=value)
+            cell.border = THIN
+            cell.font = Font(size=9)
+            if c_idx in ORDER_MATERIAL_TEXT_COLS:
+                cell.number_format = "@"
+                cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=False)
+            elif c_idx in ORDER_MATERIAL_NUM_COLS:
+                if isinstance(value, (int, float)):
+                    cell.number_format = "0.###"
+                    cell.alignment = Alignment(horizontal="right", vertical="top")
+                else:
+                    cell.alignment = Alignment(horizontal="right", vertical="top")
+            else:
+                cell.alignment = Alignment(vertical="top", wrap_text=c_idx == 6)
+        if r_idx % 2 == 0:
+            for c_idx in range(1, len(ORDER_MATERIAL_HEADERS) + 1):
+                ws.cell(row=r_idx, column=c_idx).fill = ALT_FILL
+    for idx, header in enumerate(ORDER_MATERIAL_HEADERS, start=1):
+        max_len = len(str(header))
+        for row in rows or []:
+            if idx - 1 < len(row):
+                val = row[idx - 1]
+                text = "" if val is None else str(val)
+                max_len = max(max_len, len(text))
+        cap = 60 if idx == 6 else 40
+        floor = 8 if idx == 1 else 12
+        ws.column_dimensions[get_column_letter(idx)].width = min(max(floor, max_len + 2), cap)
+    ws.freeze_panes = "A2"
+    last = max(1, len(rows or []) + 1)
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(ORDER_MATERIAL_HEADERS))}{last}"
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToPage = True
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf
+
+
 def build_assignment_workbook(summaries, labour_rows, material_rows, payment_rows, meta):
     wb = Workbook()
 
@@ -6634,3 +6711,486 @@ def build_shutdown_summary_pdf(payload, meta):
     doc.build(elements, canvasmaker=official_canvasmaker(footer_meta, pagesize))
     buf.seek(0)
     return buf
+
+
+# ---------------------------------------------------------------------------
+# Letter-style bill documents (Handover Letter, Guarantee Certificate,
+# Labour Declaration, Completion Report)
+# ---------------------------------------------------------------------------
+
+LETTER_TOP_RESERVE = 126.0
+LETTER_BOTTOM_MARGIN = 76.0
+LETTER_NO_PAD_TOP = 52.0
+LETTER_NO_PAD_BOTTOM = 60.0
+LETTER_SIGNATORY_DEFAULT = "M/S I. S. Enterprise"
+
+
+def _letter_pad_png(payload):
+    pad_path = str((payload or {}).get("company_pad_path") or "").strip()
+    if not pad_path or not Path(pad_path).is_file():
+        return None
+    if pad_path.lower().endswith(".pdf"):
+        return _render_pdf_first_page_png(pad_path)
+    try:
+        return Path(pad_path).read_bytes()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+class _LetterDoc:
+    """A4 portrait letter canvas that reserves the active letterhead pad."""
+
+    def __init__(self, payload, title, footer_center):
+        self.payload = payload or {}
+        self.page_w, self.page_h = A4
+        generated = self.payload.get("generated") or datetime.now()
+        self.generated_text = (
+            generated.strftime("%d-%m-%Y %H:%M") if hasattr(generated, "strftime") else str(generated)
+        )
+        self.title = title
+        self.body_font = "InvUnicode" if _UNICODE_FONT_READY else "Helvetica"
+        self.bold_font = "InvUnicodeBold" if _UNICODE_FONT_READY else "Helvetica-Bold"
+        self.serif_bold = "Times-Bold"
+        self.pad_png = _letter_pad_png(self.payload)
+        self.pad_active = bool(self.pad_png)
+        if self.pad_active:
+            self.top = self.page_h - float(
+                self.payload.get("company_pad_top_reserve") or LETTER_TOP_RESERVE
+            )
+            self.bottom = float(
+                self.payload.get("company_pad_bottom_margin") or LETTER_BOTTOM_MARGIN
+            )
+            footer_y = 64.0
+        else:
+            self.top = self.page_h - LETTER_NO_PAD_TOP
+            self.bottom = LETTER_NO_PAD_BOTTOM
+            footer_y = 28.0
+        self.left = 46.0 if self.pad_active else 38.0
+        self.right = self.page_w - self.left
+        self.width = self.right - self.left
+        self.y = self.top
+        self.started = False
+        self.buf = io.BytesIO()
+        self.c = OfficialCanvas(self.buf, pagesize=A4, footer_meta={
+            "left": 44,
+            "right_m": 44,
+            "y": footer_y,
+            "rule": False,
+            "color": pt.FOOT_MUTED,
+            "font": self.body_font,
+            "font_size": 7.4,
+            "left_text": f"Generated: {self.generated_text}",
+            "center_text": footer_center or title,
+            "right_template": "Page {page} of {total}",
+        })
+        self.c.setTitle(title)
+
+    def begin_page(self):
+        if self.started:
+            self.c.showPage()
+        self.started = True
+        if self.pad_active:
+            try:
+                self.c.drawImage(
+                    ImageReader(io.BytesIO(self.pad_png)),
+                    0, 0, width=self.page_w, height=self.page_h,
+                    preserveAspectRatio=False, mask="auto",
+                )
+            except Exception:  # noqa: BLE001
+                self.pad_active = False
+        self.y = self.top
+
+    def ensure(self, height):
+        if self.y - height < self.bottom:
+            self.begin_page()
+
+    def wrap(self, text, font=None, size=10.2, width=None):
+        return _smb_wrap(str(text or ""), font or self.body_font, size, width or self.width)
+
+    def label(self, text, x=None, size=7.6, color=None):
+        x = self.left if x is None else x
+        self.c.setFillColor(color or pt.MUTED)
+        self.c.setFont(self.bold_font, size)
+        self.c.drawString(x, self.y - size, str(text or "").upper())
+
+    def line(self, text, x=None, font=None, size=10.2, color=None, after=2.0, align="left", width=None):
+        text = str(text or "").strip()
+        if not text:
+            return
+        font = font or self.body_font
+        self.ensure(size + 4.0)
+        self.c.setFillColor(color or pt.INK)
+        self.c.setFont(font, size)
+        if align == "right":
+            self.c.drawRightString(x if x is not None else self.right, self.y - size, text)
+        elif align == "center":
+            self.c.drawCentredString(x if x is not None else (self.left + self.right) / 2, self.y - size, text)
+        else:
+            self.c.drawString(self.left if x is None else x, self.y - size, text)
+        self.y -= size + after
+
+    def wrapped(self, text, x=None, font=None, size=10.2, leading=15.0, color=None, after=8.0, width=None):
+        raw = str(text or "")
+        if not raw.strip():
+            return
+        font = font or self.body_font
+        x0 = self.left if x is None else x
+        w = width or self.width
+        for part in raw.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+            if not part.strip():
+                self.y -= leading * 0.6
+                continue
+            for line in self.wrap(part, font, size, w):
+                self.ensure(leading)
+                self.c.setFillColor(color or pt.INK)
+                self.c.setFont(font, size)
+                self.c.drawString(x0, self.y - size, line)
+                self.y -= leading
+        self.y -= after
+
+    def header(self, eyebrow, title):
+        self.begin_page()
+        self.label(eyebrow, size=7.8)
+        self.y -= 15.0
+        self.c.setFillColor(pt.TEAL)
+        self.c.setFont(self.serif_bold, 16.5)
+        self.c.drawString(self.left, self.y - 13.0, title)
+        self.c.setFillColor(pt.TEAL)
+        self.c.rect(self.left, self.y - 21.0, self.width, 1.6, stroke=0, fill=1)
+        self.y -= 33.0
+
+    def recipient(self, designation, division="", location="", org="W.B.S.E.D.C.L.", through=""):
+        self.ensure(112)
+        self.label("TO")
+        self.y -= 13.0
+        self.line(designation or "\u2013", size=10.4, after=2.0)
+        if division:
+            self.line(division, size=10.4, after=2.0)
+        if location:
+            self.wrapped(location, size=9.4, leading=12.8, after=2.0, color=pt.INK)
+        self.line(org, size=10.0, after=2.0)
+        if through:
+            through_text = str(through).strip()
+            if not through_text.startswith("("):
+                through_text = f"({through_text})"
+            self.wrapped(through_text, size=9.4, leading=12.8, after=0.0, color=pt.MUTED)
+        self.y -= 10.0
+
+    def meta_box(self, rows):
+        rows = [row for row in (rows or []) if row]
+        if not rows:
+            return
+        row_h = 29.0
+        head_h = 18.0
+        box_h = head_h + len(rows) * row_h + 4.0
+        self.ensure(box_h + 12.0)
+        top = self.y
+        self.c.setFillColor(pt.ALT)
+        self.c.setStrokeColor(pt.GRID)
+        self.c.setLineWidth(0.7)
+        self.c.rect(self.left, top - box_h, self.width, box_h, stroke=1, fill=1)
+        self.c.setFillColor(pt.TEAL)
+        self.c.rect(self.left, top - box_h, 3.0, box_h, stroke=0, fill=1)
+        self.c.setFillColor(pt.TEAL)
+        self.c.setFont(self.bold_font, 7.2)
+        self.c.drawString(self.left + 12.0, top - 13.0, "REFERENCE")
+        self.c.setStrokeColor(pt.GRID)
+        self.c.setLineWidth(0.5)
+        self.c.line(self.left + 12.0, top - head_h, self.right - 12.0, top - head_h)
+        mid = self.left + self.width / 2.0
+        self.c.line(mid, top - head_h, mid, top - box_h + 4.0)
+        cell_w = self.width / 2.0
+        for ri, row in enumerate(rows):
+            row_top = top - head_h - ri * row_h
+            if ri:
+                self.c.setStrokeColor(pt.GRID)
+                self.c.setLineWidth(0.5)
+                self.c.line(self.left + 12.0, row_top, self.right - 12.0, row_top)
+            for ci, pair in enumerate(row[:2]):
+                label, value = pair
+                x0 = (self.left if ci == 0 else mid) + 12.0
+                self.c.setFillColor(pt.MUTED)
+                self.c.setFont(self.bold_font, 6.8)
+                self.c.drawString(x0, row_top - 11.0, str(label).upper())
+                fitted, size = _fit_line(value or "\u2013", self.bold_font, 9.6, cell_w - 24.0, 7.2)
+                self.c.setFillColor(pt.INK)
+                self.c.setFont(self.bold_font, size)
+                self.c.drawString(x0, row_top - 23.0, fitted)
+        self.y = top - box_h - 12.0
+
+    def subject(self, text):
+        text = " ".join(str(text or "").split())
+        if not text:
+            return
+        prefix = "Sub: "
+        full = f"{prefix}{text}"
+        size = 10.6
+        lines = self.wrap(full, self.bold_font, size)
+        max_lines = 3
+        if len(lines) > max_lines:
+            # Compress overly long subjects (e.g. full work description) to fit
+            # within three lines by trimming the displayed wording.
+            width = self.width
+            keep = text
+            while keep:
+                trimmed = keep.rstrip()
+                cut = trimmed.rfind(" ")
+                if cut <= 0:
+                    break
+                keep = trimmed[:cut]
+                trial = self.wrap(f"{prefix}{keep} …", self.bold_font, size)
+                if len(trial) <= max_lines:
+                    lines = trial
+                    break
+            else:
+                lines = lines[:max_lines]
+        for li, line in enumerate(lines):
+            self.ensure(17.0)
+            self.c.setFillColor(pt.INK)
+            self.c.setFont(self.bold_font, size)
+            self.c.drawString(self.left, self.y - size, line)
+            w = pdfmetrics.stringWidth(line, self.bold_font, size)
+            # Underline the subject wording (not the leading "Sub: ").
+            start = self.left
+            if li == 0 and line.startswith(prefix):
+                start += pdfmetrics.stringWidth(prefix, self.bold_font, size)
+            self.c.setStrokeColor(pt.INK)
+            self.c.setLineWidth(0.6)
+            self.c.line(start, self.y - size - 2.4, self.left + w, self.y - size - 2.4)
+            self.y -= 15.8
+        self.y -= 8.0
+
+    def dates_row(self, commencement, completion):
+        if not (str(commencement or "").strip() or str(completion or "").strip()):
+            return
+        height = 32.0
+        self.ensure(height + 10.0)
+        top = self.y
+        self.c.setFillColor(pt.TEAL_SOFT)
+        self.c.setStrokeColor(pt.GRID)
+        self.c.setLineWidth(0.6)
+        self.c.rect(self.left, top - height, self.width, height, stroke=1, fill=1)
+        half = self.width / 2.0
+        mid = self.left + half
+        self.c.setStrokeColor(pt.GRID)
+        self.c.line(mid, top, mid, top - height)
+        for idx, (lbl, val) in enumerate((
+            ("DATE OF COMMENCEMENT", commencement or "\u2013"),
+            ("DATE OF COMPLETION", completion or "\u2013"),
+        )):
+            x0 = self.left + idx * half
+            self.c.setFillColor(pt.MUTED)
+            self.c.setFont(self.bold_font, 7.0)
+            self.c.drawString(x0 + 10.0, top - 12.0, lbl)
+            self.c.setFillColor(pt.INK)
+            self.c.setFont(self.bold_font, 9.8)
+            self.c.drawString(x0 + 10.0, top - 25.0, str(val))
+        self.y = top - height - 12.0
+
+    def signature(self, closing_line="", sign_off="Yours faithfully,", signatory="", proprietor="Proprietor"):
+        signatory = str(signatory or "").strip() or LETTER_SIGNATORY_DEFAULT
+        blocks = [x for x in (str(closing_line or "").strip(), str(sign_off or "").strip()) if x]
+        height = 18.0 + (len(blocks) * 13.0 if blocks else 0.0) + 46.0
+        self.ensure(height)
+        if blocks:
+            for item in blocks:
+                self.line(item, size=10.2, after=4.0)
+            self.y -= 4.0
+        for i, (text, bold) in enumerate(((signatory, True), (proprietor, False))):
+            self.ensure(16.0)
+            font = self.bold_font if bold else self.body_font
+            self.c.setFillColor(pt.INK)
+            self.c.setFont(font, 10.2)
+            self.c.drawRightString(self.right - 10.0, self.y - 10.2, text)
+            self.y -= 15.5
+        self.y -= 4.0
+
+    def finish(self):
+        self.c.save()
+        self.buf.seek(0)
+        return self.buf
+
+
+def _letter_val(payload, key, fallback=""):
+    text = " ".join(str((payload or {}).get(key) or "").split())
+    return text or fallback
+
+
+def _letter_meta_rows(payload):
+    DASH = "\u2013"
+    return [
+        [
+            ("Ref: Memo No.", _letter_val(payload, "memo_no", DASH)),
+            ("Date", _letter_val(payload, "memo_date", DASH)),
+        ],
+        [
+            ("P.O. No.", _letter_val(payload, "po_no", DASH)),
+            ("Date", _letter_val(payload, "po_date", DASH)),
+        ],
+    ]
+
+
+def _letter_through(payload, default_division=""):
+    explicit = _letter_val(payload, "through_line")
+    if explicit:
+        return explicit
+    division = _letter_val(payload, "recipient_division", default_division)
+    if not division or division == "\u2013":
+        return ""
+    return f"(Through the D.E (TECH) {division})"
+
+
+def build_guarantee_pdf(payload):
+    payload = payload or {}
+    DASH = "\u2013"
+    division = _letter_val(payload, "recipient_division")
+    doc = _LetterDoc(
+        payload,
+        "GUARANTEE CERTIFICATE",
+        f"GUARANTEE CERTIFICATE \u00b7 P.O. No. {_letter_val(payload, 'po_no', DASH)}",
+    )
+    doc.header("WBSEDCL \u00b7 WORK COMPLETION & GUARANTEE", "GUARANTEE CERTIFICATE")
+    doc.recipient(
+        _letter_val(payload, "recipient_designation", "The Divisional Manager"),
+        division,
+        _letter_val(payload, "recipient_location"),
+        through=_letter_through(payload, division),
+    )
+    doc.meta_box(_letter_meta_rows(payload))
+    doc.subject(_letter_val(payload, "subject", "Guarantee Certificate"))
+    doc.wrapped(_letter_val(payload, "salutation", "Dear Sir,"), size=10.2, leading=15.0, after=8.0)
+    for key in ("body_1", "body_2", "body_3"):
+        doc.wrapped(payload.get(key) or "", size=10.2, leading=15.4, after=9.0)
+    doc.signature(
+        payload.get("closing_line") or "",
+        payload.get("sign_off") or "Yours faithfully,",
+        payload.get("signatory_name") or "",
+    )
+    return doc.finish()
+
+
+def build_labour_declaration_pdf(payload):
+    payload = payload or {}
+    DASH = "\u2013"
+    division = _letter_val(payload, "recipient_division")
+    doc = _LetterDoc(
+        payload,
+        "LABOUR DECLARATION",
+        f"LABOUR DECLARATION \u00b7 P.O. No. {_letter_val(payload, 'po_no', DASH)}",
+    )
+    doc.header("WBSEDCL \u00b7 WORK EXECUTION & LABOUR COMPLIANCE", "LABOUR DECLARATION")
+    doc.recipient(
+        _letter_val(payload, "recipient_designation", "The Divisional Manager"),
+        division,
+        _letter_val(payload, "recipient_location"),
+        through=_letter_through(payload, division),
+    )
+    doc.meta_box(_letter_meta_rows(payload))
+    doc.subject(_letter_val(payload, "subject", "Labour Declaration"))
+    doc.wrapped(_letter_val(payload, "salutation", "Dear Sir,"), size=10.2, leading=15.0, after=8.0)
+    doc.wrapped(payload.get("declaration_body") or "", size=10.2, leading=15.4, after=9.0)
+    doc.wrapped(payload.get("submission_line") or "", size=10.2, leading=15.4, after=10.0)
+    doc.signature(
+        payload.get("closing_line") or "",
+        payload.get("sign_off") or "Yours faithfully,",
+        payload.get("signatory_name") or "",
+    )
+    return doc.finish()
+
+
+def build_completion_report_pdf(payload):
+    payload = payload or {}
+    DASH = "\u2013"
+    division = _letter_val(payload, "recipient_division")
+    doc = _LetterDoc(
+        payload,
+        "COMPLETION REPORT",
+        f"COMPLETION REPORT \u00b7 P.O. No. {_letter_val(payload, 'po_no', DASH)}",
+    )
+    doc.header("WBSEDCL \u00b7 WORK COMPLETION REPORT", "COMPLETION REPORT")
+    doc.recipient(
+        _letter_val(payload, "recipient_designation", "The DE (TECH)"),
+        division,
+        _letter_val(payload, "recipient_location"),
+    )
+    doc.meta_box(_letter_meta_rows(payload))
+    doc.dates_row(_letter_val(payload, "commencement_date"), _letter_val(payload, "completion_date"))
+    doc.subject(_letter_val(payload, "subject", "Completion Report"))
+    doc.wrapped(_letter_val(payload, "salutation", "Dear Sir,"), size=10.2, leading=15.0, after=8.0)
+    for key in ("body_1", "body_2"):
+        doc.wrapped(payload.get(key) or "", size=10.2, leading=15.4, after=9.0)
+    doc.signature(
+        payload.get("closing_line") or "",
+        payload.get("sign_off") or "Yours Faithfully,",
+        payload.get("signatory_name") or "",
+    )
+    return doc.finish()
+
+
+def _handover_page(doc, payload, page_no):
+    DASH = "\u2013"
+    if page_no == 1:
+        designation = _letter_val(payload, "p1_designation", "The Client")
+        division = _letter_val(payload, "p1_division") or _letter_val(payload, "recipient_division")
+        location = _letter_val(payload, "p1_location")
+        eyebrow = "WBSEDCL \u00b7 CLIENT COMPLETION REPORT"
+        title = "COMPLETION REPORT"
+        subject = _letter_val(payload, "p1_subject", "Completion Report")
+        salutation = _letter_val(payload, "p1_salutation", "Dear Sir,")
+        bodies = [payload.get("p1_body_1") or "", payload.get("p1_body_2") or ""]
+        closing = payload.get("p1_closing_line") or ""
+        sign_off = payload.get("p1_sign_off") or "Yours Faithfully,"
+        doc.header(eyebrow, title)
+        doc.recipient(
+            designation,
+            division,
+            location,
+            org="W.B.S.E.D.C.L.",
+            through=_letter_through(payload, division),
+        )
+    else:
+        division = _letter_val(payload, "recipient_division")
+        eyebrow = "WBSEDCL \u00b7 CCC COMPLETION & HANDOVER"
+        title = "COMPLETION & HANDOVER REPORT"
+        subject = _letter_val(payload, "p2_subject", "Completion & Handover Report")
+        salutation = _letter_val(payload, "p2_salutation", "Dear Sir,")
+        bodies = [
+            payload.get("p2_body_1") or "",
+            payload.get("p2_body_2") or "",
+            payload.get("p2_body_3") or "",
+        ]
+        closing = payload.get("p2_closing_line") or ""
+        sign_off = payload.get("p2_sign_off") or "Yours Faithfully,"
+        doc.header(eyebrow, title)
+        doc.recipient(
+            _letter_val(payload, "recipient_designation", "The Divisional Manager"),
+            division,
+            _letter_val(payload, "recipient_location"),
+            through=_letter_through(payload, division),
+        )
+    doc.meta_box(_letter_meta_rows(payload))
+    doc.dates_row(_letter_val(payload, "commencement_date"), _letter_val(payload, "completion_date"))
+    doc.subject(subject)
+    doc.wrapped(salutation, size=10.2, leading=15.0, after=8.0)
+    for body in bodies:
+        doc.wrapped(body, size=10.2, leading=15.4, after=9.0)
+    doc.signature(closing, sign_off, payload.get("signatory_name") or "")
+
+
+def build_handover_letter_pdf(payload):
+    payload = payload or {}
+    DASH = "\u2013"
+    page_mode = str(payload.get("page_mode") or "both").strip().lower()
+    doc = _LetterDoc(
+        payload,
+        "HANDOVER LETTER",
+        f"HANDOVER LETTER \u00b7 Order No. {_letter_val(payload, 'order_number', DASH)}",
+    )
+    if page_mode == "page1":
+        _handover_page(doc, payload, 1)
+    elif page_mode == "page2":
+        _handover_page(doc, payload, 2)
+    else:
+        _handover_page(doc, payload, 1)
+        _handover_page(doc, payload, 2)
+    return doc.finish()

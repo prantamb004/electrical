@@ -1,15 +1,37 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Package, Eye, ArrowUpDown, IndianRupee, ClipboardList, Pencil } from 'lucide-react'
-import { api } from '../api'
+import { Package, ArrowUpDown, IndianRupee, ClipboardList, Pencil, FileSpreadsheet } from 'lucide-react'
+import { api, downloadOrderMaterialExcel } from '../api'
 import { useToast } from '../components/Toast'
-import { Card, Loading, SearchBox, Pagination, Empty, Badge, Modal, Field, Spinner } from '../components/ui'
-import { inr, inr2, fmtDate, siteLabel, statusTone } from '../utils'
+import { Card, Loading, SearchBox, Pagination, Empty, Modal, Field, Spinner } from '../components/ui'
+import { inr, siteLabel } from '../utils'
 import { OrgSiteFilters } from '../components/OrgSiteFields'
-import { ORDER_MATERIALS_URL, isOrderMaterialLine, matchesOrgFilters } from '../orderMaterials'
+import { ORDER_MATERIALS_URL, ORDER_MATERIAL_KIND, isOrderMaterialLine, matchesOrgFilters } from '../orderMaterials'
 import { assetIdsFromCell, assetIdsIssue, requiredAssetCount } from './OrderExtract'
 import { useAuth } from '../auth'
 import DateInput from '../components/DateInput'
+
+function roundQty(value) {
+  if (value == null || value === '') return null
+  const n = typeof value === 'number' ? value : Number(String(value).replace(/,/g, ''))
+  if (Number.isNaN(n)) return null
+  const rounded = Math.round((n + Number.EPSILON) * 1000) / 1000
+  return Object.is(rounded, -0) || rounded === 0 ? 0 : rounded
+}
+
+function receivePending(m) {
+  if (m.approved_quantity == null || m.approved_quantity === '') return null
+  const approved = roundQty(m.approved_quantity)
+  if (approved == null) return null
+  const issued = roundQty(m.received_quantity) ?? 0
+  return roundQty(approved - issued)
+}
+
+function pendingToneClass(value) {
+  if (value == null) return ''
+  if (value === 0) return 'receive-pending-zero'
+  return value > 0 ? 'receive-pending-positive' : 'receive-pending-negative'
+}
 
 function lineName(m) {
   return m.material_description || m.description || m.material_code || 'Untitled material'
@@ -33,6 +55,7 @@ export default function OrderMaterial() {
   const [editForm, setEditForm] = useState(null)
   const [editBusy, setEditBusy] = useState(false)
   const [editError, setEditError] = useState('')
+  const [exportBusy, setExportBusy] = useState(false)
   const toast = useToast()
   const navigate = useNavigate()
   const { user } = useAuth()
@@ -92,14 +115,11 @@ export default function OrderMaterial() {
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize)
   const toggleSort = (key) => setSort((s) => ({ key, dir: s.key === key && s.dir === 'desc' ? 'asc' : 'desc' }))
   const totals = useMemo(() => ({
-    qty: filtered.reduce((s, m) => s + (Number(m.quantity) || 0), 0),
+    qty: roundQty(filtered.reduce((s, m) => s + (Number(m.quantity) || 0), 0)),
+    approved: roundQty(filtered.reduce((s, m) => s + (Number(m.approved_quantity) || 0), 0)),
+    issued: roundQty(filtered.reduce((s, m) => s + (Number(m.received_quantity) || 0), 0)),
+    pending: roundQty(filtered.reduce((s, m) => s + (receivePending(m) ?? 0), 0)),
     amount: filtered.reduce((s, m) => s + (Number(m.total_amount) || 0), 0),
-    received: filtered.reduce((s, m) => s + (Number(m.received_quantity) || 0), 0),
-    remaining: filtered.reduce((s, m) => s + (Number(m.remaining_quantity) || 0), 0),
-    returned: filtered.reduce((s, m) => s + (Number(m.returned_quantity) || 0), 0),
-    net: filtered.reduce((s, m) => s + (Number(m.net_retained_quantity) || 0), 0),
-    consumption: filtered.reduce((s, m) => s + (Number(m.consumption) || 0), 0),
-    netQty: filtered.reduce((s, m) => s + (Number(m.net_quantity) || 0), 0),
     orders: new Set(filtered.map((m) => m.order_id).filter(Boolean)).size,
   }), [filtered])
 
@@ -113,9 +133,31 @@ export default function OrderMaterial() {
     setOrgFilters({ division_id: '', supply_id: '', substation_id: '' })
   }
 
-  const qty = (v) => (v == null || v === '' ? '—' : v)
-  const money = (v) => (v == null || v === '' ? '—' : inr(v))
-  const rate = (v) => (v == null || v === '' ? '—' : inr2(v))
+  const qty = (v) => { const n = roundQty(v); return n == null ? '—' : String(n) }
+
+  const downloadExcel = async () => {
+    if (exportBusy) return
+    setExportBusy(true)
+    try {
+      await downloadOrderMaterialExcel({
+        kind: ORDER_MATERIAL_KIND,
+        search,
+        order_number: orderNumber,
+        material_code: materialCode,
+        description,
+        from_date: fromDate,
+        to_date: toDate,
+        division_id: orgFilters.division_id,
+        supply_id: orgFilters.supply_id,
+        substation_id: orgFilters.substation_id,
+      })
+      toast.success('Order Material Excel downloaded')
+    } catch (e) {
+      toast.error(e.message || 'Unable to download Excel')
+    } finally {
+      setExportBusy(false)
+    }
+  }
 
   const openEdit = (m) => {
     setEditError('')
@@ -194,6 +236,12 @@ export default function OrderMaterial() {
           <h1>Order Material</h1>
           <p>Saved Description of Material rows from all work orders. Count is the number of material lines, not unique codes or quantities.</p>
         </div>
+        <div className="page-actions">
+          <button className="btn btn-ghost" disabled={exportBusy || loading} onClick={downloadExcel}>
+            {exportBusy ? <Spinner size={15} /> : <FileSpreadsheet size={15} />}
+            {exportBusy ? 'Downloading...' : 'Download Excel'}
+          </button>
+        </div>
       </div>
 
       <div className="stats-grid">
@@ -204,8 +252,8 @@ export default function OrderMaterial() {
         </div>
         <div className="stat-card stat-info">
           <div className="stat-top"><span className="stat-label">Quantity</span><span className="stat-icon"><ClipboardList size={17} /></span></div>
-          <div className="stat-value">{totals.qty}</div>
-          <div className="stat-foot"><span className="stat-sub">Consumption {totals.consumption} · Net Qty {totals.netQty} · Issue Qty {totals.received} · Returned {totals.returned} · Net {totals.net}</span></div>
+          <div className="stat-value">{qty(totals.qty)}</div>
+          <div className="stat-foot"><span className="stat-sub">Approved {qty(totals.approved)} · Issued {qty(totals.issued)} · Receive Pending {qty(totals.pending)}</span></div>
         </div>
         <div className="stat-card stat-accent">
           <div className="stat-top"><span className="stat-label">Amount</span><span className="stat-icon"><IndianRupee size={17} /></span></div>
@@ -228,63 +276,58 @@ export default function OrderMaterial() {
         {loading ? <Loading label="Loading order materials..." /> : (
           <>
             <div className="table-wrap">
-              <table className="data">
+              <table className="data order-material-table">
                 <thead><tr>
-                  <th>Sl No</th>
-                  <th className="sortable" onClick={() => toggleSort('material_code')}>Material Code <ArrowUpDown size={11} style={{ display: 'inline', opacity: 0.5 }} /></th>
-                  <th>Description</th>
+                  <th>Sl No.</th>
+                  <th className="sortable" onClick={() => toggleSort('po_number')}>PO Number <ArrowUpDown size={11} style={{ display: 'inline', opacity: 0.5 }} /></th>
+                  <th className="sortable" onClick={() => toggleSort('project_id')}>Project ID / Work Order <ArrowUpDown size={11} style={{ display: 'inline', opacity: 0.5 }} /></th>
+                  <th className="sortable" onClick={() => toggleSort('req_no')}>Requisition No <ArrowUpDown size={11} style={{ display: 'inline', opacity: 0.5 }} /></th>
+                  <th className="sortable" onClick={() => toggleSort('material_code')}>Mat Code <ArrowUpDown size={11} style={{ display: 'inline', opacity: 0.5 }} /></th>
+                  <th>Mat Description</th>
+                  <th className="sortable num" onClick={() => toggleSort('quantity')}>Req. Qty.</th>
+                  <th className="sortable num" onClick={() => toggleSort('approved_quantity')}>Approved Qty.</th>
+                  <th className="sortable num" onClick={() => toggleSort('received_quantity')}>Issued Qty.</th>
+                  <th className="num">Receive Pending</th>
                   <th>Unit</th>
-                  <th className="sortable num" onClick={() => toggleSort('unit_rate')}>Rate</th>
-                  <th className="sortable num" onClick={() => toggleSort('quantity')}>Quantity</th>
-                  <th className="num">Approved Qty</th>
-                  <th className="sortable num" onClick={() => toggleSort('received_quantity')}>Issue Qty</th>
-                  <th className="num">Consumption</th>
-                  <th className="sortable num" onClick={() => toggleSort('returned_quantity')}>Returned</th>
-                  <th className="num">Net Quantity</th>
-                  <th className="sortable num" onClick={() => toggleSort('net_quantity')}>Net Qty</th>
-                  <th className="sortable num" onClick={() => toggleSort('total_amount')}>Amount</th>
-                  <th className="sortable num" onClick={() => toggleSort('remaining_quantity')}>Remaining</th>
-                  <th className="sortable num" onClick={() => toggleSort('net_retained_quantity')}>Net</th>
-                  <th className="sortable" onClick={() => toggleSort('receipt_status')}>Status</th>
-                  <th className="sortable" onClick={() => toggleSort('order_number')}>Order Number <ArrowUpDown size={11} style={{ display: 'inline', opacity: 0.5 }} /></th>
-                  <th className="sortable" onClick={() => toggleSort('order_date')}>Order Date <ArrowUpDown size={11} style={{ display: 'inline', opacity: 0.5 }} /></th>
-                  <th></th>
+                  <th>Store / Division Name</th>
                 </tr></thead>
                 <tbody>
-                  {paged.map((m, i) => (
+                  {paged.map((m, i) => {
+                    const pending = receivePending(m)
+                    return (
                     <tr key={m.id} className="clickable" onClick={() => m.order_id && navigate(`/orders/${m.order_id}`)}>
-                      <td>{m.serial_no || ((page - 1) * pageSize + i + 1)}</td>
-                      <td className="mono">{m.material_code || '—'}</td>
-                      <td style={{ maxWidth: 320, whiteSpace: 'normal' }}>{lineName(m)}</td>
-                      <td>{m.unit || '—'}</td>
-                      <td className="num">{rate(m.unit_rate)}</td>
+                      <td className="nowrap">
+                        <span>{m.serial_no || ((page - 1) * pageSize + i + 1)}</span>
+                        <button
+                          className="icon-btn"
+                          title="Edit"
+                          style={{ marginLeft: 6 }}
+                          onClick={(e) => { e.stopPropagation(); openEdit(m) }}
+                        >
+                          <Pencil size={13} />
+                        </button>
+                      </td>
+                      <td className="mono nowrap">{m.po_number || '—'}</td>
+                      <td className="mono nowrap">{m.project_id || m.order_no || m.order_number || '—'}</td>
+                      <td className="mono nowrap">{m.req_no || '—'}</td>
+                      <td className="mono nowrap">{m.material_code || '—'}</td>
+                      <td style={{ maxWidth: 360, whiteSpace: 'normal' }}>{lineName(m)}</td>
                       <td className="num">{qty(m.quantity)}</td>
                       <td className="num">{qty(m.approved_quantity)}</td>
                       <td className="num">{qty(m.received_quantity)}</td>
-                      <td className="num">{qty(m.consumption)}</td>
-                      <td className="num">{qty(m.returned_quantity)}</td>
-                      <td className="num">{qty(m.net_quantity)}</td>
-                      <td className="num">{qty(m.net_retained_quantity)}</td>
-                      <td className="num"><strong>{money(m.total_amount)}</strong></td>
-                      <td className="num">{qty(m.remaining_quantity)}</td>
-                      <td><Badge tone={statusTone(m.receipt_status || 'Not Received')} dot>{m.receipt_status || 'Not Received'}</Badge></td>
-                      <td>
-                        <div className="cell-main">
-                          <strong className="mono">{m.order_number || '—'}</strong>
-                          <small>{m.project_name || m.client_name || siteLabel(m)}</small>
-                        </div>
-                      </td>
-                      <td className="nowrap">{fmtDate(m.order_date)}</td>
-                      <td onClick={(e) => e.stopPropagation()}>
-                        <div className="cell-actions">
-                          <button className="icon-btn" title="Edit" onClick={() => openEdit(m)}><Pencil size={14} /></button>
-                          {m.order_id ? (
-                            <button className="icon-btn" title="Open order" onClick={() => navigate(`/orders/${m.order_id}`)}><Eye size={14} /></button>
-                          ) : null}
-                        </div>
+                      <td className={`num ${pendingToneClass(pending)}`}>{pending == null ? '—' : String(pending)}</td>
+                      <td>{m.unit || '—'}</td>
+                      <td style={{ maxWidth: 220, whiteSpace: 'normal' }}>
+                        {m.store_name ? (
+                          <div className="cell-main">
+                            <span>{m.store_name}</span>
+                            {m.division_name ? <small>{m.division_name}</small> : null}
+                          </div>
+                        ) : (m.division_name || '—')}
                       </td>
                     </tr>
-                  ))}
+                    )
+                  })}
                 </tbody>
               </table>
               {filtered.length === 0 && <Empty icon={Package} title="No order materials"
